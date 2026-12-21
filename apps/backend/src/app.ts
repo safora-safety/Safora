@@ -19,6 +19,8 @@ import userRoutes from "./routes/userRoutes";
 import internalRoutes from "./routes/internalRoutes";
 import { errorHandler } from "./middleware/errorHandler";
 import { renderLandingPage } from "./views/landingPage";
+import { AppError } from "./errors/AppError";
+import { benchmarkRateLimiter } from "./middleware/rateLimiter";
 import { SystemLogService } from "./services/systemLogService";
 import { db } from "./config/database";
 import { WatchdogService } from "./services/watchdogService";
@@ -54,7 +56,7 @@ app.use(
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(new Error(`CORS origin not allowed: ${origin}`));
+        callback(new AppError(`CORS origin not allowed: ${origin}`, 403));
       }
     },
     credentials: true,
@@ -107,13 +109,13 @@ if (swaggerDocument) {
 // Standard endpoints capped at 1MB to prevent payload/memory exhaustion attacks
 // Audio chunk streaming endpoints allowed up to 10MB for base64 audio slices
 app.use((req: Request, res: Response, next) => {
-  const isAudioChunk = req.originalUrl?.includes("/audio-chunk");
+  const isAudioChunk = req.path.includes("/audio-chunk");
   const limit = isAudioChunk ? "10mb" : "1mb";
   return express.json({ limit })(req, res, next);
 });
 
 app.use((req: Request, res: Response, next) => {
-  const isAudioChunk = req.originalUrl?.includes("/audio-chunk");
+  const isAudioChunk = req.path.includes("/audio-chunk");
   const limit = isAudioChunk ? "10mb" : "1mb";
   return express.urlencoded({ extended: true, limit })(req, res, next);
 });
@@ -127,6 +129,7 @@ app.get("/api/health", (_req: Request, res: Response) => {
   res.status(200).json({
     status: "online",
     project: "SAFORA - Community Safety & Safe Walk App",
+    uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });
 });
@@ -178,12 +181,23 @@ app.post(
   },
 );
 
-// Live Performance & Capacity Benchmark Suite (Admin-only)
+// Live Performance & Capacity Benchmark Suite (Admin-only, rate-limited & single-flight)
+let isBenchmarkRunning = false;
 app.post(
   "/api/diagnostics/benchmark",
   authMiddleware as any,
   requireAdmin as any,
+  benchmarkRateLimiter,
   async (req: Request, res: Response) => {
+    if (isBenchmarkRunning) {
+      res.status(409).json({
+        success: false,
+        message:
+          "A benchmark is already running. Please wait for it to finish.",
+      });
+      return;
+    }
+    isBenchmarkRunning = true;
     try {
       const initialMem = process.memoryUsage();
       const port = (req.socket as any)?.localPort || process.env.PORT || 5000;
@@ -370,6 +384,8 @@ app.post(
       res
         .status(500)
         .json({ error: "Benchmark failed", details: benchErr.message });
+    } finally {
+      isBenchmarkRunning = false;
     }
   },
 );

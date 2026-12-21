@@ -1,6 +1,6 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Pool } = require("pg");
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import dotenv from "dotenv";
 import { seedRealAdminData } from "./seedService";
 import { SystemLogService } from "../services/systemLogService";
@@ -34,9 +34,14 @@ function resolveHost(host: string): string {
     return host;
   }
 
+  // Validate hostname strictly before passing to external lookup tool
+  if (!/^[a-zA-Z0-9.-]+$/.test(host)) {
+    return host;
+  }
+
   // Attempt resolving via public DNS (Google 8.8.8.8) to bypass ISP DNS restrictions
   try {
-    const output = execSync(`nslookup ${host} 8.8.8.8`, {
+    const output = execFileSync("nslookup", [host, "8.8.8.8"], {
       timeout: 3000,
       encoding: "utf8",
       stdio: ["pipe", "pipe", "ignore"],
@@ -53,15 +58,7 @@ function resolveHost(host: string): string {
       }
     }
   } catch {
-    // If nslookup is restricted or fails, fall through to known regional fallbacks
-  }
-
-  // Known fallback IPs for Neon AWS us-east-2 region
-  if (host.includes("c-5.us-east-2.aws.neon.tech")) {
-    console.log(
-      `[INFO] Using regional fallback IP for ${host} (18.226.144.228)`,
-    );
-    return "18.226.144.228";
+    // If nslookup is restricted or fails, fall back to original hostname
   }
 
   return host;
@@ -69,6 +66,8 @@ function resolveHost(host: string): string {
 
 function createDatabasePool(): InstanceType<typeof Pool> {
   const parsed = parseConnectionString(connectionString);
+
+  const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false";
 
   if (parsed && parsed.host) {
     const originalHost = parsed.host;
@@ -81,7 +80,7 @@ function createDatabasePool(): InstanceType<typeof Pool> {
       password: parsed.password,
       database: parsed.database,
       ssl: {
-        rejectUnauthorized: false,
+        rejectUnauthorized,
         servername: originalHost,
       },
       connectionTimeoutMillis: 25000,
@@ -91,7 +90,7 @@ function createDatabasePool(): InstanceType<typeof Pool> {
 
   return new Pool({
     connectionString,
-    ssl: { rejectUnauthorized: false },
+    ssl: { rejectUnauthorized },
     connectionTimeoutMillis: 25000,
     idleTimeoutMillis: 30000,
   });
@@ -119,7 +118,7 @@ export async function initDatabase(): Promise<void> {
       "database.init",
       `Database connection deferred: ${errMsg}`,
     );
-    return;
+    throw connErr;
   }
 
   try {
@@ -152,6 +151,7 @@ export async function initDatabase(): Promise<void> {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(50) DEFAULT 'local';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255) UNIQUE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
     `);
 
     // 3. Hazard Reports Table (with PostGIS location column & GiST spatial index)
@@ -254,7 +254,6 @@ export async function initDatabase(): Promise<void> {
       );
       ALTER TABLE sos_alerts ADD COLUMN IF NOT EXISTS audio_url TEXT;
       ALTER TABLE sos_alerts ADD COLUMN IF NOT EXISTS is_test BOOLEAN DEFAULT FALSE;
-      ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sos_alert_id INTEGER;
     `);
 
     // 7. Safety Notifications Table (for Guardians & First Responders)
@@ -276,7 +275,9 @@ export async function initDatabase(): Promise<void> {
         is_read BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
+      ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sos_alert_id INTEGER;
       CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notifications_sos_alert_id ON notifications(sos_alert_id);
     `);
 
     // 8. V1 — Journey Breadcrumbs Table (live tracking, architecture.md §3)
@@ -301,7 +302,7 @@ export async function initDatabase(): Promise<void> {
         ADD COLUMN IF NOT EXISTS deviated_at TIMESTAMPTZ,
         ADD COLUMN IF NOT EXISTS escalated_at TIMESTAMPTZ;
       CREATE INDEX IF NOT EXISTS idx_journeys_active
-        ON journeys (status) WHERE status = 'active';
+        ON journeys (status) WHERE status IN ('active', 'deviated');
     `);
 
     // 10. V1 — Age notice + terms columns on users (tasks.md #10, #11)
@@ -347,6 +348,7 @@ export async function initDatabase(): Promise<void> {
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     console.error(`[ERROR] Database initialization failed: ${errorMsg}`);
+    throw err;
   } finally {
     if (client) {
       client.release();

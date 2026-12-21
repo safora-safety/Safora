@@ -42,6 +42,30 @@ export function errorHandler(
     return;
   }
 
+  if (err.name === "MulterError") {
+    const multerCode = (err as any).code;
+    const statusCode = multerCode === "LIMIT_FILE_SIZE" ? 413 : 400;
+    const message =
+      multerCode === "LIMIT_FILE_SIZE"
+        ? "Uploaded file exceeds maximum allowed size"
+        : err.message || "Invalid file upload";
+    SystemLogService.recordLog(
+      "WARN",
+      "errorHandler.multer",
+      message,
+      undefined,
+      metadata,
+    );
+    res.status(statusCode).json({
+      success: false,
+      error: message,
+      message,
+      details: null,
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
   // Unhandled internal server error / crash
   console.error("[CRITICAL ERROR]", err);
   SystemLogService.recordLog(

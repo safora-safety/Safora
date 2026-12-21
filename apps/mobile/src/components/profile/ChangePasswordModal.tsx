@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { AuthService } from '../../services/authService';
+import { useAuthStore } from '../../store/authStore';
 import { Feather } from '../common/Icon';
 
 interface ChangePasswordModalProps {
@@ -79,6 +80,9 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     setIsLoading(true);
     try {
       const res = await AuthService.changePassword(oldPassword, newPassword);
+      if (res.token) {
+        await useAuthStore.getState().setToken(res.token);
+      }
       resetForm();
       onClose();
       Alert.alert(

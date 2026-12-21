@@ -59,6 +59,8 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   };
 
   const [walkerName, setWalkerName] = useState(initialName);
+  const walkerNameRef = useRef(initialName);
+  walkerNameRef.current = walkerName;
   const [coords, setCoords] = useState(initialCoords);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [isDeviated, setIsDeviated] = useState(false);
@@ -81,24 +83,49 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   useEffect(() => {
     JourneyService.getActiveEscort()
       .then(escort => {
-        if (escort) {
-          if (escort.plannedRoute && Array.isArray(escort.plannedRoute)) {
-            const mapped = escort.plannedRoute.map((p: any) =>
+        if (!escort) return;
+        if (
+          initialJourneyId &&
+          String(escort.id) !== String(initialJourneyId)
+        ) {
+          return;
+        }
+        if (escort.plannedRoute && Array.isArray(escort.plannedRoute)) {
+          const mapped = escort.plannedRoute
+            .map((p: any) =>
               Array.isArray(p)
                 ? { latitude: Number(p[0]), longitude: Number(p[1]) }
                 : {
-                    latitude: Number(p.latitude),
-                    longitude: Number(p.longitude),
+                    latitude: Number(p?.latitude),
+                    longitude: Number(p?.longitude),
                   },
+            )
+            .filter(
+              (pt: { latitude: number; longitude: number }) =>
+                Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude),
             );
-            setPlannedRoute(mapped);
-          }
-          if (escort.origin) {
-            setOriginCoord(escort.origin);
-          }
-          if (escort.destination) {
-            setDestCoord(escort.destination);
-          }
+          setPlannedRoute(mapped);
+        }
+        if (
+          escort.origin &&
+          Number.isFinite(Number(escort.origin.latitude)) &&
+          Number.isFinite(Number(escort.origin.longitude))
+        ) {
+          setOriginCoord({
+            latitude: Number(escort.origin.latitude),
+            longitude: Number(escort.origin.longitude),
+          });
+        }
+        if (
+          escort.destination &&
+          Number.isFinite(Number(escort.destination.latitude)) &&
+          Number.isFinite(Number(escort.destination.longitude))
+        ) {
+          setDestCoord({
+            latitude: Number(escort.destination.latitude),
+            longitude: Number(escort.destination.longitude),
+            name: escort.destination.name,
+          });
         }
       })
       .catch(() => {});
@@ -119,11 +146,16 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
       JourneyService.getActiveEscort()
         .then(escort => {
           if (!escort) return;
+          const escortMatches =
+            !initialJourneyId ||
+            !escort.id ||
+            String(escort.id) === String(initialJourneyId);
+          if (!escortMatches) return;
           const loc = escort.currentLocation || escort.lastLocation;
-          if (loc) {
+          if (loc && loc.latitude != null && loc.longitude != null) {
             const lat = Number(loc.latitude);
             const lng = Number(loc.longitude);
-            if (!isNaN(lat) && !isNaN(lng) && (lat !== 0 || lng !== 0)) {
+            if (Number.isFinite(lat) && Number.isFinite(lng)) {
               setCoords({ latitude: lat, longitude: lng });
               setLastUpdated(new Date());
             }
@@ -152,20 +184,21 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
         setWalkerName(payload.walkerName);
       }
 
-      if (payload.latitude && payload.longitude) {
-        const nextCoords = {
-          latitude: Number(payload.latitude),
-          longitude: Number(payload.longitude),
-        };
-        setCoords(nextCoords);
-        setLastUpdated(new Date());
+      if (payload.latitude != null && payload.longitude != null) {
+        const lat = Number(payload.latitude);
+        const lng = Number(payload.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          const nextCoords = { latitude: lat, longitude: lng };
+          setCoords(nextCoords);
+          setLastUpdated(new Date());
 
-        if (mapRef.current) {
-          mapRef.current.recenter(
-            nextCoords.latitude,
-            nextCoords.longitude,
-            16,
-          );
+          if (mapRef.current) {
+            mapRef.current.recenter(
+              nextCoords.latitude,
+              nextCoords.longitude,
+              16,
+            );
+          }
         }
       }
 
@@ -187,11 +220,12 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
         String(payload.journeyId) === String(initialJourneyId)
       ) {
         const isCompleted = payload.status === 'completed';
+        const currentWalker = walkerNameRef.current;
         Alert.alert(
           isCompleted ? 'Safe Arrival!' : 'Safe Walk Ended',
           isCompleted
-            ? `${walkerName} has reached their destination safely! Safe Walk escort session is complete.`
-            : `${walkerName} has cancelled / ended their Safe Walk escort session.`,
+            ? `${currentWalker} has reached their destination safely! Safe Walk escort session is complete.`
+            : `${currentWalker} has cancelled / ended their Safe Walk escort session.`,
           [{ text: 'Exit Live View', onPress: () => navigation.goBack() }],
         );
       }
@@ -205,7 +239,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
       unsub();
       unsubEnded();
     };
-  }, [initialJourneyId, walkerName, navigation]);
+  }, [initialJourneyId, navigation]);
 
   const markers: MapMarkerItem[] = [
     {
@@ -216,7 +250,6 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
       description: isDeviated ? 'Route Deviation Warning' : 'Safe Walk Active',
       color: isDeviated ? '#EF4444' : '#10B981',
       icon: 'walk',
-      isUser: true,
     },
     ...(originCoord
       ? [
@@ -346,7 +379,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           onPress={handleCenter}
           accessibilityLabel="Center on Walker"
         >
-          <Feather name="crosshair" size={18} color="#FFFFFF" />
+          <Feather name="crosshair" size={18} color={colors.textPrimary} />
         </TouchableOpacity>
       </View>
 
@@ -475,7 +508,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
             </View>
           )}
 
-          {speed !== null && (
+          {speed !== null && Number.isFinite(Number(speed)) && (
             <View style={styles.telemetryItem}>
               <Text
                 style={[styles.telemetryLabel, { color: colors.textMuted }]}
@@ -485,7 +518,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
               <Text
                 style={[styles.telemetryValue, { color: colors.textPrimary }]}
               >
-                {(speed * 3.6).toFixed(1)} km/h
+                {(Number(speed) * 3.6).toFixed(1)} km/h
               </Text>
             </View>
           )}

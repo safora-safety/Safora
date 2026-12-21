@@ -67,7 +67,7 @@ export const DeviationCountdownModal: React.FC<
       transparent
       animationType="slide"
       statusBarTranslucent
-      onRequestClose={onDisarmSafe}
+      onRequestClose={() => {}}
     >
       <StatusBar barStyle="light-content" />
       <View style={styles.modalOverlay}>
@@ -311,6 +311,7 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   btnTextCol: {
+    flex: 1,
     justifyContent: 'center',
   },
   disarmButtonMainText: {

@@ -12,10 +12,10 @@ export async function seedRealAdminData(): Promise<void> {
 
   try {
     console.log(
-      "[INFO] Initiating purge of fake data & seeding verified nationwide dataset...",
+      "[INFO] Seeding verified nationwide dataset (preserving existing records)...",
     );
 
-    // ── 1. PROVISION / PRESERVE SYSTEM ADMINISTRATOR ACCOUNT ──
+    // ── 1. CHECK ADMINISTRATOR CREDENTIALS ──
     const adminEmail = (process.env.ADMIN_EMAIL || "").toLowerCase().trim();
     const adminName = process.env.ADMIN_NAME || "System Administrator";
     const rawPass = process.env.ADMIN_PASSWORD;
@@ -30,6 +30,19 @@ export async function seedRealAdminData(): Promise<void> {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(rawPass, salt);
 
+    // ── 2. ENSURE SCHEMA COLUMNS EXIST ON REPORTS (outside transaction so DDL failure cannot abort BEGIN) ──
+    try {
+      await client.query(`
+        ALTER TABLE reports ADD COLUMN IF NOT EXISTS source VARCHAR(50) DEFAULT 'admin_dispatch';
+        ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution_notes TEXT;
+      `);
+    } catch (colErr) {
+      console.warn("[WARN] Column check on reports:", colErr);
+    }
+
+    // ── 3. BEGIN TRANSACTION (No destructive purges - existing user data is preserved) ──
+    await client.query(`BEGIN;`);
+
     let adminId: number;
     const adminCheck = await client.query(
       `SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1;`,
@@ -40,7 +53,7 @@ export async function seedRealAdminData(): Promise<void> {
       adminId = adminCheck.rows[0].id;
       await client.query(
         `UPDATE users 
-         SET name = $1, password = $2, role = 'admin', is_active = true,
+         SET name = $1, password = $2, password_changed_at = CURRENT_TIMESTAMP, role = 'admin', is_active = true,
              emergency_notes = 'System Administrator & Emergency Dispatch Lead for SAFORA Command Center.'
          WHERE id = $3;`,
         [adminName, hashedPassword, adminId],
@@ -53,19 +66,6 @@ export async function seedRealAdminData(): Promise<void> {
         [adminName, adminEmail, hashedPassword],
       );
       adminId = inserted.rows[0].id;
-    }
-
-    // ── 2. SCHEMA SANITY (No destructive purges - existing user data is preserved) ──
-    await client.query(`BEGIN;`);
-
-    // ── 3. ENSURE SCHEMA COLUMNS EXIST ON REPORTS ──
-    try {
-      await client.query(`
-        ALTER TABLE reports ADD COLUMN IF NOT EXISTS source VARCHAR(50) DEFAULT 'admin_dispatch';
-        ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolution_notes TEXT;
-      `);
-    } catch (colErr) {
-      console.warn("[WARN] Column check on reports:", colErr);
     }
 
     // ── 4. 50 REAL-WORLD VERIFIED HAZARDS WITH REAL TIMESTAMPS, PHOTOS & NOTES ──

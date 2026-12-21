@@ -13,7 +13,7 @@ import https from "https";
 import { v2 as cloudinary } from "cloudinary";
 import { initializeApp, getApps, getApp, cert } from "firebase-admin/app";
 
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Pool } = require("pg");
 
@@ -89,8 +89,12 @@ function resolveHostForDiag(host: string): string {
     return host;
   }
 
+  if (!/^[a-zA-Z0-9.-]+$/.test(host)) {
+    return host;
+  }
+
   try {
-    const output = execSync(`nslookup ${host} 8.8.8.8`, {
+    const output = execFileSync("nslookup", [host, "8.8.8.8"], {
       timeout: 3000,
       encoding: "utf8",
       stdio: ["pipe", "pipe", "ignore"],
@@ -106,10 +110,6 @@ function resolveHostForDiag(host: string): string {
     // Ignore lookup error
   }
 
-  if (host.includes("c-5.us-east-2.aws.neon.tech")) {
-    return "18.226.144.228";
-  }
-
   return host;
 }
 
@@ -120,6 +120,8 @@ async function testDbConnection(
   const parsed = parseConnStr(connectionString);
   const originalHost = parsed?.host || "database";
   const targetHost = resolveHostForDiag(originalHost);
+
+  const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false";
 
   // Neon compute instances suspend after 5m of inactivity. Allow up to 25s for cold starts.
   const attemptConnect = async (
@@ -133,14 +135,14 @@ async function testDbConnection(
           password: parsed.password,
           database: parsed.database,
           ssl: {
-            rejectUnauthorized: false,
+            rejectUnauthorized,
             servername: originalHost,
           },
           connectionTimeoutMillis: timeoutMs,
         })
       : new Pool({
           connectionString,
-          ssl: { rejectUnauthorized: false },
+          ssl: { rejectUnauthorized },
           connectionTimeoutMillis: timeoutMs,
         });
 

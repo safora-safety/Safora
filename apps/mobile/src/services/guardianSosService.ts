@@ -67,7 +67,10 @@ class GuardianSosService {
   private unsubscribers: (() => void)[] = [];
   private chunkSubscription: any = null;
   private masterTimer: any = null;
+  private chunkFallbackTimer: any = null;
+  private gapSkipTimer: any = null;
   private isInitialized = false;
+  private audioGeneration = 0;
 
   public initialize(): void {
     if (this.isInitialized) return;
@@ -137,11 +140,28 @@ class GuardianSosService {
     });
   }
 
+  private clearChunkTimers(): void {
+    if (this.chunkFallbackTimer) {
+      clearTimeout(this.chunkFallbackTimer);
+      this.chunkFallbackTimer = null;
+    }
+    if (this.gapSkipTimer) {
+      clearTimeout(this.gapSkipTimer);
+      this.gapSkipTimer = null;
+    }
+  }
+
   private handleIncomingAlert(data: any): void {
-    if (!data || !data.alertId) return;
+    const resolvedAlertId = data?.id ?? data?.alertId;
+    if (!data || !resolvedAlertId) return;
+
+    this.audioGeneration++;
+    this.clearChunkTimers();
+    this.stopLiveAudio();
+    this.stopMasterAudio(false);
 
     const emergency: GuardianSosEmergency = {
-      alertId: data.alertId,
+      alertId: resolvedAlertId,
       userId: data.userId,
       userName: data.userName || 'Companion in Distress',
       userPhone: data.userPhone,
@@ -166,7 +186,7 @@ class GuardianSosService {
     } catch {}
 
     // Ensure guardian joins the alert-scoped socket room for progressive live streaming
-    joinSosAlertRoom(data.alertId);
+    joinSosAlertRoom(resolvedAlertId);
 
     this.state = {
       ...this.state,
@@ -183,11 +203,15 @@ class GuardianSosService {
   private handleIncomingChunk(chunk: GuardianLiveAudioChunk): void {
     if (!chunk || !chunk.alertId) return;
 
-    // If no active emergency or different alert, bind to this emergency
+    // Prevent late chunks from an older alert from hijacking the current active emergency
     if (
-      !this.state.activeEmergency ||
+      this.state.activeEmergency &&
       String(this.state.activeEmergency.alertId) !== String(chunk.alertId)
     ) {
+      return;
+    }
+
+    if (!this.state.activeEmergency) {
       this.state.activeEmergency = {
         alertId: chunk.alertId,
         userId: 0,
@@ -224,6 +248,7 @@ class GuardianSosService {
   private async playChunk(chunk: GuardianLiveAudioChunk): Promise<void> {
     if (!chunk?.data || this.state.isMuted) return;
 
+    this.clearChunkTimers();
     this.state = { ...this.state, currentPlayingSeq: chunk.seq };
     this.notify();
 
@@ -237,7 +262,8 @@ class GuardianSosService {
         err,
       );
       // Advance to next after 4.5s fallback
-      setTimeout(() => {
+      this.chunkFallbackTimer = setTimeout(() => {
+        this.chunkFallbackTimer = null;
         this.handleChunkFinished(chunk.seq);
       }, 4500);
     }
@@ -245,6 +271,7 @@ class GuardianSosService {
 
   private handleChunkFinished(seq: number): void {
     if (this.state.currentPlayingSeq !== seq) return;
+    this.clearChunkTimers();
 
     // Check if next consecutive chunk exists in buffer
     const nextSeq = seq + 1;
@@ -256,10 +283,38 @@ class GuardianSosService {
       !this.state.activeEmergency?.audioUrl
     ) {
       this.playChunk(nextChunk);
-    } else {
-      this.state = { ...this.state, currentPlayingSeq: null };
-      this.notify();
+      return;
     }
+
+    // If a higher seq already arrived (1 slice dropped), skip the gap after a short timeout
+    const laterChunk = this.state.chunks.find(c => c.seq > nextSeq);
+    if (
+      laterChunk &&
+      !this.state.isMuted &&
+      !this.state.activeEmergency?.audioUrl
+    ) {
+      this.gapSkipTimer = setTimeout(() => {
+        this.gapSkipTimer = null;
+        if (this.state.currentPlayingSeq !== seq) return;
+        const retryConsecutive = this.state.chunks.find(c => c.seq === nextSeq);
+        const target =
+          retryConsecutive || this.state.chunks.find(c => c.seq > nextSeq);
+        if (
+          target &&
+          !this.state.isMuted &&
+          !this.state.activeEmergency?.audioUrl
+        ) {
+          this.playChunk(target);
+        } else {
+          this.state = { ...this.state, currentPlayingSeq: null };
+          this.notify();
+        }
+      }, 1500);
+      return;
+    }
+
+    this.state = { ...this.state, currentPlayingSeq: null };
+    this.notify();
   }
 
   private handleMasterAudioAttached(data: {
@@ -270,6 +325,7 @@ class GuardianSosService {
       this.state.activeEmergency &&
       String(this.state.activeEmergency.alertId) === String(data.alertId)
     ) {
+      this.clearChunkTimers();
       // Stop live chunk player once master is available
       this.stopLiveAudio();
 
@@ -291,8 +347,10 @@ class GuardianSosService {
     this.state = { ...this.state, isMuted: nextMuted };
 
     if (nextMuted) {
+      this.audioGeneration++;
+      this.clearChunkTimers();
       await this.stopLiveAudio();
-      await this.stopMasterAudio();
+      await this.stopMasterAudio(false);
     } else {
       // Resume playback of latest or unplayed chunk
       if (
@@ -307,24 +365,48 @@ class GuardianSosService {
   }
 
   public async stopLiveAudio(): Promise<void> {
+    const myGen = this.audioGeneration;
+    this.clearChunkTimers();
     try {
       if (Platform.OS === 'android' && SafeWalkService?.stopLiveAudio) {
         await SafeWalkService.stopLiveAudio();
       }
     } catch {}
-    this.state = { ...this.state, currentPlayingSeq: null };
-    this.notify();
+    if (myGen === this.audioGeneration) {
+      this.state = { ...this.state, currentPlayingSeq: null };
+      this.notify();
+    }
   }
 
   public async playMasterAudio(): Promise<void> {
     const audioUrl = this.state.activeEmergency?.audioUrl;
-    if (!audioUrl) return;
+    const expectedAlertId = this.state.activeEmergency?.alertId;
+    if (!audioUrl || !expectedAlertId) return;
 
+    const myGen = ++this.audioGeneration;
     await this.stopLiveAudio();
-    clearInterval(this.masterTimer);
+    if (
+      myGen !== this.audioGeneration ||
+      !this.state.activeEmergency ||
+      String(this.state.activeEmergency.alertId) !== String(expectedAlertId)
+    ) {
+      return;
+    }
+    if (this.masterTimer) {
+      clearInterval(this.masterTimer);
+      this.masterTimer = null;
+    }
 
     try {
       await Sound.startPlayer(audioUrl);
+      if (
+        myGen !== this.audioGeneration ||
+        !this.state.activeEmergency ||
+        String(this.state.activeEmergency.alertId) !== String(expectedAlertId)
+      ) {
+        Sound.stopPlayer().catch(() => {});
+        return;
+      }
       this.state = {
         ...this.state,
         isMasterPlaying: true,
@@ -333,6 +415,11 @@ class GuardianSosService {
       this.notify();
 
       this.masterTimer = setInterval(() => {
+        if (myGen !== this.audioGeneration) {
+          clearInterval(this.masterTimer);
+          this.masterTimer = null;
+          return;
+        }
         if (this.state.masterPlaybackSeconds >= 30) {
           this.stopMasterAudio();
         } else {
@@ -351,25 +438,36 @@ class GuardianSosService {
     }
   }
 
-  public async stopMasterAudio(): Promise<void> {
-    clearInterval(this.masterTimer);
+  public async stopMasterAudio(bumpGen = true): Promise<void> {
+    if (bumpGen) {
+      this.audioGeneration++;
+    }
+    const myGen = this.audioGeneration;
+    if (this.masterTimer) {
+      clearInterval(this.masterTimer);
+      this.masterTimer = null;
+    }
     try {
       await Sound.stopPlayer();
     } catch {}
-    this.state = {
-      ...this.state,
-      isMasterPlaying: false,
-      masterPlaybackSeconds: 0,
-    };
-    this.notify();
+    if (myGen === this.audioGeneration) {
+      this.state = {
+        ...this.state,
+        isMasterPlaying: false,
+        masterPlaybackSeconds: 0,
+      };
+      this.notify();
+    }
   }
 
   public dismissEmergency(): void {
+    this.audioGeneration++;
+    this.clearChunkTimers();
     if (this.state.activeEmergency) {
       leaveSosAlertRoom(this.state.activeEmergency.alertId);
     }
     this.stopLiveAudio();
-    this.stopMasterAudio();
+    this.stopMasterAudio(false);
 
     this.state = {
       activeEmergency: null,

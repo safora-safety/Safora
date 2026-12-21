@@ -1,7 +1,15 @@
 import { Router, Request, Response, NextFunction } from "express";
+import crypto from "crypto";
 import { WatchdogService } from "../services/watchdogService";
 
 const router = Router();
+
+function safeSecretEqual(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 /**
  * POST /api/internal/tick
@@ -15,7 +23,11 @@ router.post(
     const secret = req.header("X-Internal-Secret");
     const expectedSecret = process.env.INTERNAL_TICK_SECRET;
 
-    if (!expectedSecret || !secret || secret !== expectedSecret) {
+    if (
+      !expectedSecret ||
+      !secret ||
+      !safeSecretEqual(secret, expectedSecret)
+    ) {
       res.status(401).end();
       return;
     }

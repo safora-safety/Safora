@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
+import { useAuth } from '../../context/AuthContext';
 import { sosService } from '../../services/sosService';
 import { reportService } from '../../services/reportService';
 
@@ -30,23 +31,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpenMobile = false,
   onCloseMobile,
 }) => {
-  const { activeEmergency } = useSocket();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const { activeEmergency, isConnected } = useSocket();
   const [internalSosCount, setInternalSosCount] = useState<number>(0);
   const [internalHazardsCount, setInternalHazardsCount] = useState<number>(0);
+  const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const handleOnline = () => setIsBrowserOnline(true);
+    const handleOffline = () => setIsBrowserOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const fetchLiveBadgeCounts = async () => {
     try {
-      const [alerts, reports] = await Promise.allSettled([
+      const [alerts, pendingReports] = await Promise.allSettled([
         sosService.getAdminAlerts(),
-        reportService.getReports(50),
+        reportService.getReportsPaginated(1, 1, 'active'),
       ]);
       if (alerts.status === 'fulfilled') {
         const active = alerts.value.filter((a) => a.status !== 'resolved').length;
         setInternalSosCount(active);
       }
-      if (reports.status === 'fulfilled') {
-        const pending = reports.value.filter((r) => r.status === 'active').length;
-        setInternalHazardsCount(pending);
+      if (pendingReports.status === 'fulfilled') {
+        const total =
+          pendingReports.value.pagination?.totalCount ??
+          pendingReports.value.reports.filter((r) => r.status === 'active').length;
+        setInternalHazardsCount(total);
       }
     } catch {
       // Background count fetch failure handled gracefully
@@ -109,12 +128,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'System Diagnostics',
       icon: Server,
       badge: null,
+      adminOnly: true,
     },
     {
       to: '/logs',
       label: 'Crash & System Logs',
       icon: Terminal,
       badge: null,
+      adminOnly: true,
     },
     {
       to: '/settings',
@@ -122,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Settings,
       badge: null,
     },
-  ];
+  ].filter((item) => !item.adminOnly || isAdmin);
 
   return (
     <>
@@ -137,7 +158,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sidebar Element */}
       <aside
-        className={`fixed md:sticky top-0 md:top-16 z-[9999] md:z-20 w-72 md:w-64 border-r border-white/10 bg-obsidian-850/98 md:bg-obsidian-850/95 backdrop-blur-xl flex flex-col justify-between shrink-0 h-screen md:h-[calc(100vh-4rem)] transition-transform duration-200 ease-in-out shadow-2xl md:shadow-none ${
+        className={`fixed md:sticky top-0 md:top-16 z-[9999] md:z-20 w-72 md:w-64 border-r border-white/10 bg-obsidian-850/[0.98] md:bg-obsidian-850/95 backdrop-blur-xl flex flex-col justify-between shrink-0 h-screen md:h-[calc(100vh-4rem)] transition-transform duration-200 ease-in-out shadow-2xl md:shadow-none ${
           isOpenMobile ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
@@ -207,21 +228,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="p-4 border-t border-white/10 shrink-0">
           <div className="p-3 rounded-xl bg-obsidian-800/80 border border-white/5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-gray-400 font-medium">PostGIS Spatial</span>
-              <span className="text-emerald-400 font-mono text-[11px] flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Active
+              <span className="text-gray-400 font-medium">Live Dispatch</span>
+              <span
+                className={`font-mono text-[11px] flex items-center gap-1 ${
+                  isConnected ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                ></span>
+                {isConnected ? 'Connected' : 'Disconnected'}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-gray-400 font-medium">Cloudinary Vault</span>
-              <span className="text-emerald-400 font-mono text-[11px] flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Online
+              <span className="text-gray-400 font-medium">Network</span>
+              <span
+                className={`font-mono text-[11px] ${
+                  isBrowserOnline ? 'text-indigo-400' : 'text-red-400'
+                }`}
+              >
+                {isBrowserOnline ? 'Browser Online' : 'Offline'}
               </span>
             </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-gray-400 font-medium">Shared Backend</span>
-              <span className="text-indigo-400 font-mono text-[11px]">Render Live</span>
-            </div>
+            {isAdmin && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-gray-400 font-medium">Full Telemetry</span>
+                <NavLink
+                  to="/diagnostics"
+                  className="text-indigo-400 hover:text-indigo-300 font-mono text-[11px]"
+                >
+                  Open Diagnostics
+                </NavLink>
+              </div>
+            )}
           </div>
         </div>
       </aside>

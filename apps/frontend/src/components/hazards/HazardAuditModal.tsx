@@ -56,7 +56,9 @@ export const HazardAuditModal: React.FC<HazardAuditModalProps> = ({
           <div className="p-2.5 rounded-lg bg-white/5 border border-white/5">
             <span className="text-[10px] text-gray-500 block">COORDINATES</span>
             <span className="text-white">
-              {target.latitude.toFixed(4)}, {target.longitude.toFixed(4)}
+              {Number.isFinite(Number(target.latitude)) && Number.isFinite(Number(target.longitude))
+                ? `${Number(target.latitude).toFixed(4)}, ${Number(target.longitude).toFixed(4)}`
+                : 'N/A'}
             </span>
           </div>
           <div className="p-2.5 rounded-lg bg-white/5 border border-white/5">
@@ -68,14 +70,18 @@ export const HazardAuditModal: React.FC<HazardAuditModalProps> = ({
         </div>
 
         <div className="flex justify-between items-center pt-2 border-t border-white/10">
-          <a
-            href={`https://maps.google.com/?q=${target.latitude},${target.longitude}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 font-mono text-[11px]"
-          >
-            <MapPin className="w-3.5 h-3.5" /> View on Google Maps
-          </a>
+          {Number.isFinite(Number(target.latitude)) && Number.isFinite(Number(target.longitude)) ? (
+            <a
+              href={`https://maps.google.com/?q=${encodeURIComponent(`${Number(target.latitude)},${Number(target.longitude)}`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 font-mono text-[11px]"
+            >
+              <MapPin className="w-3.5 h-3.5" /> View on Google Maps
+            </a>
+          ) : (
+            <span className="text-gray-500 font-mono text-[11px]">Coordinates unavailable</span>
+          )}
           <button
             type="button"
             onClick={onClose}

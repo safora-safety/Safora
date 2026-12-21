@@ -20,44 +20,45 @@ export interface AdminSosAlert {
   accuracy?: number;
   batteryPercentage?: number;
   status: 'dispatched' | 'acknowledged' | 'resolved';
-  source?: 'manual' | 'watchdog' | 'test' | string;
+  source?: 'user' | 'watchdog' | 'test' | 'lockscreen_notification' | string;
   audioUrl?: string | null;
   isTest?: boolean;
   createdAt?: string;
 }
 
+export interface SosNotificationWithAlert extends SosNotification {
+  sosAlertId?: string | number | null;
+}
+
 export const sosService = {
   // Fetch real citizen emergency alerts for operations staff queue
   async getAdminAlerts(): Promise<AdminSosAlert[]> {
-    try {
-      const response = await apiClient.get<{ success: boolean; alerts: any[] }>('/sos/alerts');
-      if (response.data.alerts) {
-        return response.data.alerts.map((a) => ({
-          id: a.id,
-          userId: a.user_id || a.userId,
-          userName: a.user_name || a.userName || 'Citizen Beacon',
-          userPhone: a.user_phone || a.userPhone,
-          userEmail: a.user_email || a.userEmail,
-          journeyId: a.journey_id || a.journeyId,
-          latitude: Number(a.latitude),
-          longitude: Number(a.longitude),
-          accuracy: a.accuracy ? Number(a.accuracy) : undefined,
-          batteryPercentage:
-            a.battery_percentage !== undefined && a.battery_percentage !== null
-              ? Number(a.battery_percentage)
-              : a.batteryPercentage,
-          status: a.status || 'dispatched',
-          source: a.source || 'manual',
-          audioUrl: a.audio_url || a.audioUrl,
-          isTest: Boolean(a.is_test ?? a.isTest),
-          createdAt: a.created_at || a.createdAt,
-        }));
-      }
-      return [];
-    } catch (err) {
-      console.warn('[SOS Service] Could not fetch admin alerts:', err);
-      return [];
+    const response = await apiClient.get<{ success: boolean; alerts: any[] }>('/sos/alerts');
+    if (response.data.alerts) {
+      return response.data.alerts.map((a) => ({
+        id: a.id,
+        userId: a.user_id ?? a.userId,
+        userName: a.user_name || a.userName || 'Citizen Beacon',
+        userPhone: a.user_phone || a.userPhone,
+        userEmail: a.user_email || a.userEmail,
+        journeyId: a.journey_id ?? a.journeyId,
+        latitude: Number(a.latitude),
+        longitude: Number(a.longitude),
+        accuracy: a.accuracy != null ? Number(a.accuracy) : undefined,
+        batteryPercentage:
+          a.battery_percentage !== undefined && a.battery_percentage !== null
+            ? Number(a.battery_percentage)
+            : a.batteryPercentage !== undefined && a.batteryPercentage !== null
+            ? Number(a.batteryPercentage)
+            : undefined,
+        status: a.status || 'dispatched',
+        source: a.source || 'user',
+        audioUrl: a.audio_url || a.audioUrl,
+        isTest: Boolean(a.is_test ?? a.isTest),
+        createdAt: a.created_at || a.createdAt,
+      }));
     }
+    return [];
   },
 
   // Update alert status (staff only)
@@ -69,33 +70,32 @@ export const sosService = {
   },
 
   // Fetch inbound notifications / SOS feeds
-  async getNotifications(): Promise<SosNotification[]> {
-    try {
-      const response = await apiClient.get<{ success: boolean; notifications: any[] }>('/notifications');
-      if (response.data.notifications) {
-        return response.data.notifications.map((n) => ({
-          id: n.id,
-          userId: n.user_id,
-          senderId: n.sender_id,
-          senderName: n.sender_name || 'Emergency Beacon',
-          senderPhone: n.sender_phone,
-          type: n.type || 'sos_alert',
-          title: n.title,
-          body: n.body,
-          latitude: Number(n.latitude),
-          longitude: Number(n.longitude),
-          batteryPercentage: n.battery_percentage,
-          audioUrl: n.audio_url,
-          isTest: n.is_test,
-          isRead: n.is_read,
-          createdAt: n.created_at,
-        }));
-      }
-      return [];
-    } catch (err) {
-      console.warn('[SOS Service] Could not fetch notifications:', err);
-      return [];
+  async getNotifications(): Promise<SosNotificationWithAlert[]> {
+    const response = await apiClient.get<{ success: boolean; notifications: any[] }>('/notifications');
+    if (response.data.notifications) {
+      return response.data.notifications.map((n) => ({
+        id: n.id,
+        userId: n.userId,
+        senderId: n.senderId,
+        senderName: n.senderName || 'Emergency Beacon',
+        senderPhone: n.senderPhone,
+        type: n.type || 'sos_alert',
+        title: n.title,
+        body: n.body,
+        latitude: n.latitude != null && Number.isFinite(Number(n.latitude)) ? Number(n.latitude) : null,
+        longitude: n.longitude != null && Number.isFinite(Number(n.longitude)) ? Number(n.longitude) : null,
+        batteryPercentage:
+          n.batteryPercentage !== undefined && n.batteryPercentage !== null
+            ? Number(n.batteryPercentage)
+            : undefined,
+        audioUrl: n.audioUrl,
+        isTest: Boolean(n.isTest),
+        isRead: Boolean(n.isRead),
+        createdAt: n.createdAt,
+        sosAlertId: n.sosAlertId ?? null,
+      }));
     }
+    return [];
   },
 
   // Mark an emergency notification as resolved / acknowledged

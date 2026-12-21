@@ -14,6 +14,7 @@ import {
   registerEmailRateLimiter,
   loginEmailRateLimiter,
   loginIpRateLimiter,
+  changePasswordRateLimiter,
 } from "../middleware/rateLimiter";
 import {
   registerSchema,
@@ -55,6 +56,7 @@ router.patch(
 router.post(
   "/change-password",
   authMiddleware as any,
+  changePasswordRateLimiter,
   validateBody(changePasswordSchema),
   changePassword,
 );

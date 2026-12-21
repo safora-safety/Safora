@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { reportService } from '../services/reportService';
-import { sosService } from '../services/sosService';
+import { sosService, AdminSosAlert } from '../services/sosService';
 import { journeyService, ActiveJourney } from '../services/journeyService';
 import { useSocket } from '../context/SocketContext';
-import { HazardReport, SosNotification } from '@safora/shared-types';
+import { useAuth } from '../context/AuthContext';
+import { HazardReport } from '@safora/shared-types';
 import { StatCard } from '../components/common/StatCard';
 import { LiveCommandMap } from '../components/map/LiveCommandMap';
 import { Badge } from '../components/common/Badge';
@@ -22,29 +23,87 @@ import { useNavigate } from 'react-router-dom';
 
 export const DashboardPage: React.FC = () => {
   const [hazards, setHazards] = useState<HazardReport[]>([]);
-  const [sosAlerts, setSosAlerts] = useState<SosNotification[]>([]);
+  const [sosAlerts, setSosAlerts] = useState<AdminSosAlert[]>([]);
   const [activeJourneys, setActiveJourneys] = useState<ActiveJourney[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [inspectedPhoto, setInspectedPhoto] = useState<string | null>(null);
+  const [drillFeedback, setDrillFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const drillFeedbackTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const { activeEmergency, broadcastTestSos } = useSocket();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const navigate = useNavigate();
+
+  useEffect(() => {
+    return () => {
+      if (drillFeedbackTimerRef.current) {
+        clearTimeout(drillFeedbackTimerRef.current);
+        drillFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleTriggerDrillSos = async () => {
+    const confirmed = window.confirm(
+      'Trigger a simulated SOS drill beacon at Dehradun (30.3165, 78.0322)? This will send a test alert to all online dispatchers.'
+    );
+    if (!confirmed) return;
+    setDrillFeedback(null);
+    try {
+      await broadcastTestSos(30.3165, 78.0322);
+      setDrillFeedback({ type: 'success', message: 'Simulated SOS drill dispatched successfully.' });
+    } catch (err: any) {
+      setDrillFeedback({
+        type: 'error',
+        message: err?.response?.data?.message || 'Failed to trigger simulated SOS drill.',
+      });
+    }
+    if (drillFeedbackTimerRef.current) clearTimeout(drillFeedbackTimerRef.current);
+    drillFeedbackTimerRef.current = setTimeout(() => {
+      setDrillFeedback(null);
+      drillFeedbackTimerRef.current = null;
+    }, 4500);
+  };
 
   const loadData = async () => {
     setIsLoading(true);
+    setLoadError(null);
     const t0 = Date.now();
     try {
-      const [fetchedHazards, fetchedSos, journeysRes] = await Promise.all([
+      const [hazardsRes, sosRes, journeysRes] = await Promise.allSettled([
         reportService.getReports(100),
-        sosService.getNotifications(),
+        sosService.getAdminAlerts(),
         journeyService.getActiveJourneys(),
       ]);
-      setHazards(fetchedHazards);
-      setSosAlerts(fetchedSos);
-      setActiveJourneys(Array.isArray(journeysRes) ? journeysRes : []);
-      setLatencyMs(Math.max(12, Date.now() - t0));
+
+      const failures: string[] = [];
+      if (hazardsRes.status === 'fulfilled') {
+        setHazards(hazardsRes.value);
+      } else {
+        failures.push('hazards');
+      }
+
+      if (sosRes.status === 'fulfilled') {
+        setSosAlerts(sosRes.value);
+      } else {
+        failures.push('SOS alerts');
+      }
+
+      if (journeysRes.status === 'fulfilled') {
+        setActiveJourneys(Array.isArray(journeysRes.value) ? journeysRes.value : []);
+      } else {
+        failures.push('Safe Walks');
+      }
+
+      if (failures.length > 0) {
+        setLoadError(`Unable to refresh ${failures.join(', ')} from the backend API.`);
+      }
+      setLatencyMs(Date.now() - t0);
     } catch (err) {
       console.warn('Could not load operational data:', err);
+      setLoadError('Unable to reach backend services. Please retry.');
     } finally {
       setIsLoading(false);
     }
@@ -57,7 +116,12 @@ export const DashboardPage: React.FC = () => {
   }, []);
 
   const pendingHazardsCount = hazards.filter((h) => h.status === 'active').length;
-  const activeSosCount = sosAlerts.filter((s) => !s.isRead && s.type === 'sos_alert').length;
+  const unresolvedSosAlerts = sosAlerts.filter((s) => s.status !== 'resolved');
+  const activeEmergencyAlreadyListed =
+    activeEmergency != null &&
+    unresolvedSosAlerts.some((s) => String(s.id) === String(activeEmergency.alertId));
+  const activeSosCount =
+    unresolvedSosAlerts.length + (activeEmergency && !activeEmergencyAlreadyListed ? 1 : 0);
 
   return (
     <div className="p-3 sm:p-6 space-y-4 sm:space-y-6">
@@ -74,7 +138,7 @@ export const DashboardPage: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <button
-            onClick={() => broadcastTestSos(30.3165, 78.0322)}
+            onClick={handleTriggerDrillSos}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-red-300 font-semibold text-xs transition-colors"
             title="Simulate an emergency SOS broadcast drill on WebSocket"
           >
@@ -93,11 +157,46 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Drill Feedback Banner */}
+      {drillFeedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-mono flex items-center justify-between gap-2.5 ${
+            drillFeedback.type === 'success'
+              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+              : 'bg-red-950/60 border-red-500/40 text-red-200'
+          }`}
+        >
+          <span>{drillFeedback.message}</span>
+          <button
+            onClick={() => setDrillFeedback(null)}
+            className="text-xs opacity-75 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Error Banner */}
+      {loadError && (
+        <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            onClick={loadData}
+            className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* KPI Cards — All fully interactive */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Active SOS Beacons"
-          value={activeEmergency ? activeSosCount + 1 : activeSosCount}
+          value={activeSosCount}
           subtitle="Awaiting response · Click to view"
           icon={Flame}
           variant="danger"
@@ -122,11 +221,11 @@ export const DashboardPage: React.FC = () => {
         />
         <StatCard
           title="Backend Latency"
-          value={latencyMs ? `${latencyMs} ms` : 'Measuring...'}
-          subtitle="Live telemetry probe · Click for health"
+          value={latencyMs != null ? `${latencyMs} ms` : 'Measuring...'}
+          subtitle={isAdmin ? 'Live telemetry probe · Click for health' : 'Live telemetry probe'}
           icon={Activity}
-          variant={latencyMs && latencyMs < 120 ? 'success' : 'info'}
-          onClick={() => navigate('/diagnostics')}
+          variant={latencyMs != null && latencyMs < 120 ? 'success' : 'info'}
+          onClick={isAdmin ? () => navigate('/diagnostics') : undefined}
         />
       </div>
 
@@ -178,7 +277,11 @@ export const DashboardPage: React.FC = () => {
                 </div>
                 <div className="font-bold text-sm">{activeEmergency.userName || 'Citizen in Distress'}</div>
                 <div className="text-xs text-red-200 font-mono">
-                  GPS: {activeEmergency.latitude.toFixed(4)}, {activeEmergency.longitude.toFixed(4)}
+                  GPS:{' '}
+                  {Number.isFinite(Number(activeEmergency.latitude)) &&
+                  Number.isFinite(Number(activeEmergency.longitude))
+                    ? `${Number(activeEmergency.latitude).toFixed(4)}, ${Number(activeEmergency.longitude).toFixed(4)}`
+                    : 'N/A'}
                 </div>
                 <button
                   onClick={() => navigate('/sos')}
@@ -197,15 +300,29 @@ export const DashboardPage: React.FC = () => {
                 className="p-4 rounded-xl bg-obsidian-800/80 border border-red-500/30 hover:border-red-500/60 hover:bg-obsidian-750 transition-all cursor-pointer space-y-2"
               >
                 <div className="flex items-center justify-between">
-                  <Badge variant="danger" size="sm">SOS ALERT</Badge>
+                  <Badge variant={sos.status === 'resolved' ? 'success' : sos.status === 'acknowledged' ? 'warning' : 'danger'} size="sm">
+                    {sos.status.toUpperCase()}
+                  </Badge>
                   <span className="text-[10px] font-mono text-gray-400">
                     {sos.createdAt ? new Date(sos.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent'}
                   </span>
                 </div>
-                <div className="font-semibold text-sm text-white">{sos.senderName}</div>
-                <p className="text-xs text-gray-300 line-clamp-2">{sos.body}</p>
+                <div className="font-semibold text-sm text-white">{sos.userName || 'Citizen Beacon'}</div>
+                <p className="text-xs text-gray-300 line-clamp-2">
+                  {sos.isTest
+                    ? 'System verification drill.'
+                    : sos.source === 'watchdog'
+                    ? 'Watchdog escalation: route deviation unconfirmed.'
+                    : `GPS: ${
+                        Number.isFinite(Number(sos.latitude)) && Number.isFinite(Number(sos.longitude))
+                          ? `${Number(sos.latitude).toFixed(4)}, ${Number(sos.longitude).toFixed(4)}`
+                          : 'N/A'
+                      }`}
+                </p>
                 <div className="flex items-center justify-between pt-1 border-t border-white/5 text-[11px] text-gray-400">
-                  <span className="font-mono">Battery: {sos.batteryPercentage || 85}%</span>
+                  <span className="font-mono">
+                    Battery: {sos.batteryPercentage != null ? `${sos.batteryPercentage}%` : 'N/A'}
+                  </span>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -231,7 +348,7 @@ export const DashboardPage: React.FC = () => {
                 >
                   <div className="flex items-center justify-between">
                     <Badge variant={h.status === 'active' ? 'warning' : 'success'} size="sm">
-                      {h.category.replace('_', ' ')}
+                      {(h.category || 'other').replace(/_/g, ' ')}
                     </Badge>
                     <span className="text-xs font-mono font-bold text-amber-400">
                       Sev {h.severity}/5
@@ -243,7 +360,10 @@ export const DashboardPage: React.FC = () => {
                   )}
                   {h.photoUrl && (
                     <button
-                      onClick={() => setInspectedPhoto(h.photoUrl!)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInspectedPhoto(h.photoUrl!);
+                      }}
                       className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium pt-1"
                     >
                       <span>View Photo Evidence</span>

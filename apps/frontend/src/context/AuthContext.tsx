@@ -9,6 +9,7 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  updateToken: (newToken: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -16,27 +17,59 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => authService.getStoredUser());
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('safora_admin_token'));
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(localStorage.getItem('safora_admin_token')));
 
   useEffect(() => {
+    let cancelled = false;
+
     async function verifySession() {
-      if (token) {
-        try {
-          const freshUser = await authService.getMe();
+      if (!token) {
+        if (!cancelled) setIsLoading(false);
+        return;
+      }
+
+      if (!cancelled) setIsLoading(true);
+      try {
+        const freshUser = await authService.getMe();
+        if (!cancelled) {
           setUser(freshUser);
-        } catch {
-          // Token expired or invalid or backend unreachable
-          authService.logout();
-          setUser(null);
-          setToken(null);
         }
+      } catch (err: any) {
+        const status = err?.response?.status;
+        // Only clear session on explicit unauthorized/forbidden responses.
+        // Preserve session across transient network errors, timeouts, or 5xx cold starts.
+        if (status === 401 || status === 403) {
+          authService.logout();
+          if (!cancelled) {
+            setUser(null);
+            setToken(null);
+          }
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
     }
+
     verifySession();
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   const login = async (email: string, password: string) => {
-    const res = await authService.login(email, password);
+    const res = await authService.login(email, password, false);
+    if (!res.user || (res.user.role !== 'admin' && res.user.role !== 'moderator')) {
+      authService.logout();
+      const err = new Error('Access Denied: Administrator or Dispatcher privileges required.') as Error & {
+        code?: string;
+      };
+      err.code = 'FORBIDDEN_ROLE';
+      throw err;
+    }
+    if (res.token) {
+      localStorage.setItem('safora_admin_token', res.token);
+      localStorage.setItem('safora_admin_user', JSON.stringify(res.user));
+    }
     setUser(res.user);
     setToken(res.token);
   };
@@ -45,6 +78,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authService.logout();
     setUser(null);
     setToken(null);
+  };
+
+  const updateToken = (newToken: string) => {
+    if (!newToken) return;
+    localStorage.setItem('safora_admin_token', newToken);
+    setToken(newToken);
   };
 
   return (
@@ -56,6 +95,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         login,
         logout,
+        updateToken,
       }}
     >
       {children}

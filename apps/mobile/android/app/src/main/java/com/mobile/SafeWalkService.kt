@@ -26,6 +26,7 @@ import com.facebook.react.bridge.Arguments
 import java.io.ByteArrayOutputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -43,6 +44,7 @@ import okhttp3.Response
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,6 +52,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.atomic.AtomicLong
 import android.database.sqlite.SQLiteDatabase
 
 class SafeWalkService : Service(), LocationListener {
@@ -57,7 +62,23 @@ class SafeWalkService : Service(), LocationListener {
     companion object {
         const val TAG = "SafeWalkService"
         const val CHANNEL_ID = "safewalk_corridor"
+        const val EMERGENCY_CHANNEL_ID = "emergency_sos"
         const val NOTIFICATION_ID = 9001
+
+        private const val PREFS_NAME = "safora_safewalk_prefs"
+        private const val KEY_ACTIVE = "active"
+        private const val KEY_JOURNEY_ID = "journey_id"
+        private const val KEY_DEST_LAT = "dest_lat_bits"
+        private const val KEY_DEST_LNG = "dest_lng_bits"
+        private const val KEY_DEST_NAME = "dest_name"
+        private const val KEY_TOTAL_DISTANCE = "total_distance_bits"
+
+        private const val DEFAULT_API_BASE_URL = "https://safora-backend.onrender.com/api"
+        private const val MAX_AUDIO_FILE_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val MAX_AUDIO_FILES = 10
+        private const val MAX_PENDING_AUDIO_CHUNKS = 60
+        private val VALID_ALERT_ID_REGEX = Regex("[^a-zA-Z0-9_-]")
+        private val OPUS_SUPPORTED_SAMPLE_RATES = listOf(8000, 12000, 16000, 24000, 48000)
 
         const val ACTION_START = "com.mobile.action.START_SAFE_WALK"
         const val ACTION_STOP = "com.mobile.action.STOP_SAFE_WALK"
@@ -77,8 +98,25 @@ class SafeWalkService : Service(), LocationListener {
         const val EXTRA_REMAINING_DISTANCE = "remaining_distance"
         const val EXTRA_REMAINING_SECONDS = "remaining_seconds"
 
+        @Volatile
         var isServiceRunning = false
             private set
+
+        @Volatile
+        var isServiceAlive = false
+            private set
+
+        @Volatile
+        var isAudioRunning = false
+            private set
+
+        @Volatile
+        var activeInstance: WeakReference<SafeWalkService>? = null
+            private set
+
+        @Volatile
+        var latestAuthToken: String = ""
+            internal set
     }
 
     private var journeyId: String = ""
@@ -86,10 +124,15 @@ class SafeWalkService : Service(), LocationListener {
     private var destLng: Double = 0.0
     private var destName: String = "Destination"
     private var totalDistanceMeters: Double = 0.0
+    @Volatile
     private var authToken: String = ""
 
     private var lastLat: Double = 0.0
     private var lastLng: Double = 0.0
+    @Volatile
+    private var lastGpsFixTimestamp: Long = 0L
+    @Volatile
+    private var lastLocationAccuracy: Float = Float.MAX_VALUE
     private var lastRoadRouteDistanceMeters: Double = -1.0
     private var lastRoadRouteEtaSecs: Double = -1.0
     private var lastRoadRouteTimestamp: Long = 0L
@@ -100,14 +143,22 @@ class SafeWalkService : Service(), LocationListener {
 
     @Volatile
     private var isRecordingAudio = false
+        set(value) {
+            field = value
+            isAudioRunning = value
+        }
     @Volatile
     private var currentRecordingAlertId: String = ""
     private var audioRecordThread: Thread? = null
+    @Volatile
     private var audioRecord: AudioRecord? = null
+    @Volatile
     private var currentAudioFile: File? = null
-    private var audioWakeLock: PowerManager.WakeLock? = null
+    private val activeAudioWakeLocks = CopyOnWriteArrayList<PowerManager.WakeLock>()
+    private val recordingGeneration = AtomicLong(0L)
     private val pendingNativeChunks = CopyOnWriteArrayList<PendingAudioChunk>()
     private val audioEncoderExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val retryExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     data class PendingAudioChunk(
         val seq: Int,
@@ -130,78 +181,209 @@ class SafeWalkService : Service(), LocationListener {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceAlive = true
+        activeInstance = WeakReference(this)
+        if (authToken.isEmpty() && latestAuthToken.isNotEmpty()) {
+            authToken = latestAuthToken
+        }
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         createNotificationChannel()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val action = intent?.action
+    private fun apiBaseUrl(): String {
+        val raw = try {
+            (BuildConfig::class.java.getField("API_BASE_URL").get(null) as? String)
+                ?.trim()
+                .orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        val base = if (raw.isNotEmpty()) raw else DEFAULT_API_BASE_URL
+        val trimmed = base.trimEnd('/')
+        return if (trimmed.endsWith("/api")) trimmed else "$trimmed/api"
+    }
 
-        when (action) {
+    fun setAuthToken(newToken: String) {
+        authToken = newToken
+        latestAuthToken = newToken
+    }
+
+    private fun clearAuthTokenIfMatches(failedToken: String) {
+        if (failedToken.isNotEmpty() && (authToken == failedToken || latestAuthToken == failedToken)) {
+            if (authToken == failedToken) authToken = ""
+            if (latestAuthToken == failedToken) latestAuthToken = ""
+        }
+    }
+
+    fun updateEmergencyAlertId(rawAlertId: String, token: String?) {
+        if (!token.isNullOrEmpty()) {
+            setAuthToken(token)
+        }
+        val safeAlertId = sanitizeAlertId(rawAlertId)
+        if (isValidRealAlertId(safeAlertId)) {
+            currentRecordingAlertId = safeAlertId
+            Log.i(TAG, "Native alert ID updated to: $safeAlertId")
+            flushPendingNativeAudioChunks(safeAlertId)
+        }
+    }
+
+    private fun persistSafeWalkState() {
+        try {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_ACTIVE, true)
+                .putString(KEY_JOURNEY_ID, journeyId)
+                .putLong(KEY_DEST_LAT, java.lang.Double.doubleToRawLongBits(destLat))
+                .putLong(KEY_DEST_LNG, java.lang.Double.doubleToRawLongBits(destLng))
+                .putString(KEY_DEST_NAME, destName)
+                .putLong(KEY_TOTAL_DISTANCE, java.lang.Double.doubleToRawLongBits(totalDistanceMeters))
+                .apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to persist SafeWalk state: ${e.message}")
+        }
+    }
+
+    private fun clearSafeWalkState() {
+        try {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to clear SafeWalk state: ${e.message}")
+        }
+    }
+
+    private fun restoreSafeWalkState(): Boolean {
+        return try {
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(KEY_ACTIVE, false)) return false
+            val savedJourneyId = prefs.getString(KEY_JOURNEY_ID, "") ?: ""
+            if (savedJourneyId.isEmpty()) return false
+            journeyId = savedJourneyId
+            destLat = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_DEST_LAT, 0L))
+            destLng = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_DEST_LNG, 0L))
+            destName = prefs.getString(KEY_DEST_NAME, "Destination") ?: "Destination"
+            totalDistanceMeters = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_TOTAL_DISTANCE, 0L))
+            if (authToken.isEmpty()) {
+                getStoredAuthToken()
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to restore SafeWalk state: ${e.message}")
+            false
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == null) {
+            if (restoreSafeWalkState()) {
+                Log.i(TAG, "Restored active SafeWalk ($journeyId) after process restart")
+                startSafeWalkForeground()
+                return START_STICKY
+            }
+            Log.i(TAG, "Null intent restart with no active SafeWalk state; stopping cleanly")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        when (intent.action) {
             ACTION_START -> {
                 journeyId = intent.getStringExtra(EXTRA_JOURNEY_ID) ?: ""
                 destLat = intent.getDoubleExtra(EXTRA_DEST_LAT, 0.0)
                 destLng = intent.getDoubleExtra(EXTRA_DEST_LNG, 0.0)
                 destName = intent.getStringExtra(EXTRA_DEST_NAME) ?: "Destination"
                 totalDistanceMeters = intent.getDoubleExtra(EXTRA_TOTAL_DISTANCE, 0.0)
-                authToken = intent.getStringExtra(EXTRA_AUTH_TOKEN) ?: ""
+                lastRoadRouteDistanceMeters = -1.0
+                lastRoadRouteEtaSecs = -1.0
+                lastRoadRouteTimestamp = 0L
+                lastLocationAccuracy = Float.MAX_VALUE
+                lastGpsFixTimestamp = 0L
+                val token = intent.getStringExtra(EXTRA_AUTH_TOKEN)
+                if (!token.isNullOrEmpty()) {
+                    setAuthToken(token)
+                }
+                persistSafeWalkState()
                 startSafeWalkForeground()
             }
             ACTION_STOP -> {
+                clearSafeWalkState()
                 stopSafeWalk()
+                return if (isRecordingAudio) START_STICKY else START_NOT_STICKY
             }
             ACTION_RECORD_AUDIO -> {
-                val alertId = intent.getStringExtra(EXTRA_ALERT_ID) ?: "emergency"
+                val rawAlertId = intent.getStringExtra(EXTRA_ALERT_ID) ?: "emergency"
                 val token = intent.getStringExtra(EXTRA_AUTH_TOKEN)
                 if (!token.isNullOrEmpty()) {
-                    authToken = token
+                    setAuthToken(token)
                 }
-                if (alertId.isNotEmpty() && alertId != "emergency" && alertId != "sos_emergency") {
-                    currentRecordingAlertId = alertId
+                val safeAlertId = sanitizeAlertId(rawAlertId)
+                if (isValidRealAlertId(safeAlertId)) {
+                    currentRecordingAlertId = safeAlertId
+                } else if (!isRecordingAudio) {
+                    currentRecordingAlertId = ""
+                    pendingNativeChunks.clear()
                 }
-                ensureAudioForegroundNotification()
-                startLockScreenAudio(alertId)
+                if (ensureAudioForegroundNotification()) {
+                    val startedPath = startLockScreenAudio(safeAlertId)
+                    if (startedPath == null && !isServiceRunning && !isRecordingAudio) {
+                        return START_NOT_STICKY
+                    }
+                } else {
+                    Log.w(TAG, "Microphone foreground service unavailable; aborting native AudioRecord for alert=$safeAlertId")
+                    val failMap = Arguments.createMap().apply {
+                        putString("alertId", safeAlertId)
+                        putString("error", "NATIVE_MIC_FGS_FAILED")
+                    }
+                    SafeWalkServiceModule.emitEvent("onSosAudioFailed", failMap)
+                    checkStopService()
+                    return if (isServiceRunning || isRecordingAudio) START_STICKY else START_NOT_STICKY
+                }
             }
             ACTION_UPDATE_ALERT_ID -> {
-                val alertId = intent.getStringExtra(EXTRA_ALERT_ID) ?: ""
+                val rawAlertId = intent.getStringExtra(EXTRA_ALERT_ID) ?: ""
                 val token = intent.getStringExtra(EXTRA_AUTH_TOKEN)
-                if (!token.isNullOrEmpty()) {
-                    authToken = token
-                }
-                if (alertId.isNotEmpty() && alertId != "emergency" && alertId != "sos_emergency") {
-                    currentRecordingAlertId = alertId
-                    Log.i(TAG, "Native alert ID updated to: $alertId")
-                    flushPendingNativeAudioChunks(alertId)
-                }
+                updateEmergencyAlertId(rawAlertId, token)
             }
             ACTION_STOP_AUDIO -> {
                 stopAudioRecording()
+                return if (isServiceRunning) START_STICKY else START_NOT_STICKY
             }
             ACTION_TRIGGER_SOS -> {
                 triggerEmergencySosNatively()
             }
             ACTION_UPDATE_PROGRESS -> {
-                val remDist = intent.getDoubleExtra(EXTRA_REMAINING_DISTANCE, -1.0)
-                val remSecs = intent.getDoubleExtra(EXTRA_REMAINING_SECONDS, -1.0)
-                if (remDist >= 0.0) {
-                    updateRouteProgressNatively(remDist, remSecs)
+                if (isServiceRunning) {
+                    val remDist = intent.getDoubleExtra(EXTRA_REMAINING_DISTANCE, -1.0)
+                    val remSecs = intent.getDoubleExtra(EXTRA_REMAINING_SECONDS, -1.0)
+                    if (remDist >= 0.0) {
+                        updateRouteProgressNatively(remDist, remSecs)
+                    }
                 }
             }
         }
 
-        return START_STICKY
+        return if (isServiceRunning || isRecordingAudio) START_STICKY else START_NOT_STICKY
     }
 
-    private fun ensureAudioForegroundNotification() {
+    private fun createLaunchPendingIntent(): PendingIntent? {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getActivity(this, 0, launchIntent, flags)
+    }
+
+    private fun ensureAudioForegroundNotification(): Boolean {
+        createNotificationChannel()
         try {
-            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(this, EMERGENCY_CHANNEL_ID)
                 .setContentTitle("🚨 SAFORA · Emergency SOS Recording")
                 .setContentText("Capturing & streaming live ambient audio evidence...")
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .build()
+            createLaunchPendingIntent()?.let { builder.setContentIntent(it) }
+            val notification = builder.build()
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
@@ -211,26 +393,32 @@ class SafeWalkService : Service(), LocationListener {
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     }
                     startForeground(NOTIFICATION_ID, notification, fgsType)
+                    return true
                 } catch (e: Exception) {
                     Log.w(TAG, "Typed startForeground failed: ${e.message}, attempting location-typed fallback")
                     try {
                         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                        return false
                     } catch (fallbackEx: Exception) {
-                        Log.w(TAG, "Fallback typed startForeground failed: ${fallbackEx.message}")
+                        Log.e(TAG, "Fallback typed startForeground failed: ${fallbackEx.message}; stopping service gracefully")
+                        stopSelf()
+                        return false
                     }
                 }
             } else {
                 startForeground(NOTIFICATION_ID, notification)
+                return true
             }
         } catch (e: Exception) {
-            Log.e(TAG, "ensureAudioForegroundNotification failed: ${e.message}")
+            Log.e(TAG, "ensureAudioForegroundNotification failed: ${e.message}; stopping service gracefully")
+            stopSelf()
+            return false
         }
     }
 
-
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val walkChannel = NotificationChannel(
                 CHANNEL_ID,
                 "Safe Walk Virtual Escort",
                 NotificationManager.IMPORTANCE_LOW
@@ -239,21 +427,37 @@ class SafeWalkService : Service(), LocationListener {
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            notificationManager?.createNotificationChannel(channel)
+            notificationManager?.createNotificationChannel(walkChannel)
+
+            val sosChannel = NotificationChannel(
+                EMERGENCY_CHANNEL_ID,
+                "Emergency SOS Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "High-priority distress alerts, panic signals, and safety drills"
+                enableLights(true)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            notificationManager?.createNotificationChannel(sosChannel)
         }
     }
 
     private fun startSafeWalkForeground() {
         isServiceRunning = true
 
-        // 1. Acquire partial wake lock to keep GPS/OkHttp alive when screen is locked (TRG-2-lite)
+        // 1. Acquire partial wake lock safely without leaking an existing lock
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = powerManager.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
             "SafeWalkService::CorridorWakeLock"
         ).apply {
             setReferenceCounted(false)
-            acquire(60 * 60 * 1000L) // 1 hour max safety timeout
+            acquire(4 * 60 * 60 * 1000L) // 4 hour max safety timeout
         }
 
         // 2. Start initial Google Maps-style foreground notification
@@ -271,33 +475,102 @@ class SafeWalkService : Service(), LocationListener {
                 }
                 startForeground(NOTIFICATION_ID, notification, fgsType)
             } catch (e: Exception) {
-                Log.w(TAG, "Typed startForeground failed, falling back to standard: ${e.message}")
-                startForeground(NOTIFICATION_ID, notification)
+                var started = false
+                if (isRecordingAudio) {
+                    try {
+                        Log.w(TAG, "LOCATION|MICROPHONE startForeground failed during active audio, falling back to LOCATION-only: ${e.message}")
+                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                        started = true
+                    } catch (locFallbackEx: Exception) {
+                        Log.w(TAG, "LOCATION-only fallback startForeground also failed: ${locFallbackEx.message}")
+                    }
+                }
+                if (!started) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        // Android 14+ forbids untyped startForeground when multiple FGS types are in manifest
+                        Log.e(TAG, "Location typed startForeground failed on API 34+: ${e.message}; stopping cleanly")
+                        isServiceRunning = false
+                        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+                        wakeLock = null
+                        stopSelf()
+                        return
+                    } else {
+                        try {
+                            Log.w(TAG, "Typed startForeground failed on API < 34, falling back to untyped: ${e.message}")
+                            startForeground(NOTIFICATION_ID, notification)
+                        } catch (fallbackEx: Exception) {
+                            Log.e(TAG, "Fallback startForeground failed: ${fallbackEx.message}; stopping cleanly")
+                            isServiceRunning = false
+                            try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+                            wakeLock = null
+                            stopSelf()
+                            return
+                        }
+                    }
+                }
             }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        // 3. Register native location updates (4s interval or 3 meters distance)
+        // 3. Seed last known coordinates & register BOTH GPS and Network providers if enabled
+        locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val lm = locationManager ?: return
+
         try {
-            locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            if (locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
-                locationManager?.requestLocationUpdates(
+            val gpsLast = try { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) } catch (_: Exception) { null }
+            val netLast = try { lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) } catch (_: Exception) { null }
+            val bestLast = when {
+                gpsLast != null && netLast != null -> if (gpsLast.time >= netLast.time) gpsLast else netLast
+                else -> gpsLast ?: netLast
+            }
+            if (bestLast != null) {
+                lastLat = bestLast.latitude
+                lastLng = bestLast.longitude
+                Log.i(TAG, "Seeded initial location from lastKnownLocation: $lastLat, $lastLng")
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Location permission missing when reading last known location: ${e.message}")
+        }
+
+        // Remove any prior listener registration to avoid duplicate callbacks on re-START
+        try { lm.removeUpdates(this) } catch (_: Exception) {}
+
+        var registeredAny = false
+        try {
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
                     4000L,
                     3f,
                     this
                 )
-            } else if (locationManager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true) {
-                locationManager?.requestLocationUpdates(
+                registeredAny = true
+            }
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "GPS_PROVIDER unavailable: ${e.message}")
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Location permission missing for GPS_PROVIDER: ${e.message}")
+        }
+
+        try {
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
                     4000L,
                     3f,
                     this
                 )
+                registeredAny = true
             }
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "NETWORK_PROVIDER unavailable: ${e.message}")
         } catch (e: SecurityException) {
-            Log.w(TAG, "Location permission missing in SafeWalkService: ${e.message}")
+            Log.w(TAG, "Location permission missing for NETWORK_PROVIDER: ${e.message}")
+        }
+
+        if (!registeredAny) {
+            Log.w(TAG, "No location provider could be registered in SafeWalkService")
         }
     }
 
@@ -313,17 +586,7 @@ class SafeWalkService : Service(), LocationListener {
         etaText: String,
         progressPercent: Int
     ): Notification {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            launchIntent,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-        )
+        val contentIntent = createLaunchPendingIntent()
 
         // Action 1: Exit navigation / Stop walk directly from notification
         val stopIntent = Intent(this, SafeWalkService::class.java).apply {
@@ -355,19 +618,19 @@ class SafeWalkService : Service(), LocationListener {
             }
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("🚶‍♀️ SAFORA · $etaText")
             .setContentText("$distText · Route to $destName")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(contentIntent)
             .setProgress(100, Math.min(100, Math.max(0, progressPercent)), false)
             .addAction(android.R.drawable.ic_dialog_alert, "🚨 SOS", sosPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Exit Safe Walk", stopPending)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
+        contentIntent?.let { builder.setContentIntent(it) }
+        return builder.build()
     }
 
     // Called by JS to sync exact road network distance and walking ETA to foreground notification
@@ -378,6 +641,10 @@ class SafeWalkService : Service(), LocationListener {
 
         if (totalDistanceMeters <= 0.0 || distMeters > totalDistanceMeters) {
             totalDistanceMeters = distMeters
+        }
+
+        if (isRecordingAudio) {
+            return
         }
 
         val progressPercent = if (totalDistanceMeters > 0.0) {
@@ -408,6 +675,10 @@ class SafeWalkService : Service(), LocationListener {
     fun updateProgress(currentLat: Double, currentLng: Double) {
         lastLat = currentLat
         lastLng = currentLng
+
+        if (isRecordingAudio) {
+            return
+        }
 
         if (destLat == 0.0 && destLng == 0.0) {
             val notification = buildNotification("Monitoring active corridor", "Escort Active", 0)
@@ -457,24 +728,49 @@ class SafeWalkService : Service(), LocationListener {
      * Guarantees location breadcrumbs keep reaching Render and Neon DB
      * even when the phone is locked and Android suspends the JS thread.
      */
+    private fun sanitizeAlertId(raw: String): String {
+        val cleaned = raw.replace(VALID_ALERT_ID_REGEX, "")
+        return if (cleaned.isEmpty()) "emergency" else cleaned
+    }
+
+    private fun isValidRealAlertId(alertId: String): Boolean {
+        return alertId.isNotEmpty() && alertId != "emergency" && alertId != "sos_emergency"
+    }
+
+    private fun audioFileExtension(mimeType: String): String {
+        return when (mimeType.lowercase(Locale.ROOT)) {
+            "audio/ogg" -> ".ogg"
+            "audio/mp4" -> ".m4a"
+            "audio/wav" -> ".wav"
+            else -> ".wav"
+        }
+    }
+
+    private fun resolveActiveAlertId(fallbackAlertId: String): String {
+        val current = currentRecordingAlertId
+        return if (isValidRealAlertId(current)) current else fallbackAlertId
+    }
+
     private fun postLocationNatively(lat: Double, lng: Double, speed: Float?, battery: Int?) {
         if (journeyId.isEmpty()) return
 
         try {
+            val token = getStoredAuthToken()
+            val encodedJourneyId = Uri.encode(journeyId)
             val json = JSONObject().apply {
                 put("latitude", lat)
                 put("longitude", lng)
                 if (speed != null && speed >= 0) put("speed", speed)
-                if (battery != null && battery >= 0) put("battery", battery)
+                if (battery != null && battery in 0..100) put("battery", battery)
             }
 
             val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val reqBuilder = Request.Builder()
-                .url("https://safora-backend.onrender.com/api/journeys/$journeyId/location")
+                .url("${apiBaseUrl()}/journeys/$encodedJourneyId/location")
                 .patch(body)
 
-            if (authToken.isNotEmpty()) {
-                reqBuilder.header("Authorization", "Bearer $authToken")
+            if (token.isNotEmpty()) {
+                reqBuilder.header("Authorization", "Bearer $token")
             }
 
             httpClient.newCall(reqBuilder.build()).enqueue(object : Callback {
@@ -482,7 +778,14 @@ class SafeWalkService : Service(), LocationListener {
                     Log.w(TAG, "Native location stream error: ${e.message}")
                 }
                 override fun onResponse(call: Call, response: Response) {
-                    response.close()
+                    response.use {
+                        if (it.code == 401) {
+                            Log.w(TAG, "Native location update got HTTP 401; clearing stale cached authToken for reload")
+                            clearAuthTokenIfMatches(token)
+                        } else if (!it.isSuccessful) {
+                            Log.w(TAG, "Native location update rejected with HTTP ${it.code}")
+                        }
+                    }
                 }
             })
         } catch (e: Exception) {
@@ -490,46 +793,100 @@ class SafeWalkService : Service(), LocationListener {
         }
     }
 
-    private fun getStoredAuthToken(): String {
-        if (authToken.isNotEmpty()) return authToken
-        try {
-            val dbFile = getDatabasePath("RKStorage")
-            if (dbFile.exists()) {
-                val db = SQLiteDatabase.openDatabase(
-                    dbFile.path,
-                    null,
-                    SQLiteDatabase.OPEN_READONLY
-                )
-                db.use {
-                    val cursor = it.rawQuery(
-                        "SELECT value FROM catalystLocalStorage WHERE key = ? LIMIT 1",
-                        arrayOf("@safora_token")
-                    )
-                    cursor.use { c ->
-                        if (c.moveToFirst()) {
-                            val rawToken = c.getString(0)
-                            val token = rawToken?.trim()?.removeSurrounding("\"")
-                            if (!token.isNullOrEmpty()) {
-                                authToken = token
-                                Log.i(TAG, "Retrieved auth token from RKStorage SQLite successfully")
-                                return token
-                            }
-                        }
+    private fun readTokenFromDb(dbName: String, tableName: String): String? {
+        return try {
+            val dbFile = getDatabasePath(dbName)
+            if (!dbFile.exists()) return null
+            SQLiteDatabase.openDatabase(
+                dbFile.path,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery(
+                    "SELECT value FROM $tableName WHERE key = ? LIMIT 1",
+                    arrayOf("@safora_token")
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        val rawToken = c.getString(0)
+                        val token = rawToken?.trim()?.removeSurrounding("\"")
+                        if (!token.isNullOrEmpty()) token else null
+                    } else {
+                        null
                     }
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not read auth token from RKStorage: ${e.message}")
+            Log.w(TAG, "Could not read auth token from $dbName.$tableName: ${e.message}")
+            null
         }
+    }
+
+    private fun getStoredAuthToken(): String {
+        if (authToken.isNotEmpty()) return authToken
+        if (latestAuthToken.isNotEmpty()) {
+            authToken = latestAuthToken
+            return authToken
+        }
+
+        // AsyncStorage v3 Room DB ("AsyncStorage" / "Storage")
+        readTokenFromDb("AsyncStorage", "Storage")?.let { token ->
+            authToken = token
+            Log.i(TAG, "Retrieved auth token from AsyncStorage v3 SQLite successfully")
+            return token
+        }
+
+        // Fallback to legacy AsyncStorage DB ("RKStorage" / "catalystLocalStorage")
+        readTokenFromDb("RKStorage", "catalystLocalStorage")?.let { token ->
+            authToken = token
+            Log.i(TAG, "Retrieved auth token from legacy RKStorage SQLite successfully")
+            return token
+        }
+
         return authToken
     }
 
     /**
      * Native OkHttp Audio Chunk Streamer:
-     * Transmits 5-second PCM/WAV slices natively from Kotlin over OkHttp.
+     * Transmits 5-second encoded audio slices natively from Kotlin over OkHttp.
      * Guarantees chunk-by-chunk live audio streaming reaches the admin dashboard
      * in real-time, even when the phone screen is locked and Android throttles the JS thread.
      */
+    private fun scheduleChunkRetry(
+        delayMs: Long,
+        alertId: String,
+        seq: Int,
+        totalExpected: Int,
+        durationSec: Double,
+        sampleRate: Int,
+        mimeType: String,
+        base64Data: String,
+        isLast: Boolean,
+        nextRetryCount: Int
+    ) {
+        if (retryExecutor.isShutdown) return
+        try {
+            retryExecutor.schedule({
+                try {
+                    postAudioChunkNatively(
+                        alertId = alertId,
+                        seq = seq,
+                        totalExpected = totalExpected,
+                        durationSec = durationSec,
+                        sampleRate = sampleRate,
+                        mimeType = mimeType,
+                        base64Data = base64Data,
+                        isLast = isLast,
+                        retryCount = nextRetryCount
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Retry dispatch failed for chunk #$seq: ${e.message}")
+                }
+            }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            Log.i(TAG, "Retry executor shut down; skipping retry for chunk #$seq")
+        }
+    }
+
     private fun postAudioChunkNatively(
         alertId: String,
         seq: Int,
@@ -541,7 +898,11 @@ class SafeWalkService : Service(), LocationListener {
         isLast: Boolean,
         retryCount: Int = 0
     ) {
-        if (alertId.isEmpty() || alertId == "emergency" || alertId == "sos_emergency") {
+        val safeAlertId = sanitizeAlertId(alertId)
+        if (!isValidRealAlertId(safeAlertId)) {
+            while (pendingNativeChunks.size >= MAX_PENDING_AUDIO_CHUNKS) {
+                try { pendingNativeChunks.removeAt(0) } catch (_: IndexOutOfBoundsException) { break }
+            }
             pendingNativeChunks.add(
                 PendingAudioChunk(seq, totalExpected, durationSec, sampleRate, mimeType, base64Data, isLast)
             )
@@ -551,8 +912,10 @@ class SafeWalkService : Service(), LocationListener {
 
         try {
             val token = getStoredAuthToken()
+            val encodedAlertId = Uri.encode(safeAlertId)
+            val ext = audioFileExtension(mimeType)
             val json = JSONObject().apply {
-                put("alertId", alertId)
+                put("alertId", safeAlertId)
                 put("seq", seq)
                 put("totalChunksExpected", totalExpected)
                 put("durationSec", durationSec)
@@ -564,7 +927,7 @@ class SafeWalkService : Service(), LocationListener {
 
             val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val reqBuilder = Request.Builder()
-                .url("https://safora-backend.onrender.com/api/sos/$alertId/audio-chunk")
+                .url("${apiBaseUrl()}/sos/$encodedAlertId/audio-chunk")
                 .post(body)
 
             if (token.isNotEmpty()) {
@@ -573,25 +936,13 @@ class SafeWalkService : Service(), LocationListener {
 
             httpClient.newCall(reqBuilder.build()).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    Log.w(TAG, "Native audio chunk #$seq HTTP transmission failed: ${e.message}")
+                    Log.w(TAG, "Native audio chunk #$seq ($ext) HTTP transmission failed: ${e.message}")
                     if (retryCount < 2) {
                         Log.i(TAG, "Scheduling retry for audio chunk #$seq (attempt ${retryCount + 1})...")
-                        Thread {
-                            try {
-                                Thread.sleep(1500)
-                                postAudioChunkNatively(
-                                    alertId,
-                                    seq,
-                                    totalExpected,
-                                    durationSec,
-                                    sampleRate,
-                                    mimeType,
-                                    base64Data,
-                                    isLast,
-                                    retryCount + 1
-                                )
-                            } catch (_: Exception) {}
-                        }.start()
+                        scheduleChunkRetry(
+                            1500L, safeAlertId, seq, totalExpected, durationSec,
+                            sampleRate, mimeType, base64Data, isLast, retryCount + 1
+                        )
                     }
                 }
 
@@ -599,27 +950,18 @@ class SafeWalkService : Service(), LocationListener {
                     val code = response.code
                     response.close()
                     if (code in 200..299) {
-                        Log.i(TAG, "Native audio chunk #$seq transmitted successfully (HTTP $code, isLast=$isLast)")
+                        Log.i(TAG, "Native audio chunk #$seq ($ext) transmitted successfully (HTTP $code, isLast=$isLast)")
+                    } else if (code == 401) {
+                        Log.w(TAG, "Native audio chunk #$seq ($ext) got HTTP 401; clearing stale cached authToken for reload")
+                        clearAuthTokenIfMatches(token)
                     } else if (code in 500..599 && retryCount < 2) {
-                        Log.w(TAG, "Server returned $code for chunk #$seq, retrying once...")
-                        Thread {
-                            try {
-                                Thread.sleep(2000)
-                                postAudioChunkNatively(
-                                    alertId,
-                                    seq,
-                                    totalExpected,
-                                    durationSec,
-                                    sampleRate,
-                                    mimeType,
-                                    base64Data,
-                                    isLast,
-                                    retryCount + 1
-                                )
-                            } catch (_: Exception) {}
-                        }.start()
+                        Log.w(TAG, "Server returned $code for chunk #$seq, scheduling retry...")
+                        scheduleChunkRetry(
+                            2000L, safeAlertId, seq, totalExpected, durationSec,
+                            sampleRate, mimeType, base64Data, isLast, retryCount + 1
+                        )
                     } else {
-                        Log.w(TAG, "Native audio chunk #$seq response HTTP $code")
+                        Log.w(TAG, "Native audio chunk #$seq ($ext) response HTTP $code")
                     }
                 }
             })
@@ -629,16 +971,17 @@ class SafeWalkService : Service(), LocationListener {
     }
 
     private fun flushPendingNativeAudioChunks(validAlertId: String) {
-        if (validAlertId.isEmpty() || validAlertId == "emergency" || validAlertId == "sos_emergency") return
+        val safeAlertId = sanitizeAlertId(validAlertId)
+        if (!isValidRealAlertId(safeAlertId)) return
         if (pendingNativeChunks.isEmpty()) return
 
         val chunksToFlush = ArrayList(pendingNativeChunks)
         pendingNativeChunks.clear()
-        Log.i(TAG, "Flushing ${chunksToFlush.size} buffered native audio chunk(s) to alert $validAlertId")
+        Log.i(TAG, "Flushing ${chunksToFlush.size} buffered native audio chunk(s) to alert $safeAlertId")
 
         for (chunk in chunksToFlush) {
             postAudioChunkNatively(
-                validAlertId,
+                safeAlertId,
                 chunk.seq,
                 chunk.totalExpected,
                 chunk.durationSec,
@@ -660,29 +1003,62 @@ class SafeWalkService : Service(), LocationListener {
         }
     }
 
+    private fun parseAlertIdFromResponse(bodyStr: String): String? {
+        return try {
+            val root = JSONObject(bodyStr)
+            val candidates = listOfNotNull(
+                root.optJSONObject("alert")?.opt("id"),
+                root.optJSONObject("data")?.opt("id"),
+                root.opt("id")
+            )
+            for (candidate in candidates) {
+                if (candidate == JSONObject.NULL) continue
+                val str = candidate.toString().trim()
+                if (str.isNotEmpty() && !str.equals("null", ignoreCase = true) && str != "0" && str != "-1") {
+                    val sanitized = sanitizeAlertId(str)
+                    if (isValidRealAlertId(sanitized)) return sanitized
+                }
+            }
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse SOS alert id from response: ${e.message}")
+            null
+        }
+    }
+
     /**
      * Lock-Screen SOS Trigger:
      * When user presses [🚨 SOS] on the lock-screen notification,
-     * immediately starts audio recording and posts emergency alert.
+     * promotes foreground service to include microphone type, starts audio recording
+     * in pending ("emergency") state, dispatches SOS natively, and flushes queued
+     * chunks once the real alert ID is returned by the backend.
      */
     private fun triggerEmergencySosNatively() {
-        startLockScreenAudio(if (journeyId.isNotEmpty()) journeyId else "emergency")
+        createNotificationChannel()
+        val fgsReady = ensureAudioForegroundNotification()
+        val micStarted = fgsReady && (startLockScreenAudio("emergency") != null)
 
         try {
+            val token = getStoredAuthToken()
+            val battery = getBatteryPercentage()
             val json = JSONObject().apply {
                 put("latitude", lastLat)
                 put("longitude", lastLng)
-                if (journeyId.isNotEmpty()) put("journey_id", journeyId)
+                val numericJourneyId = journeyId.toIntOrNull()
+                if (numericJourneyId != null && numericJourneyId > 0) {
+                    put("journey_id", numericJourneyId)
+                }
+                if (battery != null && battery in 0..100) put("battery_percentage", battery)
                 put("source", "lockscreen_notification")
             }
 
             val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             val reqBuilder = Request.Builder()
-                .url("https://safora-backend.onrender.com/api/sos")
+                .url("${apiBaseUrl()}/sos")
                 .post(body)
 
-            if (authToken.isNotEmpty()) {
-                reqBuilder.header("Authorization", "Bearer $authToken")
+            if (token.isNotEmpty()) {
+                reqBuilder.header("Authorization", "Bearer $token")
             }
 
             httpClient.newCall(reqBuilder.build()).enqueue(object : Callback {
@@ -690,19 +1066,44 @@ class SafeWalkService : Service(), LocationListener {
                     Log.w(TAG, "Native SOS dispatch network failed: ${e.message}")
                 }
                 override fun onResponse(call: Call, response: Response) {
-                    response.close()
+                    response.use { res ->
+                        if (res.code == 401) {
+                            Log.w(TAG, "Native SOS dispatch got HTTP 401; clearing stale cached authToken for reload")
+                            clearAuthTokenIfMatches(token)
+                            return
+                        }
+                        if (!res.isSuccessful) {
+                            Log.w(TAG, "Native SOS dispatch returned HTTP ${res.code}")
+                            return
+                        }
+                        val responseBody = try { res.body?.string() } catch (_: Exception) { null }
+                        if (!responseBody.isNullOrBlank()) {
+                            val realAlertId = parseAlertIdFromResponse(responseBody)
+                            if (realAlertId != null) {
+                                currentRecordingAlertId = realAlertId
+                                Log.i(TAG, "Native SOS created alert #$realAlertId; flushing pending audio chunks")
+                                flushPendingNativeAudioChunks(realAlertId)
+                            }
+                        }
+                    }
                 }
             })
 
-            // Update notification to Red Emergency Alert state
-            val alertNotification = NotificationCompat.Builder(this, CHANNEL_ID)
+            // Update notification to high-priority Emergency Alert state
+            val statusText = if (micStarted) {
+                "Emergency contacts alerted with live GPS. Audio recording."
+            } else {
+                "Emergency contacts alerted with live GPS."
+            }
+            val alertBuilder = NotificationCompat.Builder(this, EMERGENCY_CHANNEL_ID)
                 .setContentTitle("🚨 SAFORA · EMERGENCY SOS TRANSMITTED")
-                .setContentText("Emergency contacts alerted with live GPS. Audio recording.")
+                .setContentText(statusText)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
-                .build()
-            notificationManager?.notify(NOTIFICATION_ID, alertNotification)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            createLaunchPendingIntent()?.let { alertBuilder.setContentIntent(it) }
+            notificationManager?.notify(NOTIFICATION_ID, alertBuilder.build())
         } catch (e: Exception) {
             Log.e(TAG, "Failed to trigger SOS natively: ${e.message}")
         }
@@ -763,25 +1164,62 @@ class SafeWalkService : Service(), LocationListener {
         return null
     }
 
+    private fun pruneOldEmergencyAudioFiles(outputDir: File, keepFile: File?) {
+        try {
+            val now = System.currentTimeMillis()
+            val files = outputDir.listFiles { f ->
+                f.isFile &&
+                    f.name.startsWith("sos_") &&
+                    f.name.endsWith("_master.wav") &&
+                    (keepFile == null || f.absolutePath != keepFile.absolutePath)
+            } ?: return
+
+            val remaining = ArrayList<File>(files.size)
+            for (file in files) {
+                if (now - file.lastModified() > MAX_AUDIO_FILE_AGE_MS) {
+                    try { file.delete() } catch (_: Exception) {}
+                } else {
+                    remaining.add(file)
+                }
+            }
+
+            if (remaining.size > MAX_AUDIO_FILES) {
+                remaining.sortByDescending { it.lastModified() }
+                for (i in MAX_AUDIO_FILES until remaining.size) {
+                    try { remaining[i].delete() } catch (_: Exception) {}
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to prune old emergency audio files: ${e.message}")
+        }
+    }
+
     private fun stopAudioThreadOnly() {
         isRecordingAudio = false
-        currentRecordingAlertId = ""
-        pendingNativeChunks.clear()
+        val localRecord = audioRecord
+        val localThread = audioRecordThread
+
+        // Stop AudioRecord BEFORE joining so blocking read() unblocks immediately
         try {
-            audioRecordThread?.join(600)
+            localRecord?.stop()
         } catch (_: Exception) {}
-        audioRecordThread = null
 
         try {
-            audioRecord?.stop()
-            audioRecord?.release()
+            localThread?.join(600)
         } catch (_: Exception) {}
-        audioRecord = null
+        if (audioRecordThread === localThread) {
+            audioRecordThread = null
+        }
 
-        try {
-            audioWakeLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) {}
-        audioWakeLock = null
+        // Only release if the thread has exited; otherwise the thread's finally releases localRecord
+        if (localThread == null || !localThread.isAlive) {
+            try {
+                localRecord?.release()
+            } catch (_: Exception) {}
+            if (audioRecord === localRecord) {
+                audioRecord = null
+            }
+        }
     }
 
     private fun checkStopService() {
@@ -798,68 +1236,127 @@ class SafeWalkService : Service(), LocationListener {
         }
     }
 
-    // Dual-Sink Audio Engine: Slices 5s PCM chunks over Socket.IO and saves unbroken master WAV
-    fun startLockScreenAudio(alertId: String): String? {
+    private fun scheduleCheckStopService() {
+        val task = Runnable { checkStopService() }
         try {
+            audioEncoderExecutor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            task.run()
+        }
+    }
+
+    private fun releaseAudioWakeLock(wl: PowerManager.WakeLock?) {
+        if (wl == null) return
+        activeAudioWakeLocks.remove(wl)
+        try {
+            if (wl.isHeld) wl.release()
+        } catch (_: Exception) {}
+    }
+
+    // Dual-Sink Audio Engine: Slices 5s encoded chunks over OkHttp/JS and saves unbroken master WAV
+    fun startLockScreenAudio(alertId: String): String? {
+        var localWakeLock: PowerManager.WakeLock? = null
+        var localRecord: AudioRecord? = null
+        var localGen = 0L
+        try {
+            val wasRecording = isRecordingAudio
+            // Advance generation BEFORE updating/clearing currentRecordingAlertId so any
+            // finishing prior thread's finalizeTask cannot clobber the new session's alert ID.
+            localGen = recordingGeneration.incrementAndGet()
             stopAudioThreadOnly()
-            if (alertId.isNotEmpty() && alertId != "emergency" && alertId != "sos_emergency") {
-                currentRecordingAlertId = alertId
+            val safeAlertId = sanitizeAlertId(alertId)
+            if (isValidRealAlertId(safeAlertId)) {
+                currentRecordingAlertId = safeAlertId
+            } else if (!wasRecording) {
+                currentRecordingAlertId = ""
+                pendingNativeChunks.clear()
             }
 
-            // Acquire temporary partial wake lock so CPU stays awake during 30s emergency recording
+            // Track a per-generation wake lock so a newer session never releases a superseded session's wake lock while its chunks finish encoding
             val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            audioWakeLock = powerManager?.newWakeLock(
+            localWakeLock = powerManager?.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "SafeWalkService::AudioRecordWakeLock"
             )?.apply {
                 setReferenceCounted(false)
-                acquire(45 * 1000L)
+                acquire(60 * 1000L) // 60s covers 30s recording + final chunk encoding
+            }
+            if (localWakeLock != null) {
+                activeAudioWakeLocks.add(localWakeLock)
             }
 
             val probe = findBestAudioRecord()
             if (probe == null) {
                 Log.e(TAG, "AudioRecord failed to initialize across all sample rates and sources!")
-                try {
-                    audioWakeLock?.let { if (it.isHeld) it.release() }
-                } catch (_: Exception) {}
-                audioWakeLock = null
+                releaseAudioWakeLock(localWakeLock)
 
                 // Notify JavaScript that native AudioRecord failed so it activates fallback recorder!
                 val failMap = Arguments.createMap().apply {
-                    putString("alertId", alertId)
+                    putString("alertId", safeAlertId)
                     putString("error", "NATIVE_RECORD_FAILED")
                 }
                 SafeWalkServiceModule.emitEvent("onSosAudioFailed", failMap)
-                checkStopService()
+                scheduleCheckStopService()
                 return null
             }
 
-            audioRecord = probe.record
+            localRecord = probe.record
             val sampleRate = probe.sampleRate
             val bufferSize = probe.bufferSize
             val bytesPerSecond = sampleRate * 1 * 2 // 16-bit mono = 2 bytes per sample
             val target5SecBytes = bytesPerSecond * 5
 
             val outputDir = File(cacheDir, "emergency_audio").apply { if (!exists()) mkdirs() }
-            currentAudioFile = File(outputDir, "sos_${alertId}_master.wav")
+            val uniqueSuffix = "${localGen}_${System.currentTimeMillis()}"
+            val localFile = File(outputDir, "sos_${safeAlertId}_${uniqueSuffix}_master.wav")
+            pruneOldEmergencyAudioFiles(outputDir, localFile)
 
-            audioRecord?.startRecording()
+            audioRecord = localRecord
+            currentAudioFile = localFile
+
+            localRecord.startRecording()
+            if (localRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                Log.e(TAG, "AudioRecord failed to enter RECORDSTATE_RECORDING (state=${localRecord.recordingState})")
+                try { localRecord.release() } catch (_: Exception) {}
+                if (audioRecord === localRecord) audioRecord = null
+                releaseAudioWakeLock(localWakeLock)
+
+                val failMap = Arguments.createMap().apply {
+                    putString("alertId", safeAlertId)
+                    putString("error", "NATIVE_RECORD_STATE_FAILED")
+                }
+                SafeWalkServiceModule.emitEvent("onSosAudioFailed", failMap)
+                scheduleCheckStopService()
+                return null
+            }
+
             isRecordingAudio = true
+            val capturedStartAlertId = resolveActiveAlertId(safeAlertId)
+            val threadWakeLock = localWakeLock
+            val threadRecord = localRecord
+            val threadGen = localGen
 
-            audioRecordThread = Thread {
+            val thread = Thread {
                 val buffer = ByteArray(bufferSize)
                 var totalBytesRecorded = 0
                 val chunkBuffer = ByteArrayOutputStream(target5SecBytes)
                 var chunkSeq = 1
-                val totalTargetBytes = bytesPerSecond * 30 // Exactly 30 seconds of contiguous audio data (960,000 bytes at 16kHz 16-bit mono)
+                val totalTargetBytes = bytesPerSecond * 30 // 30 seconds of contiguous audio data
                 val maxDurationMs = 33000L // 33s wall-clock safety cap: 30s audio + hardware start latency
                 val startTime = System.currentTimeMillis()
-                val fileOut = FileOutputStream(currentAudioFile)
-                fileOut.write(ByteArray(44)) // WAV header placeholder
+                var fileOut: FileOutputStream? = null
 
                 try {
-                    while (isRecordingAudio && totalBytesRecorded < totalTargetBytes && (System.currentTimeMillis() - startTime < maxDurationMs)) {
-                        val read = audioRecord?.read(buffer, 0, buffer.size) ?: 0
+                    fileOut = FileOutputStream(localFile)
+                    fileOut.write(ByteArray(44)) // WAV header placeholder
+
+                    while (
+                        isRecordingAudio &&
+                        recordingGeneration.get() == threadGen &&
+                        totalBytesRecorded < totalTargetBytes &&
+                        (System.currentTimeMillis() - startTime < maxDurationMs)
+                    ) {
+                        val read = threadRecord.read(buffer, 0, buffer.size)
                         if (read > 0) {
                             fileOut.write(buffer, 0, read)
                             chunkBuffer.write(buffer, 0, read)
@@ -871,47 +1368,46 @@ class SafeWalkService : Service(), LocationListener {
                                 chunkBuffer.reset()
                                 val currentSeq = chunkSeq
                                 val isLastChunk = (currentSeq >= 6 || totalBytesRecorded >= totalTargetBytes)
+                                val chunkAlertId = resolveActiveAlertId(capturedStartAlertId)
                                 chunkSeq++
 
-                                // Offload compression and network transmission to background executor
-                                // The audioRecordThread continues reading immediately without dropping samples!
-                                audioEncoderExecutor.execute {
-                                    try {
-                                        val encoded = encodePcmChunkWithHardware(pcmBytes, sampleRate)
-                                        val base64Chunk = Base64.encodeToString(encoded.bytes, Base64.NO_WRAP)
+                                try {
+                                    audioEncoderExecutor.execute {
+                                        if (recordingGeneration.get() != threadGen) return@execute
+                                        try {
+                                            val encoded = encodePcmChunkWithHardware(pcmBytes, sampleRate)
+                                            if (recordingGeneration.get() != threadGen) return@execute
+                                            val base64Chunk = Base64.encodeToString(encoded.bytes, Base64.NO_WRAP)
+                                            val activeAlertId = resolveActiveAlertId(chunkAlertId)
 
-                                        val activeAlertId = if (currentRecordingAlertId.isNotEmpty() && currentRecordingAlertId != "emergency" && currentRecordingAlertId != "sos_emergency") {
-                                            currentRecordingAlertId
-                                        } else {
-                                            alertId
+                                            val map = Arguments.createMap().apply {
+                                                putString("alertId", activeAlertId)
+                                                putInt("seq", currentSeq)
+                                                putInt("totalChunksExpected", 6)
+                                                putDouble("durationSec", 5.0)
+                                                putInt("sampleRate", sampleRate)
+                                                putString("mimeType", encoded.mimeType)
+                                                putString("data", base64Chunk)
+                                                putBoolean("isLast", isLastChunk)
+                                            }
+                                            SafeWalkServiceModule.emitEvent("onSosAudioChunk", map)
+
+                                            postAudioChunkNatively(
+                                                alertId = activeAlertId,
+                                                seq = currentSeq,
+                                                totalExpected = 6,
+                                                durationSec = 5.0,
+                                                sampleRate = sampleRate,
+                                                mimeType = encoded.mimeType,
+                                                base64Data = base64Chunk,
+                                                isLast = isLastChunk
+                                            )
+                                        } catch (e: Exception) {
+                                            Log.w(TAG, "Background audio slice encoding error: ${e.message}")
                                         }
-
-                                        val map = Arguments.createMap().apply {
-                                            putString("alertId", activeAlertId)
-                                            putInt("seq", currentSeq)
-                                            putInt("totalChunksExpected", 6)
-                                            putDouble("durationSec", 5.0)
-                                            putInt("sampleRate", sampleRate)
-                                            putString("mimeType", encoded.mimeType)
-                                            putString("data", base64Chunk)
-                                            putBoolean("isLast", isLastChunk)
-                                        }
-                                        SafeWalkServiceModule.emitEvent("onSosAudioChunk", map)
-
-                                        // Transmit natively over OkHttp so audio streams live even when phone is locked
-                                        postAudioChunkNatively(
-                                            alertId = activeAlertId,
-                                            seq = currentSeq,
-                                            totalExpected = 6,
-                                            durationSec = 5.0,
-                                            sampleRate = sampleRate,
-                                            mimeType = encoded.mimeType,
-                                            base64Data = base64Chunk,
-                                            isLast = isLastChunk
-                                        )
-                                    } catch (e: Exception) {
-                                        Log.w(TAG, "Background audio slice encoding error: ${e.message}")
                                     }
+                                } catch (_: RejectedExecutionException) {
+                                    Log.w(TAG, "Encoder executor shut down; dropping chunk #$currentSeq")
                                 }
                             }
                         } else if (read < 0) {
@@ -921,115 +1417,139 @@ class SafeWalkService : Service(), LocationListener {
                     }
 
                     // Flush any remaining partial bytes if recording ended before the 5s boundary
-                    if (chunkBuffer.size() > 0 && chunkSeq <= 6) {
+                    if (recordingGeneration.get() == threadGen && chunkBuffer.size() > 0 && chunkSeq <= 6) {
                         val pcmBytes = chunkBuffer.toByteArray()
                         chunkBuffer.reset()
                         val currentSeq = chunkSeq
                         val duration = pcmBytes.size.toDouble() / bytesPerSecond.toDouble()
+                        val chunkAlertId = resolveActiveAlertId(capturedStartAlertId)
                         chunkSeq++
 
-                        audioEncoderExecutor.execute {
-                            try {
-                                val encoded = encodePcmChunkWithHardware(pcmBytes, sampleRate)
-                                val base64Chunk = Base64.encodeToString(encoded.bytes, Base64.NO_WRAP)
+                        try {
+                            audioEncoderExecutor.execute {
+                                if (recordingGeneration.get() != threadGen) return@execute
+                                try {
+                                    val encoded = encodePcmChunkWithHardware(pcmBytes, sampleRate)
+                                    if (recordingGeneration.get() != threadGen) return@execute
+                                    val base64Chunk = Base64.encodeToString(encoded.bytes, Base64.NO_WRAP)
+                                    val activeAlertId = resolveActiveAlertId(chunkAlertId)
 
-                                val activeAlertId = if (currentRecordingAlertId.isNotEmpty() && currentRecordingAlertId != "emergency" && currentRecordingAlertId != "sos_emergency") {
-                                    currentRecordingAlertId
-                                } else {
-                                    alertId
+                                    val map = Arguments.createMap().apply {
+                                        putString("alertId", activeAlertId)
+                                        putInt("seq", currentSeq)
+                                        putInt("totalChunksExpected", Math.max(6, currentSeq))
+                                        putDouble("durationSec", duration)
+                                        putInt("sampleRate", sampleRate)
+                                        putString("mimeType", encoded.mimeType)
+                                        putString("data", base64Chunk)
+                                        putBoolean("isLast", true)
+                                    }
+                                    SafeWalkServiceModule.emitEvent("onSosAudioChunk", map)
+
+                                    postAudioChunkNatively(
+                                        alertId = activeAlertId,
+                                        seq = currentSeq,
+                                        totalExpected = Math.max(6, currentSeq),
+                                        durationSec = duration,
+                                        sampleRate = sampleRate,
+                                        mimeType = encoded.mimeType,
+                                        base64Data = base64Chunk,
+                                        isLast = true
+                                    )
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Background final slice encoding error: ${e.message}")
                                 }
-
-                                val map = Arguments.createMap().apply {
-                                    putString("alertId", activeAlertId)
-                                    putInt("seq", currentSeq)
-                                    putInt("totalChunksExpected", Math.max(6, currentSeq))
-                                    putDouble("durationSec", duration)
-                                    putInt("sampleRate", sampleRate)
-                                    putString("mimeType", encoded.mimeType)
-                                    putString("data", base64Chunk)
-                                    putBoolean("isLast", true)
-                                }
-                                SafeWalkServiceModule.emitEvent("onSosAudioChunk", map)
-
-                                postAudioChunkNatively(
-                                    alertId = activeAlertId,
-                                    seq = currentSeq,
-                                    totalExpected = Math.max(6, currentSeq),
-                                    durationSec = duration,
-                                    sampleRate = sampleRate,
-                                    mimeType = encoded.mimeType,
-                                    base64Data = base64Chunk,
-                                    isLast = true
-                                )
-                            } catch (e: Exception) {
-                                Log.w(TAG, "Background final slice encoding error: ${e.message}")
                             }
+                        } catch (_: RejectedExecutionException) {
+                            Log.w(TAG, "Encoder executor shut down; dropping final chunk #$currentSeq")
                         }
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Audio recording thread error: ${e.message}")
                 } finally {
                     try {
-                        fileOut.flush()
-                        fileOut.close()
+                        fileOut?.flush()
+                        fileOut?.close()
                     } catch (_: Exception) {}
 
-                    // Overwrite the 44-byte WAV header on the continuous master file
-                    if (currentAudioFile != null && totalBytesRecorded > 0) {
+                    // Overwrite the 44-byte WAV header on this thread's own master file
+                    if (totalBytesRecorded > 0 && localFile.exists()) {
                         try {
-                            val raf = RandomAccessFile(currentAudioFile, "rw")
-                            raf.seek(0)
-                            raf.write(createWavHeaderBytes(totalBytesRecorded, sampleRate, 1, 16))
-                            raf.close()
-                            Log.i(TAG, "Master WAV written successfully: ${currentAudioFile?.absolutePath} ($totalBytesRecorded bytes)")
+                            RandomAccessFile(localFile, "rw").use { raf ->
+                                raf.seek(0)
+                                raf.write(createWavHeaderBytes(totalBytesRecorded, sampleRate, 1, 16))
+                            }
+                            Log.i(TAG, "Master WAV written successfully: ${localFile.absolutePath} ($totalBytesRecorded bytes)")
                         } catch (e: Exception) {
                             Log.w(TAG, "Failed to write master WAV header: ${e.message}")
                         }
                     }
 
                     try {
-                        audioRecord?.stop()
-                        audioRecord?.release()
+                        threadRecord.stop()
                     } catch (_: Exception) {}
-                    audioRecord = null
-                    isRecordingAudio = false
-
                     try {
-                        audioWakeLock?.let { if (it.isHeld) it.release() }
+                        threadRecord.release()
                     } catch (_: Exception) {}
-                    audioWakeLock = null
 
-                    val activeAlertId = if (currentRecordingAlertId.isNotEmpty() && currentRecordingAlertId != "emergency" && currentRecordingAlertId != "sos_emergency") {
-                        currentRecordingAlertId
-                    } else {
-                        alertId
+                    val isCurrentGeneration = (recordingGeneration.get() == threadGen)
+                    if (isCurrentGeneration) {
+                        if (audioRecord === threadRecord) {
+                            audioRecord = null
+                        }
+                        isRecordingAudio = false
+
+                        val activeAlertId = resolveActiveAlertId(capturedStartAlertId)
+                        val completionMap = Arguments.createMap().apply {
+                            putString("alertId", activeAlertId)
+                            putString("filePath", localFile.absolutePath)
+                            putBoolean("success", totalBytesRecorded > 0)
+                            putInt("bytesRecorded", totalBytesRecorded)
+                        }
+                        SafeWalkServiceModule.emitEvent("onSosAudioMasterCompleted", completionMap)
                     }
 
-                    // Notify mobile JS that master recording is complete and ready for Cloudinary upload
-                    val completionMap = Arguments.createMap().apply {
-                        putString("alertId", activeAlertId)
-                        putString("filePath", currentAudioFile?.absolutePath ?: "")
-                        putBoolean("success", totalBytesRecorded > 0)
-                        putInt("bytesRecorded", totalBytesRecorded)
+                    // Release WakeLock and check service stop strictly AFTER queued encoder tasks finish
+                    val finalizeTask = Runnable {
+                        releaseAudioWakeLock(threadWakeLock)
+                        if (recordingGeneration.get() == threadGen) {
+                            currentRecordingAlertId = ""
+                            if (isServiceRunning && !isRecordingAudio) {
+                                val hasFreshRoad = lastRoadRouteDistanceMeters >= 0.0 &&
+                                    (System.currentTimeMillis() - lastRoadRouteTimestamp) < 60000
+                                if (hasFreshRoad) {
+                                    updateRouteProgressNatively(lastRoadRouteDistanceMeters, lastRoadRouteEtaSecs)
+                                } else if (lastLat != 0.0 || lastLng != 0.0) {
+                                    updateProgress(lastLat, lastLng)
+                                }
+                            }
+                            checkStopService()
+                        }
                     }
-                    SafeWalkServiceModule.emitEvent("onSosAudioMasterCompleted", completionMap)
-
-                    checkStopService()
+                    try {
+                        audioEncoderExecutor.execute(finalizeTask)
+                    } catch (_: RejectedExecutionException) {
+                        finalizeTask.run()
+                    }
                 }
-            }.apply {
-                priority = Thread.MAX_PRIORITY
-                start()
             }
+            audioRecordThread = thread
+            thread.priority = Thread.MAX_PRIORITY
+            thread.start()
 
-            Log.i(TAG, "Dual-sink audio recording started ($sampleRate Hz): ${currentAudioFile?.absolutePath}")
-            return currentAudioFile?.absolutePath
+            Log.i(TAG, "Dual-sink audio recording started ($sampleRate Hz): ${localFile.absolutePath}")
+            return localFile.absolutePath
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start dual-sink audio: ${e.message}")
-            try {
-                audioWakeLock?.let { if (it.isHeld) it.release() }
-            } catch (_: Exception) {}
-            audioWakeLock = null
-            checkStopService()
+            if (localRecord != null) {
+                try { localRecord.release() } catch (_: Exception) {}
+                if (audioRecord === localRecord) audioRecord = null
+            }
+            if (localGen > 0L && recordingGeneration.get() == localGen) {
+                isRecordingAudio = false
+            }
+            releaseAudioWakeLock(localWakeLock)
+            scheduleCheckStopService()
             return null
         }
     }
@@ -1037,8 +1557,14 @@ class SafeWalkService : Service(), LocationListener {
 
     fun stopAudioRecording(): String? {
         val path = currentAudioFile?.absolutePath
+        val hadThread = audioRecordThread != null
         stopAudioThreadOnly()
-        checkStopService()
+        if (!isValidRealAlertId(currentRecordingAlertId)) {
+            pendingNativeChunks.clear()
+        }
+        if (!hadThread) {
+            scheduleCheckStopService()
+        }
         return path
     }
 
@@ -1120,8 +1646,8 @@ class SafeWalkService : Service(), LocationListener {
      * reducing cellular bandwidth consumption by ~90% while surviving 2G/EDGE networks.
      */
     private fun encodePcmChunkWithHardware(pcmBytes: ByteArray, sampleRate: Int): EncodedChunk {
-        // Priority 1: Hardware Opus on Android 10+ (API 29+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        // Priority 1: Hardware Opus on Android 10+ (API 29+) only for Opus-supported sample rates
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sampleRate in OPUS_SUPPORTED_SAMPLE_RATES) {
             try {
                 val opusResult = encodeWithMediaCodec(
                     pcmBytes = pcmBytes,
@@ -1129,8 +1655,7 @@ class SafeWalkService : Service(), LocationListener {
                     codecMime = MediaFormat.MIMETYPE_AUDIO_OPUS,
                     muxerFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG,
                     bitRate = 24000,
-                    outputMime = "audio/ogg",
-                    tempFileSuffix = ".ogg"
+                    outputMime = "audio/ogg"
                 )
                 if (opusResult != null && opusResult.bytes.isNotEmpty()) {
                     val savedPct = 100 - (opusResult.bytes.size * 100 / pcmBytes.size)
@@ -1150,8 +1675,7 @@ class SafeWalkService : Service(), LocationListener {
                 codecMime = MediaFormat.MIMETYPE_AUDIO_AAC,
                 muxerFormat = MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
                 bitRate = 32000,
-                outputMime = "audio/mp4",
-                tempFileSuffix = ".m4a"
+                outputMime = "audio/mp4"
             )
             if (aacResult != null && aacResult.bytes.isNotEmpty()) {
                 val savedPct = 100 - (aacResult.bytes.size * 100 / pcmBytes.size)
@@ -1163,7 +1687,9 @@ class SafeWalkService : Service(), LocationListener {
         }
 
         // Fail-safe Fallback: Standard PCM WAV
-        val wavBytes = createWavHeaderBytes(pcmBytes.size, sampleRate, 1, 16) + pcmBytes
+        val alignedLen = pcmBytes.size and 1.inv()
+        val alignedPcm = if (alignedLen == pcmBytes.size) pcmBytes else pcmBytes.copyOf(alignedLen)
+        val wavBytes = createWavHeaderBytes(alignedPcm.size, sampleRate, 1, 16) + alignedPcm
         return EncodedChunk(wavBytes, "audio/wav")
     }
 
@@ -1173,14 +1699,17 @@ class SafeWalkService : Service(), LocationListener {
         codecMime: String,
         muxerFormat: Int,
         bitRate: Int,
-        outputMime: String,
-        tempFileSuffix: String
+        outputMime: String
     ): EncodedChunk? {
+        val pcmLength = pcmBytes.size and 1.inv() // Ensure even byte alignment for 16-bit PCM
+        if (pcmLength <= 0) return null
+
         var codec: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var tempFile: File? = null
 
         try {
+            val tempFileSuffix = audioFileExtension(outputMime)
             tempFile = File.createTempFile("slice_enc_", tempFileSuffix, cacheDir)
 
             val format = MediaFormat.createAudioFormat(codecMime, sampleRate, 1).apply {
@@ -1201,23 +1730,26 @@ class SafeWalkService : Service(), LocationListener {
 
             val bufferInfo = MediaCodec.BufferInfo()
             var pcmOffset = 0
-            val pcmLength = pcmBytes.size
+            var totalSamplesFed = 0L
             var inputEndOfStream = false
             var attempts = 0
             var eosRetries = 0
-            val maxAttempts = 1500 // Prevents infinite loop
+            val maxAttempts = 2500 // Prevents infinite loop
 
             while (attempts++ < maxAttempts) {
-                // 1. Feed input buffers
+                // 1. Feed input buffers with monotonic sample-derived PTS
                 if (!inputEndOfStream) {
                     val inputBufIdx = codec.dequeueInputBuffer(5000L)
                     if (inputBufIdx >= 0) {
                         val inputBuf = codec.getInputBuffer(inputBufIdx)
                         inputBuf?.clear()
-                        val bytesToCopy = Math.min(inputBuf?.remaining() ?: 0, pcmLength - pcmOffset)
+                        val rawCopy = Math.min(inputBuf?.remaining() ?: 0, pcmLength - pcmOffset)
+                        val bytesToCopy = rawCopy and 1.inv() // 16-bit PCM alignment
+                        val presentationTimeUs = (totalSamplesFed * 1_000_000L) / sampleRate
                         if (bytesToCopy > 0 && inputBuf != null) {
                             inputBuf.put(pcmBytes, pcmOffset, bytesToCopy)
                             pcmOffset += bytesToCopy
+                            totalSamplesFed += (bytesToCopy / 2).toLong()
                         }
 
                         if (pcmOffset >= pcmLength) {
@@ -1226,7 +1758,7 @@ class SafeWalkService : Service(), LocationListener {
                                 inputBufIdx,
                                 0,
                                 bytesToCopy,
-                                System.nanoTime() / 1000L,
+                                presentationTimeUs,
                                 MediaCodec.BUFFER_FLAG_END_OF_STREAM
                             )
                         } else {
@@ -1234,7 +1766,7 @@ class SafeWalkService : Service(), LocationListener {
                                 inputBufIdx,
                                 0,
                                 bytesToCopy,
-                                System.nanoTime() / 1000L,
+                                presentationTimeUs,
                                 0
                             )
                         }
@@ -1268,10 +1800,9 @@ class SafeWalkService : Service(), LocationListener {
                 } else if (outputBufIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (inputEndOfStream) {
                         eosRetries++
-                        if (eosRetries >= 20) {
+                        if (eosRetries >= 100) { // ~500ms EOS flush timeout
                             break
                         }
-                        try { Thread.sleep(5) } catch (_: Exception) {}
                     }
                 }
             }
@@ -1293,25 +1824,54 @@ class SafeWalkService : Service(), LocationListener {
         }
     }
 
-    private fun stopSafeWalk() {
+    fun stopSafeWalk() {
+        clearSafeWalkState()
         isServiceRunning = false
 
+        val completingJourneyId = journeyId
+        // Clear walk state immediately so subsequent sessions never inherit stale route data
+        journeyId = ""
+        destLat = 0.0
+        destLng = 0.0
+        destName = "Destination"
+        totalDistanceMeters = 0.0
+        lastRoadRouteDistanceMeters = -1.0
+        lastRoadRouteEtaSecs = -1.0
+        lastRoadRouteTimestamp = 0L
+        lastLocationAccuracy = Float.MAX_VALUE
+        lastGpsFixTimestamp = 0L
+
         // Inform backend natively that journey is completed/stopped
-        if (journeyId.isNotEmpty()) {
+        val tokenAtStop = authToken
+        if (completingJourneyId.isNotEmpty()) {
             try {
+                val token = getStoredAuthToken()
+                val encodedJourneyId = Uri.encode(completingJourneyId)
                 val reqBuilder = Request.Builder()
-                    .url("https://safora-backend.onrender.com/api/journeys/$journeyId/complete")
+                    .url("${apiBaseUrl()}/journeys/$encodedJourneyId/complete")
                     .patch("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
-                if (authToken.isNotEmpty()) {
-                    reqBuilder.header("Authorization", "Bearer $authToken")
+                if (token.isNotEmpty()) {
+                    reqBuilder.header("Authorization", "Bearer $token")
                 }
                 httpClient.newCall(reqBuilder.build()).enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {}
-                    override fun onResponse(call: Call, response: Response) { response.close() }
+                    override fun onFailure(call: Call, e: IOException) {
+                        Log.w(TAG, "Error notifying journey completion: ${e.message}")
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use {
+                            if (!it.isSuccessful) {
+                                Log.w(TAG, "Journey completion returned HTTP ${it.code}")
+                            }
+                        }
+                    }
                 })
             } catch (e: Exception) {
                 Log.w(TAG, "Error notifying journey completion: ${e.message}")
             }
+        }
+
+        if (!isRecordingAudio) {
+            clearAuthTokenIfMatches(tokenAtStop)
         }
 
         try {
@@ -1320,14 +1880,38 @@ class SafeWalkService : Service(), LocationListener {
             Log.w(TAG, "Error removing location updates: ${e.message}")
         }
 
-        if (wakeLock?.isHeld == true) {
-            wakeLock?.release()
-        }
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        wakeLock = null
 
-        checkStopService()
+        scheduleCheckStopService()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "Task removed; keeping active foreground SafeWalk/SOS running (walk=$isServiceRunning, audio=$isRecordingAudio)")
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onLocationChanged(location: Location) {
+        val now = System.currentTimeMillis()
+        val isGps = location.provider == LocationManager.GPS_PROVIDER
+        val isNetwork = location.provider == LocationManager.NETWORK_PROVIDER
+        val hasRecentGps = (now - lastGpsFixTimestamp) < 15_000L
+        val newAccuracy = if (location.hasAccuracy()) location.accuracy else Float.MAX_VALUE
+
+        if (isNetwork && hasRecentGps && (!location.hasAccuracy() || newAccuracy > lastLocationAccuracy)) {
+            Log.d(TAG, "Ignoring coarser NETWORK_PROVIDER fix (acc=$newAccuracy m vs GPS acc=$lastLocationAccuracy m)")
+            return
+        }
+
+        if (isGps) {
+            lastGpsFixTimestamp = now
+            lastLocationAccuracy = newAccuracy
+        } else if (!hasRecentGps || newAccuracy <= lastLocationAccuracy) {
+            lastLocationAccuracy = newAccuracy
+        }
+
         updateProgress(location.latitude, location.longitude)
         postLocationNatively(
             location.latitude,
@@ -1343,16 +1927,27 @@ class SafeWalkService : Service(), LocationListener {
 
     override fun onDestroy() {
         isServiceRunning = false
+        isServiceAlive = false
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+        }
         stopAudioThreadOnly()
         try {
             locationManager?.removeUpdates(this)
         } catch (_: Exception) {}
         try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
+            wakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Exception) {}
         wakeLock = null
+        for (wl in activeAudioWakeLocks) {
+            try {
+                if (wl.isHeld) wl.release()
+            } catch (_: Exception) {}
+        }
+        activeAudioWakeLocks.clear()
+        try {
+            retryExecutor.shutdownNow()
+        } catch (_: Exception) {}
         try {
             audioEncoderExecutor.shutdown()
         } catch (_: Exception) {}

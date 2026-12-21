@@ -8,6 +8,7 @@ import {
   TouchableWithoutFeedback,
   Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeContext';
 import { Feather, FontAwesome5 } from '../common/Icon';
 
@@ -33,7 +34,9 @@ export const SafetyFabDrawer: React.FC<SafetyFabDrawerProps> = ({
   bottomOffset = 24,
 }) => {
   const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
   const [isOpen, setIsOpen] = useState(false);
+  const safeBottomOffset = Math.max(bottomOffset, insets.bottom + 8);
 
   const handleAction = (action: () => void) => {
     setIsOpen(false);
@@ -44,7 +47,7 @@ export const SafetyFabDrawer: React.FC<SafetyFabDrawerProps> = ({
     <>
       {/* Persistent Safety FAB Button */}
       <View
-        style={[styles.fabWrapper, { bottom: bottomOffset }]}
+        style={[styles.fabWrapper, { bottom: safeBottomOffset }]}
         pointerEvents="box-none"
       >
         <TouchableOpacity
@@ -92,6 +95,7 @@ export const SafetyFabDrawer: React.FC<SafetyFabDrawerProps> = ({
                     borderTopColor: isDark
                       ? 'rgba(255, 255, 255, 0.1)'
                       : colors.border,
+                    paddingBottom: Math.max(24, insets.bottom + 8),
                   },
                 ]}
               >
@@ -201,7 +205,7 @@ export const SafetyFabDrawer: React.FC<SafetyFabDrawerProps> = ({
                     <Text
                       style={[styles.toolTitle, { color: colors.textPrimary }]}
                     >
-                      Fake Call (5s)
+                      Fake Call
                     </Text>
                     <Text
                       style={[styles.toolSub, { color: colors.textSecondary }]}

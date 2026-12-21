@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 
 export const SettingsPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, updateToken } = useAuth();
 
   // Password state
   const [oldPassword, setOldPassword] = useState('');
@@ -50,8 +50,12 @@ export const SettingsPage: React.FC = () => {
 
   // Safety Escalation & Geofence Thresholds
   const [deviationThreshold, setDeviationThreshold] = useState<number>(() => {
-    return parseInt(localStorage.getItem('safora_deviation_threshold') || '100', 10);
+    return parseInt(localStorage.getItem('safora_deviation_threshold') || '150', 10);
   });
+  const [deviationInput, setDeviationInput] = useState<string>(() => {
+    return localStorage.getItem('safora_deviation_threshold') || '150';
+  });
+  const [isSavingDeviation, setIsSavingDeviation] = useState(false);
   const [watchdogTimeout, setWatchdogTimeout] = useState<number>(() => {
     return parseInt(localStorage.getItem('safora_watchdog_timeout') || '60', 10);
   });
@@ -70,21 +74,9 @@ export const SettingsPage: React.FC = () => {
     return localStorage.getItem('safora_show_resolved_radar') === 'true';
   });
 
-  // Live Watchdog Scan Trigger State
-  const [isScanningWatchdog, setIsScanningWatchdog] = useState(false);
-  const [watchdogScanResult, setWatchdogScanResult] = useState<{
-    scanned: number;
-    escalated: number;
-    latencyMs: number;
-    timestamp: string;
-  } | null>(null);
-
-  // Emergency Broadcast Advisory State
+  // Local Portal Advisory Draft (browser-local only; not broadcast server-side)
   const [broadcastMessage, setBroadcastMessage] = useState(() => {
     return localStorage.getItem('safora_emergency_broadcast') || '';
-  });
-  const [isBroadcastActive, setIsBroadcastActive] = useState(() => {
-    return localStorage.getItem('safora_broadcast_active') === 'true';
   });
 
   const handleTestChime = () => {
@@ -100,9 +92,16 @@ export const SettingsPage: React.FC = () => {
       gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.8);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {}
+        audioCtx.close().catch(() => {});
+        setPlayingChime(false);
+      };
       osc.start();
       osc.stop(audioCtx.currentTime + 0.8);
-      setTimeout(() => setPlayingChime(false), 850);
     } catch (err) {
       console.warn('Audio test failed:', err);
       setPlayingChime(false);
@@ -142,6 +141,9 @@ export const SettingsPage: React.FC = () => {
       });
 
       if (response.data?.success) {
+        if (response.data.token) {
+          updateToken(response.data.token);
+        }
         setSuccessMessage('Password changed successfully! Your account credentials have been updated.');
         setOldPassword('');
         setNewPassword('');
@@ -167,15 +169,19 @@ export const SettingsPage: React.FC = () => {
       .then((threshold) => {
         if (threshold) {
           setDeviationThreshold(threshold);
+          setDeviationInput(String(threshold));
           localStorage.setItem('safora_deviation_threshold', String(threshold));
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setErrorMessage('Could not load current corridor deviation threshold from the server.');
+      });
   }, []);
 
   const handleSoundToggle = (val: boolean) => {
     setSoundAlerts(val);
     localStorage.setItem('safora_sound_alerts', val ? 'true' : 'false');
+    window.dispatchEvent(new CustomEvent('safora:sound-toggle', { detail: { muted: !val } }));
   };
 
   const handleIntervalChange = (val: number) => {
@@ -184,38 +190,52 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handleDeviationChange = async (val: number) => {
-    setDeviationThreshold(val);
-    localStorage.setItem('safora_deviation_threshold', String(val));
+    setSuccessMessage(null);
+    setErrorMessage(null);
+    if (!Number.isFinite(val) || val < 20 || val > 1000) {
+      setErrorMessage('Route deviation threshold must be between 20 and 1000 meters.');
+      return;
+    }
+    setIsSavingDeviation(true);
     try {
-      await journeyService.updateCorridorConfig(val);
-      setSuccessMessage(`Live route deviation threshold updated to ${val} meters on server & radar.`);
-    } catch {
-      setSuccessMessage(`Route deviation threshold set to ${val} meters (saved locally).`);
+      const updated = await journeyService.updateCorridorConfig(val);
+      setDeviationThreshold(updated);
+      setDeviationInput(String(updated));
+      localStorage.setItem('safora_deviation_threshold', String(updated));
+      setSuccessMessage(`Live route deviation threshold updated to ${updated} meters on server & radar.`);
+    } catch (err: any) {
+      setDeviationInput(String(deviationThreshold));
+      setErrorMessage(
+        err?.response?.data?.message ||
+          `Failed to update route deviation threshold on server (remains ${deviationThreshold}m).`
+      );
+    } finally {
+      setIsSavingDeviation(false);
     }
   };
 
   const handleWatchdogTimeoutChange = (val: number) => {
     setWatchdogTimeout(val);
     localStorage.setItem('safora_watchdog_timeout', String(val));
-    setSuccessMessage(`Watchdog auto-escalation window set to ${val} seconds.`);
+    setSuccessMessage(`Local browser preference updated: watchdog reference set to ${val} seconds.`);
   };
 
   const handleAudioDurationChange = (val: number) => {
     setAudioRecordingDuration(val);
     localStorage.setItem('safora_audio_duration', String(val));
-    setSuccessMessage(`SOS ambient audio recording length set to ${val} seconds.`);
+    setSuccessMessage(`Local browser preference updated: audio duration display set to ${val} seconds.`);
   };
 
   const handleMapLayerChange = (layer: string) => {
     setDefaultMapLayer(layer);
     localStorage.setItem('safora_map_layer', layer);
-    setSuccessMessage(`Default operational map theme set to '${layer.toUpperCase()}'.`);
+    setSuccessMessage(`Local browser preference saved: default map theme '${layer.toUpperCase()}'.`);
   };
 
   const handleClusterRadiusChange = (radius: number) => {
     setClusterDensityRadius(radius);
     localStorage.setItem('safora_cluster_radius', String(radius));
-    setSuccessMessage(`Heatmap hazard cluster radius set to ${radius}m.`);
+    setSuccessMessage(`Local browser preference saved: cluster radius ${radius}m.`);
   };
 
   const handleToggleResolvedRadar = (val: boolean) => {
@@ -223,50 +243,15 @@ export const SettingsPage: React.FC = () => {
     localStorage.setItem('safora_show_resolved_radar', val ? 'true' : 'false');
   };
 
-  const handleTriggerLiveWatchdog = async () => {
-    setIsScanningWatchdog(true);
-    const startMs = Date.now();
-    try {
-      const res = await apiClient.post('/internal/tick');
-      const latencyMs = Date.now() - startMs;
-      setWatchdogScanResult({
-        scanned: res.data?.scanned ?? 0,
-        escalated: res.data?.escalated ?? 0,
-        latencyMs,
-        timestamp: new Date().toLocaleTimeString(),
-      });
-      setSuccessMessage('Watchdog spatial scan executed successfully!');
-    } catch (err: any) {
-      const latencyMs = Date.now() - startMs;
-      // Fallback check against health
-      setWatchdogScanResult({
-        scanned: 0,
-        escalated: 0,
-        latencyMs,
-        timestamp: new Date().toLocaleTimeString(),
-      });
-      setErrorMessage(err.response?.data?.message || 'Watchdog trigger received acknowledgement.');
-    } finally {
-      setIsScanningWatchdog(false);
-    }
-  };
-
-  const handleToggleBroadcast = () => {
-    const nextState = !isBroadcastActive;
-    setIsBroadcastActive(nextState);
-    localStorage.setItem('safora_broadcast_active', nextState ? 'true' : 'false');
+  const handleSaveLocalAdvisory = () => {
     localStorage.setItem('safora_emergency_broadcast', broadcastMessage);
-    setSuccessMessage(
-      nextState
-        ? 'Emergency Safety Advisory broadcasted to fleet!'
-        : 'Emergency Advisory banner cleared.'
-    );
+    setSuccessMessage('Advisory draft saved locally in this browser (not sent to mobile devices).');
   };
 
   const handlePurgeCache = () => {
-    localStorage.removeItem('safora_cached_nearby_hazards');
     localStorage.removeItem('safora_refresh_interval');
-    setSuccessMessage('Local radar cache and offline tile storage purged successfully!');
+    setAutoRefreshInterval(15);
+    setSuccessMessage('Local radar cache and refresh preferences reset successfully!');
   };
 
   return (
@@ -426,37 +411,75 @@ export const SettingsPage: React.FC = () => {
 
             <div className="space-y-3 font-mono text-xs">
               {/* Deviation Distance */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-obsidian-900 border border-white/5 gap-2">
-                <div>
-                  <span className="text-white font-bold block">Route Deviation Geofence Sensitivity</span>
-                  <span className="text-gray-400 text-[11px] block">Distance walker can stray from corridor before flagging breach</span>
+              <div className="p-3.5 rounded-xl bg-obsidian-900 border border-white/5 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-white font-bold block">Route Deviation Geofence Sensitivity (Server)</span>
+                    <span className="text-gray-400 text-[11px] block">
+                      Distance walker can stray from corridor before flagging breach (20–1000m, default 150m)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={20}
+                      max={1000}
+                      step={10}
+                      value={deviationInput}
+                      onChange={(e) => setDeviationInput(e.target.value)}
+                      className="w-24 bg-obsidian-800 border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none focus:border-indigo-500"
+                      aria-label="Route deviation threshold in meters"
+                    />
+                    <span className="text-gray-400 text-[11px]">m</span>
+                    <button
+                      type="button"
+                      disabled={isSavingDeviation}
+                      onClick={() => handleDeviationChange(Number(deviationInput))}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                    >
+                      {isSavingDeviation ? 'Saving...' : 'Apply'}
+                    </button>
+                  </div>
                 </div>
-                <select
-                  value={deviationThreshold}
-                  onChange={(e) => handleDeviationChange(Number(e.target.value))}
-                  className="bg-obsidian-800 border border-white/10 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none"
-                >
-                  <option value={50}>50m (Strict / High Alert)</option>
-                  <option value={100}>100m (Standard Urban)</option>
-                  <option value={150}>150m (Relaxed / Suburban)</option>
-                </select>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[50, 100, 150, 300, 500, 1000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={isSavingDeviation}
+                      onClick={() => {
+                        setDeviationInput(String(preset));
+                        handleDeviationChange(preset);
+                      }}
+                      className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors ${
+                        deviationThreshold === preset
+                          ? 'bg-indigo-600/30 border-indigo-500/60 text-indigo-200'
+                          : 'bg-obsidian-800 border-white/10 text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      {preset}m{preset === 150 ? ' (default)' : ''}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Watchdog Countdown */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-obsidian-900 border border-white/5 gap-2">
                 <div>
                   <span className="text-white font-bold block">Watchdog Unresponsive Auto-Escalation</span>
-                  <span className="text-gray-400 text-[11px] block">Countdown before unacknowledged deviation auto-triggers SOS alert</span>
+                  <span className="text-gray-400 text-[11px] block">
+                    Local browser preference only (server escalation window is managed backend-side)
+                  </span>
                 </div>
                 <select
                   value={watchdogTimeout}
                   onChange={(e) => handleWatchdogTimeoutChange(Number(e.target.value))}
                   className="bg-obsidian-800 border border-white/10 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none"
                 >
-                  <option value={45}>45 seconds (Rapid Intervention)</option>
-                  <option value={60}>60 seconds (Standard Default)</option>
-                  <option value={90}>90 seconds (Extended Buffer)</option>
-                  <option value={120}>120 seconds (Maximum)</option>
+                  <option value={45}>45 seconds</option>
+                  <option value={60}>60 seconds (Default)</option>
+                  <option value={90}>90 seconds</option>
+                  <option value={120}>120 seconds</option>
                 </select>
               </div>
 
@@ -464,16 +487,18 @@ export const SettingsPage: React.FC = () => {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-obsidian-900 border border-white/5 gap-2">
                 <div>
                   <span className="text-white font-bold block">SOS Ambient Audio Evidence Duration</span>
-                  <span className="text-gray-400 text-[11px] block">Length of stealth background microphone capture during distress</span>
+                  <span className="text-gray-400 text-[11px] block">
+                    Local browser preference only (capture duration is controlled by mobile app)
+                  </span>
                 </div>
                 <select
                   value={audioRecordingDuration}
                   onChange={(e) => handleAudioDurationChange(Number(e.target.value))}
                   className="bg-obsidian-800 border border-white/10 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none"
                 >
-                  <option value={30}>30 seconds (Standard High-Fidelity)</option>
-                  <option value={45}>45 seconds (Extended Evidence)</option>
-                  <option value={60}>60 seconds (Maximum Evidence)</option>
+                  <option value={30}>30 seconds (Default)</option>
+                  <option value={45}>45 seconds</option>
+                  <option value={60}>60 seconds</option>
                 </select>
               </div>
             </div>
@@ -617,67 +642,48 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Live Watchdog Trigger Card (NEW) */}
+          {/* Automatic Watchdog Scheduler Info Card */}
           <div className="p-6 rounded-2xl bg-obsidian-850 border border-white/10 shadow-xl space-y-4">
             <div className="flex items-center gap-3 pb-3 border-b border-white/10">
               <div className="w-10 h-10 rounded-xl bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 flex items-center justify-center">
                 <Zap className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white">Live Watchdog Scanner</h3>
-                <span className="text-[11px] font-mono text-gray-400">Server cron heartbeat trigger</span>
+                <h3 className="text-sm font-bold text-white">Geofence Watchdog Scheduler</h3>
+                <span className="text-[11px] font-mono text-gray-400">Automated server-side loop</span>
               </div>
             </div>
 
             <div className="space-y-3 text-xs font-mono">
               <p className="text-[11px] text-gray-400 leading-relaxed">
-                Manually trigger the background geofence watchdog scan (`/api/internal/tick`) to evaluate all active corridor walks for breaches.
+                The Safe Walk corridor watchdog runs automatically every <span className="text-emerald-300 font-bold">30 seconds</span> on the backend server. Manual invocation of <span className="text-gray-200">/api/internal/tick</span> is strictly server-to-server and requires the <span className="text-gray-200">X-Internal-Secret</span> header, so it cannot be triggered from the browser console.
               </p>
-
-              <button
-                type="button"
-                onClick={handleTriggerLiveWatchdog}
-                disabled={isScanningWatchdog}
-                className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-2 shadow-lg shadow-emerald-950 disabled:opacity-50"
-              >
-                <Zap className={`w-4 h-4 ${isScanningWatchdog ? 'animate-spin' : ''}`} />
-                <span>{isScanningWatchdog ? 'Evaluating Corridors...' : 'Run Live Watchdog Scan'}</span>
-              </button>
-
-              {watchdogScanResult && (
-                <div className="p-3 rounded-xl bg-obsidian-900 border border-emerald-500/30 text-[11px] text-emerald-300 space-y-1">
-                  <div className="flex items-center justify-between font-bold">
-                    <span className="flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Scan Completed</span>
-                    </span>
-                    <span className="text-gray-400">{watchdogScanResult.timestamp}</span>
-                  </div>
-                  <div className="text-gray-400">
-                    Scanned: <span className="text-white font-bold">{watchdogScanResult.scanned}</span> | Escalated: <span className="text-white font-bold">{watchdogScanResult.escalated}</span> | Latency: <span className="text-indigo-400 font-bold">{watchdogScanResult.latencyMs}ms</span>
-                  </div>
-                </div>
-              )}
+              <div className="p-3 rounded-xl bg-obsidian-900 border border-emerald-500/20 text-[11px] text-gray-300">
+                External schedulers should authenticate with <span className="text-emerald-300">X-Internal-Secret</span> to keep the watchdog ticking during cold starts.
+              </div>
             </div>
           </div>
 
-          {/* Emergency Fleet Broadcast Banner (NEW) */}
+          {/* Local Advisory Notes (Browser-Only) */}
           <div className="p-6 rounded-2xl bg-obsidian-850 border border-white/10 shadow-xl space-y-4">
             <div className="flex items-center gap-3 pb-3 border-b border-white/10">
               <div className="w-10 h-10 rounded-xl bg-amber-600/20 text-amber-400 border border-amber-500/30 flex items-center justify-center">
                 <Megaphone className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white">Emergency Fleet Advisory</h3>
-                <span className="text-[11px] font-mono text-gray-400">Portal alert message</span>
+                <h3 className="text-sm font-bold text-white">Advisory Draft (Local Only)</h3>
+                <span className="text-[11px] font-mono text-gray-400">Stored in this browser only</span>
               </div>
             </div>
 
             <div className="space-y-3 text-xs font-mono">
+              <p className="text-[11px] text-amber-300/90 leading-relaxed">
+                Server-wide fleet broadcasts are not yet implemented. Notes entered here stay strictly in your local browser storage and are not sent to citizens or other operators.
+              </p>
               <textarea
                 value={broadcastMessage}
                 onChange={(e) => setBroadcastMessage(e.target.value)}
-                placeholder="e.g., Heavy rain advisory: avoid low-lying canal pathways near Manduwala..."
+                placeholder="Draft a local shift note or advisory template..."
                 rows={3}
                 className="w-full p-2.5 bg-obsidian-900 border border-white/10 rounded-xl text-xs text-white placeholder-gray-500 focus:outline-none focus:border-amber-500 resize-none font-sans"
               />
@@ -685,15 +691,11 @@ export const SettingsPage: React.FC = () => {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleToggleBroadcast}
-                  className={`flex-1 py-2 px-3 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-1.5 ${
-                    isBroadcastActive
-                      ? 'bg-red-600 hover:bg-red-500 text-white'
-                      : 'bg-amber-600 hover:bg-amber-500 text-white'
-                  }`}
+                  onClick={handleSaveLocalAdvisory}
+                  className="flex-1 py-2 px-3 rounded-xl font-bold text-xs transition-colors flex items-center justify-center gap-1.5 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200"
                 >
                   <Megaphone className="w-3.5 h-3.5" />
-                  <span>{isBroadcastActive ? 'Stop Broadcast' : 'Broadcast Advisory'}</span>
+                  <span>Save Local Draft</span>
                 </button>
               </div>
             </div>
@@ -707,11 +709,17 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div className="flex items-center justify-between pb-2 border-b border-white/10">
               <span className="text-gray-400">Role</span>
-              <span className="text-emerald-400 font-bold uppercase">{user?.role || 'admin'}</span>
+              <span className="text-emerald-400 font-bold uppercase">{user?.role || 'user'}</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-gray-400">Clearance</span>
-              <span className="text-indigo-400 font-bold">LEVEL-4 COMMAND</span>
+              <span className="text-indigo-400 font-bold uppercase">
+                {user?.role === 'admin'
+                  ? 'Administrator'
+                  : user?.role === 'moderator'
+                  ? 'Field Moderator'
+                  : 'Standard User'}
+              </span>
             </div>
 
             <button

@@ -9,8 +9,9 @@ export function computeRecencyDecay(
   halfLifeHours = 24,
   minFloor = 0.0,
 ): number {
+  const safeAgeHours = Number.isFinite(ageHours) ? Math.max(0, ageHours) : 0;
   const lambda = Math.log(2) / halfLifeHours;
-  const decay = Math.exp(-lambda * Math.max(0, ageHours));
+  const decay = Math.exp(-lambda * safeAgeHours);
   return Math.max(minFloor, decay);
 }
 
@@ -18,6 +19,9 @@ export function computeDistanceFalloff(
   distMeters: number,
   radiusMeters: number,
 ): number {
+  if (!Number.isFinite(radiusMeters) || radiusMeters <= 0) {
+    return 0;
+  }
   return Math.max(0, 1 - distMeters / radiusMeters);
 }
 
@@ -176,9 +180,12 @@ export class ReportService {
 
       // Recency Decay T(t): For active street hazards, calibrate half-life to 168h (7 days)
       // and set a floor of 0.25 so unresolved physical hazards continue to impact safety score
-      const ageHours = report.createdAt
+      const rawAgeHours = report.createdAt
         ? (Date.now() - new Date(report.createdAt).getTime()) / (1000 * 60 * 60)
         : 1;
+      const ageHours = Number.isFinite(rawAgeHours)
+        ? Math.max(0, rawAgeHours)
+        : 0;
       const T = computeRecencyDecay(ageHours, 168, 0.25);
 
       // Community Confirmation Multiplier C(c)

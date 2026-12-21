@@ -12,11 +12,13 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
   isOfflineOverride,
 }) => {
   const { isConnected } = useSocket();
+  const [isReconnecting, setIsReconnecting] = React.useState(false);
   const effectiveConnected = isOfflineOverride !== undefined ? !isOfflineOverride : isConnected;
 
   if (effectiveConnected) return null;
 
   const handleForceReconnect = () => {
+    setIsReconnecting(true);
     if (onManualReconnect) {
       onManualReconnect();
     } else {
@@ -35,7 +37,7 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
           <span className="font-bold text-amber-300">
             Real-Time Dispatch Connection Interrupted:
           </span>{' '}
-          Reconnecting to live WebSocket grid... Displaying verified local cache.
+          Live WebSocket updates are paused while reconnecting. Shown data may be stale until connection is restored.
         </div>
       </div>
 
@@ -44,7 +46,7 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
         onClick={handleForceReconnect}
         className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 hover:text-white transition-colors text-[11px] font-semibold shrink-0 ml-3"
       >
-        <RefreshCw className="w-3 h-3 animate-spin" />
+        <RefreshCw className={`w-3 h-3 ${isReconnecting ? 'animate-spin' : ''}`} />
         <span>Reconnect Now</span>
       </button>
     </div>

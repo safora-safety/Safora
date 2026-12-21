@@ -1,24 +1,43 @@
-import {
-  getMessaging,
-  AuthorizationStatus,
-} from '@react-native-firebase/messaging';
+import * as MessagingModule from '@react-native-firebase/messaging';
 import { Platform, PermissionsAndroid, Alert } from 'react-native';
 import { apiClient } from './apiClient';
 
+const { getMessaging, AuthorizationStatus } = MessagingModule;
+
 class NotificationService {
   private isInitialized = false;
+  private listenerCleanups: Array<() => void> = [];
+  private lastRegisteredToken: string | null = null;
+  private registrationInFlight: Promise<string | null> | null = null;
+  private initGeneration = 0;
 
-  private get messaging() {
+  private get messaging(): any {
     return getMessaging();
+  }
+
+  public cleanup(): void {
+    this.initGeneration++;
+    this.listenerCleanups.forEach(fn => {
+      try {
+        fn();
+      } catch {}
+    });
+    this.listenerCleanups = [];
+    this.isInitialized = false;
+    this.lastRegisteredToken = null;
+    this.registrationInFlight = null;
   }
 
   public async initialize(): Promise<void> {
     if (this.isInitialized) return;
+    const myGen = ++this.initGeneration;
 
     try {
       const hasPermission = await this.requestUserPermission();
+      if (myGen !== this.initGeneration) return;
       if (hasPermission) {
-        await this.registerTokenWithBackend();
+        await this.registerTokenWithBackend(true);
+        if (myGen !== this.initGeneration) return;
         this.setupListeners();
         this.isInitialized = true;
       }
@@ -41,7 +60,12 @@ class NotificationService {
         }
       }
 
-      const authStatus = await this.messaging.requestPermission();
+      const instance = this.messaging;
+      const modularRequest = (MessagingModule as any).requestPermission;
+      const authStatus =
+        typeof modularRequest === 'function'
+          ? await modularRequest(instance)
+          : await instance.requestPermission();
       const enabled =
         authStatus === AuthorizationStatus.AUTHORIZED ||
         authStatus === AuthorizationStatus.PROVISIONAL;
@@ -53,34 +77,72 @@ class NotificationService {
     }
   }
 
-  public async registerTokenWithBackend(): Promise<string | null> {
-    try {
-      await this.requestUserPermission();
-      const token = await this.messaging.getToken();
-      if (token) {
-        console.log(
-          '[NotificationService] FCM Token obtained:',
-          token.substring(0, 15) + '...',
-        );
-        await apiClient.post('/users/fcm-token', { token });
-        console.log(
-          '[NotificationService] Push notification token registered with backend',
-        );
-        return token;
-      }
-      return null;
-    } catch (err: any) {
-      console.warn(
-        '[NotificationService] Failed to register token with backend:',
-        err?.response?.data?.message || err?.message || 'Network error',
-      );
-      return null;
+  public async registerTokenWithBackend(
+    skipPermissionPrompt = false,
+  ): Promise<string | null> {
+    if (this.registrationInFlight) {
+      return this.registrationInFlight;
     }
+
+    const myGen = this.initGeneration;
+    this.registrationInFlight = (async () => {
+      try {
+        if (!skipPermissionPrompt) {
+          const hasPermission = await this.requestUserPermission();
+          if (!hasPermission || myGen !== this.initGeneration) return null;
+        }
+        const instance = this.messaging;
+        const modularGetToken = (MessagingModule as any).getToken;
+        const token =
+          typeof modularGetToken === 'function'
+            ? await modularGetToken(instance)
+            : await instance.getToken();
+        if (myGen !== this.initGeneration) return null;
+        if (token) {
+          if (this.lastRegisteredToken === token) {
+            return token;
+          }
+          console.log(
+            '[NotificationService] FCM Token obtained:',
+            token.substring(0, 15) + '...',
+          );
+          await apiClient.post('/users/fcm-token', { token });
+          if (myGen !== this.initGeneration) return null;
+          this.lastRegisteredToken = token;
+          console.log(
+            '[NotificationService] Push notification token registered with backend',
+          );
+          return token;
+        }
+        return null;
+      } catch (err: any) {
+        console.warn(
+          '[NotificationService] Failed to register token with backend:',
+          err?.response?.data?.message || err?.message || 'Network error',
+        );
+        return null;
+      } finally {
+        if (myGen === this.initGeneration) {
+          this.registrationInFlight = null;
+        }
+      }
+    })();
+
+    return this.registrationInFlight;
   }
 
   private setupListeners(): void {
-    // Handle foreground notifications
-    this.messaging.onMessage(async remoteMessage => {
+    const instance = this.messaging;
+    const mod = MessagingModule as any;
+
+    this.listenerCleanups.forEach(fn => {
+      try {
+        fn();
+      } catch {}
+    });
+    this.listenerCleanups = [];
+
+    const handleForeground = async (remoteMessage: any) => {
       console.log(
         '[NotificationService] Foreground notification received:',
         remoteMessage,
@@ -95,38 +157,75 @@ class NotificationService {
         'Emergency alert received.';
 
       Alert.alert(String(title), String(body), [{ text: 'OK' }]);
-    });
+    };
 
-    // Handle token refresh
-    this.messaging.onTokenRefresh(async newToken => {
+    const handleTokenRefresh = async (newToken: string) => {
       console.log('[NotificationService] FCM token refreshed');
       try {
         await apiClient.post('/users/fcm-token', { token: newToken });
+        this.lastRegisteredToken = newToken;
       } catch (err) {
         console.warn(
           '[NotificationService] Failed to update refreshed token:',
           err,
         );
       }
-    });
+    };
 
-    // Handle background notification clicks when app is opened
-    this.messaging.onNotificationOpenedApp(remoteMessage => {
+    const handleOpenedApp = (remoteMessage: any) => {
       console.log(
         '[NotificationService] Notification opened app from background:',
         remoteMessage,
       );
-    });
+    };
+
+    // Handle foreground notifications
+    if (typeof mod.onMessage === 'function') {
+      const unsub = mod.onMessage(instance, handleForeground);
+      if (typeof unsub === 'function') this.listenerCleanups.push(unsub);
+    } else if (typeof instance?.onMessage === 'function') {
+      const unsub = instance.onMessage(handleForeground);
+      if (typeof unsub === 'function') this.listenerCleanups.push(unsub);
+    }
+
+    // Handle token refresh (modular in RN Firebase v26, with legacy fallback)
+    if (typeof mod.onTokenRefresh === 'function') {
+      const unsub = mod.onTokenRefresh(instance, handleTokenRefresh);
+      if (typeof unsub === 'function') this.listenerCleanups.push(unsub);
+    } else if (typeof instance?.onTokenRefresh === 'function') {
+      const unsub = instance.onTokenRefresh(handleTokenRefresh);
+      if (typeof unsub === 'function') this.listenerCleanups.push(unsub);
+    }
+
+    // Handle background notification clicks when app is opened
+    if (typeof mod.onNotificationOpenedApp === 'function') {
+      const unsub = mod.onNotificationOpenedApp(instance, handleOpenedApp);
+      if (typeof unsub === 'function') this.listenerCleanups.push(unsub);
+    } else if (typeof instance?.onNotificationOpenedApp === 'function') {
+      const unsub = instance.onNotificationOpenedApp(handleOpenedApp);
+      if (typeof unsub === 'function') this.listenerCleanups.push(unsub);
+    }
 
     // Check if app was opened from a quit state via a notification
-    this.messaging.getInitialNotification().then(remoteMessage => {
-      if (remoteMessage) {
-        console.log(
-          '[NotificationService] App opened from quit state by notification:',
-          remoteMessage,
-        );
-      }
-    });
+    const initialPromise =
+      typeof mod.getInitialNotification === 'function'
+        ? mod.getInitialNotification(instance)
+        : typeof instance?.getInitialNotification === 'function'
+          ? instance.getInitialNotification()
+          : null;
+
+    if (initialPromise && typeof initialPromise.then === 'function') {
+      initialPromise
+        .then((remoteMessage: any) => {
+          if (remoteMessage) {
+            console.log(
+              '[NotificationService] App opened from quit state by notification:',
+              remoteMessage,
+            );
+          }
+        })
+        .catch(() => {});
+    }
   }
 }
 

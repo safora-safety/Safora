@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { reportService } from '../services/reportService';
 import { HazardReport, HazardStatus } from '@safora/shared-types';
 import { StatCard } from '../components/common/StatCard';
@@ -25,13 +26,23 @@ import {
 } from 'lucide-react';
 
 export const HazardsPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const initialCategory = searchParams.get('category') || 'all';
+
   const [reports, setReports] = useState<HazardReport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [inspectedReport, setInspectedReport] = useState<HazardReport | null>(null);
   const [moderatingId, setModeratingId] = useState<string | number | null>(null);
+
+  // Sync category filter when URL search param changes (e.g. CommandPalette links)
+  useEffect(() => {
+    const paramCat = searchParams.get('category');
+    setSelectedCategory(paramCat || 'all');
+    setCurrentPage(1);
+  }, [searchParams]);
 
   // Selection & Batch Action State
   const [selectedIds, setSelectedIds] = useState<Set<string | number>>(new Set());
@@ -63,10 +74,25 @@ export const HazardsPage: React.FC = () => {
   // Community Confirmations Audit Modal State
   const [auditTarget, setAuditTarget] = useState<HazardReport | null>(null);
 
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    toastTimeoutRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimeoutRef.current = null;
+    }, 4000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) {
+        clearTimeout(toastTimeoutRef.current);
+        toastTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   const loadReports = async () => {
     setIsLoading(true);
@@ -96,7 +122,7 @@ export const HazardsPage: React.FC = () => {
     id: string | number,
     newStatus: HazardStatus,
     notes?: string
-  ) => {
+  ): Promise<boolean> => {
     setModeratingId(id);
     try {
       await reportService.moderateReport(id, newStatus, notes);
@@ -108,9 +134,11 @@ export const HazardsPage: React.FC = () => {
         )
       );
       showToast(`Report updated to ${newStatus}`);
+      return true;
     } catch (err) {
       console.error('Failed to moderate report:', err);
       showToast('Error updating report status');
+      return false;
     } finally {
       setModeratingId(null);
     }
@@ -133,23 +161,45 @@ export const HazardsPage: React.FC = () => {
     try {
       if (resolveTarget.isBatch) {
         const ids = Array.from(selectedIds);
-        await Promise.all(
+        const results = await Promise.allSettled(
           ids.map((id) => reportService.moderateReport(id, 'resolved', resolutionNotes))
         );
-        setReports((prev) =>
-          prev.map((r) =>
-            selectedIds.has(r.id)
-              ? { ...r, status: 'resolved', resolutionNotes }
-              : r
-          )
-        );
-        showToast(`${ids.length} reports marked as resolved`);
-        setSelectedIds(new Set());
+        const succeeded = new Set<string | number>();
+        const failedIds = new Set<string | number>();
+        results.forEach((res, idx) => {
+          if (res.status === 'fulfilled') {
+            succeeded.add(ids[idx]);
+          } else {
+            failedIds.add(ids[idx]);
+          }
+        });
+        if (succeeded.size > 0) {
+          setReports((prev) =>
+            prev.map((r) =>
+              succeeded.has(r.id)
+                ? { ...r, status: 'resolved', resolutionNotes }
+                : r
+            )
+          );
+        }
+        if (failedIds.size === 0) {
+          showToast(`${succeeded.size} reports marked as resolved`);
+          setSelectedIds(new Set());
+          setResolveTarget(null);
+          setResolutionNotes('');
+        } else if (succeeded.size > 0) {
+          showToast(`Resolved ${succeeded.size}/${ids.length} reports; ${failedIds.size} failed`);
+          setSelectedIds(failedIds);
+        } else {
+          showToast('Failed to apply resolution to selected reports');
+        }
       } else if (resolveTarget.id) {
-        await handleModerateSingle(resolveTarget.id, 'resolved', resolutionNotes);
+        const ok = await handleModerateSingle(resolveTarget.id, 'resolved', resolutionNotes);
+        if (ok) {
+          setResolveTarget(null);
+          setResolutionNotes('');
+        }
       }
-      setResolveTarget(null);
-      setResolutionNotes('');
     } catch (err) {
       console.error('Resolution failed:', err);
       showToast('Failed to apply resolution');
@@ -163,16 +213,32 @@ export const HazardsPage: React.FC = () => {
     const ids = Array.from(selectedIds);
     setModeratingId('batch');
     try {
-      await Promise.all(
+      const results = await Promise.allSettled(
         ids.map((id) => reportService.moderateReport(id, newStatus))
       );
-      setReports((prev) =>
-        prev.map((r) =>
-          selectedIds.has(r.id) ? { ...r, status: newStatus } : r
-        )
-      );
-      showToast(`${ids.length} reports marked as ${newStatus}`);
-      setSelectedIds(new Set());
+      const succeeded = new Set<string | number>();
+      const failedIds = new Set<string | number>();
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          succeeded.add(ids[idx]);
+        } else {
+          failedIds.add(ids[idx]);
+        }
+      });
+      if (succeeded.size > 0) {
+        setReports((prev) =>
+          prev.map((r) => (succeeded.has(r.id) ? { ...r, status: newStatus } : r))
+        );
+      }
+      if (failedIds.size === 0) {
+        showToast(`${succeeded.size} reports marked as ${newStatus}`);
+        setSelectedIds(new Set());
+      } else if (succeeded.size > 0) {
+        showToast(`Updated ${succeeded.size}/${ids.length} to ${newStatus}; ${failedIds.size} failed`);
+        setSelectedIds(failedIds);
+      } else {
+        showToast('Batch moderation failed');
+      }
     } catch (err) {
       console.error('Batch status update failed:', err);
       showToast('Batch moderation failed');
@@ -220,11 +286,12 @@ export const HazardsPage: React.FC = () => {
 
   // Filter pipeline
   const filteredReports = useMemo(() => {
+    const needle = searchTerm.toLowerCase();
     return reports.filter((r) => {
       const matchesSearch =
-        r.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (r.description && r.description.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (r.reporterName && r.reporterName.toLowerCase().includes(searchTerm.toLowerCase()));
+        (r.title?.toLowerCase() || '').includes(needle) ||
+        (r.description?.toLowerCase() || '').includes(needle) ||
+        (r.reporterName?.toLowerCase() || '').includes(needle);
 
       const matchesCategory =
         selectedCategory === 'all' || r.category === selectedCategory;
@@ -245,7 +312,12 @@ export const HazardsPage: React.FC = () => {
     filteredReports.length > 0 &&
     filteredReports.every((r) => selectedIds.has(r.id));
 
-  const lastSelectedIndexRef = React.useRef<number | null>(null);
+  const lastSelectedIndexRef = useRef<number | null>(null);
+
+  // Reset Shift+click range anchor whenever pagination, filters, or search change
+  useEffect(() => {
+    lastSelectedIndexRef.current = null;
+  }, [currentPage, pageSize, selectedCategory, selectedStatus, searchTerm]);
 
   const toggleSelectReport = (id: string | number, event?: React.MouseEvent) => {
     const currentIndex = paginatedReports.findIndex((r) => r.id === id);
@@ -329,7 +401,10 @@ export const HazardsPage: React.FC = () => {
             subtitle={selectedStatus === 'all' ? '● Showing all' : 'Click to show all'}
             icon={<AlertTriangle className="w-5 h-5 text-indigo-400" />}
             color="indigo"
-            onClick={() => setSelectedStatus('all')}
+            onClick={() => {
+              setSelectedStatus('all');
+              setCurrentPage(1);
+            }}
           />
         </div>
 
@@ -340,7 +415,10 @@ export const HazardsPage: React.FC = () => {
             subtitle={selectedStatus === 'active' ? '● Filtered active' : 'Click to filter'}
             icon={<Clock className="w-5 h-5 text-amber-400" />}
             color="amber"
-            onClick={() => setSelectedStatus('active')}
+            onClick={() => {
+              setSelectedStatus('active');
+              setCurrentPage(1);
+            }}
           />
         </div>
 
@@ -351,7 +429,10 @@ export const HazardsPage: React.FC = () => {
             subtitle={selectedStatus === 'resolved' ? '● Filtered resolved' : 'Click to filter'}
             icon={<CheckCircle className="w-5 h-5 text-emerald-400" />}
             color="emerald"
-            onClick={() => setSelectedStatus('resolved')}
+            onClick={() => {
+              setSelectedStatus('resolved');
+              setCurrentPage(1);
+            }}
           />
         </div>
 
@@ -362,7 +443,10 @@ export const HazardsPage: React.FC = () => {
             subtitle={selectedStatus === 'fake' ? '● Filtered fake' : 'Click to filter'}
             icon={<XCircle className="w-5 h-5 text-red-400" />}
             color="red"
-            onClick={() => setSelectedStatus('fake')}
+            onClick={() => {
+              setSelectedStatus('fake');
+              setCurrentPage(1);
+            }}
           />
         </div>
 
@@ -373,7 +457,10 @@ export const HazardsPage: React.FC = () => {
             subtitle={selectedStatus === 'duplicate' ? '● Filtered duplicate' : 'Click to filter'}
             icon={<ShieldCheck className="w-5 h-5 text-purple-400" />}
             color="purple"
-            onClick={() => setSelectedStatus('duplicate')}
+            onClick={() => {
+              setSelectedStatus('duplicate');
+              setCurrentPage(1);
+            }}
           />
         </div>
       </div>
@@ -529,7 +616,10 @@ export const HazardsPage: React.FC = () => {
                   <span>Verified Coordinates</span>
                 </div>
                 <div className="text-emerald-300 font-medium" data-tabular-nums="true">
-                  {inspectedReport.latitude.toFixed(5)}, {inspectedReport.longitude.toFixed(5)}
+                  {Number.isFinite(Number(inspectedReport.latitude)) &&
+                  Number.isFinite(Number(inspectedReport.longitude))
+                    ? `${Number(inspectedReport.latitude).toFixed(5)}, ${Number(inspectedReport.longitude).toFixed(5)}`
+                    : 'N/A'}
                 </div>
               </div>
 
@@ -556,15 +646,20 @@ export const HazardsPage: React.FC = () => {
                 >
                   Raw Asset <ExternalLink className="w-3 h-3" />
                 </a>
-                <span className="text-white/20">&bull;</span>
-                <a
-                  href={`https://www.google.com/maps?q=${inspectedReport.latitude},${inspectedReport.longitude}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-semibold"
-                >
-                  Google Maps <ExternalLink className="w-3 h-3" />
-                </a>
+                {Number.isFinite(Number(inspectedReport.latitude)) &&
+                  Number.isFinite(Number(inspectedReport.longitude)) && (
+                    <>
+                      <span className="text-white/20">&bull;</span>
+                      <a
+                        href={`https://www.google.com/maps?q=${encodeURIComponent(`${Number(inspectedReport.latitude)},${Number(inspectedReport.longitude)}`)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-semibold"
+                      >
+                        Google Maps <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </>
+                  )}
               </div>
 
               {/* Fast Triage Buttons */}

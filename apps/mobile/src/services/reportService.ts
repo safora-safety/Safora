@@ -21,6 +21,14 @@ export interface CreateReportPayload {
 
 const HAZARDS_CACHE_KEY = '@safora_cached_nearby_hazards';
 const PENDING_REPORTS_KEY = '@safora_offline_pending_reports';
+const MAX_SYNC_RETRIES = 3;
+
+interface QueuedReportEntry extends CreateReportPayload {
+  _localId?: string;
+  _retryCount?: number;
+}
+
+let isSyncingReports = false;
 
 export class ReportService {
   /**
@@ -94,76 +102,10 @@ export class ReportService {
         }
       }
     } catch {
-      // Fall through to default offline campus data
+      // Fall through to empty array
     }
 
-    // Verified offline fallback safety data around Dehradun campus hub
-    return [
-      {
-        id: 206,
-        category: 'isolated_area',
-        title: 'Dimly Lit Canal Path behind DBUU Hostel Block C',
-        description:
-          'Street lamps non-operational past 8 PM along canal path connecting Manduwala hostel block to academic building; thick forest canopy creates zero visibility.',
-        severity: 4,
-        latitude: 30.389812,
-        longitude: 77.942201,
-        source: 'campus_security',
-        status: 'active',
-        confirmationsCount: 19,
-        photoUrl:
-          'https://images.unsplash.com/photo-1518495973542-4542c06a5843?w=800&q=80',
-        createdAt: new Date().toISOString(),
-      },
-      {
-        id: 207,
-        category: 'road_hazard',
-        title: 'Unmarked Speed Breaker near DBUU Main Gate',
-        description:
-          'Newly laid speed breaker near Chakrata Road entrance lacks white reflective paint; two-wheelers reporting near-misses at night.',
-        severity: 3,
-        latitude: 30.390455,
-        longitude: 77.941822,
-        source: 'campus_security',
-        status: 'active',
-        confirmationsCount: 11,
-        photoUrl:
-          'https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?w=800&q=80',
-        createdAt: new Date().toISOString(),
-      },
-      {
-        id: 208,
-        category: 'lighting',
-        title: 'Unlit Suddhowala PG Colony Connecting Lane',
-        description:
-          'Student residential lane in Suddhowala. 4 consecutive LED streetlights dead for over 10 days; students returning from library walk in pitch dark.',
-        severity: 4,
-        latitude: 30.352014,
-        longitude: 77.954025,
-        source: 'police_liaison',
-        status: 'active',
-        confirmationsCount: 17,
-        photoUrl:
-          'https://images.unsplash.com/photo-1519501025264-65ba15a82390?w=800&q=80',
-        createdAt: new Date().toISOString(),
-      },
-      {
-        id: 209,
-        category: 'isolated_area',
-        title: 'Deserted Stretch Near Prem Nagar Railway Crossing',
-        description:
-          'Long unlit stretch between Prem Nagar market and railway crossing; no shops open after 9 PM and no regular auto-rickshaw stand nearby.',
-        severity: 3,
-        latitude: 30.322876,
-        longitude: 77.951342,
-        source: 'police_liaison',
-        status: 'active',
-        confirmationsCount: 8,
-        photoUrl:
-          'https://images.unsplash.com/photo-1517411032315-54ef2cb783bb?w=800&q=80',
-        createdAt: new Date().toISOString(),
-      },
-    ];
+    return [];
   }
 
   /**
@@ -187,10 +129,19 @@ export class ReportService {
       } catch {}
 
       return report;
-    } catch {
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const isRetryableOffline =
+        !err?.response ||
+        (typeof status === 'number' && status >= 500) ||
+        err?.code === 'ECONNABORTED';
+      if (!isRetryableOffline) {
+        throw err;
+      }
       // Save locally in offline cache
+      const uniqueLocalId = `offline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const localReport: HazardReport = {
-        id: 'offline-' + Date.now(),
+        id: uniqueLocalId,
         category: payload.category,
         title: payload.title,
         description: payload.description,
@@ -205,17 +156,38 @@ export class ReportService {
 
       try {
         const cached = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
-        const list: HazardReport[] = cached ? JSON.parse(cached) : [];
+        let list: HazardReport[] = [];
+        if (cached) {
+          try {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed)) list = parsed;
+          } catch {
+            list = [];
+          }
+        }
         await AsyncStorage.setItem(
           HAZARDS_CACHE_KEY,
           JSON.stringify([localReport, ...list]),
         );
 
         const pending = await AsyncStorage.getItem(PENDING_REPORTS_KEY);
-        const pendingList = pending ? JSON.parse(pending) : [];
+        let pendingList: QueuedReportEntry[] = [];
+        if (pending) {
+          try {
+            const parsed = JSON.parse(pending);
+            if (Array.isArray(parsed)) pendingList = parsed;
+          } catch {
+            pendingList = [];
+          }
+        }
+        const entry: QueuedReportEntry = {
+          ...payload,
+          _localId: uniqueLocalId,
+          _retryCount: 0,
+        };
         await AsyncStorage.setItem(
           PENDING_REPORTS_KEY,
-          JSON.stringify([...pendingList, payload]),
+          JSON.stringify([...pendingList, entry]),
         );
       } catch {}
 
@@ -244,38 +216,128 @@ export class ReportService {
     synced: number;
     remaining: number;
   }> {
+    if (isSyncingReports) {
+      return { synced: 0, remaining: await this.getPendingCount() };
+    }
+    isSyncingReports = true;
     try {
       const pending = await AsyncStorage.getItem(PENDING_REPORTS_KEY);
       if (!pending) return { synced: 0, remaining: 0 };
-      const list: CreateReportPayload[] = JSON.parse(pending);
-      if (!Array.isArray(list) || list.length === 0)
-        return { synced: 0, remaining: 0 };
 
-      const remaining: CreateReportPayload[] = [];
+      let snapshot: QueuedReportEntry[];
+      try {
+        const parsed = JSON.parse(pending);
+        if (!Array.isArray(parsed)) {
+          console.warn(
+            '[ReportService] Corrupt pending reports queue; resetting',
+          );
+          await AsyncStorage.removeItem(PENDING_REPORTS_KEY);
+          return { synced: 0, remaining: 0 };
+        }
+        snapshot = parsed;
+      } catch (parseErr) {
+        console.warn(
+          '[ReportService] Failed to parse pending reports queue; resetting:',
+          parseErr,
+        );
+        await AsyncStorage.removeItem(PENDING_REPORTS_KEY);
+        return { synced: 0, remaining: 0 };
+      }
+
+      if (snapshot.length === 0) return { synced: 0, remaining: 0 };
+
+      const processedIds = new Set<string>();
+      const failedRetryMap = new Map<string, number>();
+      const permanentDropIds = new Set<string>();
       let synced = 0;
 
-      for (const item of list) {
+      for (let i = 0; i < snapshot.length; i++) {
+        const item = snapshot[i];
+        const key = item._localId || `__idx_${i}_${item.title}`;
+        const { _localId, _retryCount, ...payload } = item;
         try {
           const res = await apiClient.post<
             ApiResponse<{ report: HazardReport }> & { report: HazardReport }
-          >('/reports', item);
+          >('/reports', payload);
           if (res.data?.report || (res.data as any)?.data?.report) {
             synced++;
+            processedIds.add(key);
           } else {
-            remaining.push(item);
+            const nextRetries = (_retryCount || 0) + 1;
+            if (nextRetries >= MAX_SYNC_RETRIES) {
+              permanentDropIds.add(key);
+            } else {
+              failedRetryMap.set(key, nextRetries);
+            }
           }
+        } catch (err: any) {
+          const status = err?.response?.status;
+          if (status === 401) {
+            console.warn(
+              '[ReportService] Keeping offline report queued (HTTP 401 — re-login required):',
+              item.title,
+            );
+          } else if (
+            status === 400 ||
+            status === 403 ||
+            status === 413 ||
+            status === 422
+          ) {
+            console.warn(
+              `[ReportService] Dropping permanently rejected offline report (HTTP ${status}):`,
+              item.title,
+            );
+            permanentDropIds.add(key);
+          } else {
+            const nextRetries = (_retryCount || 0) + 1;
+            if (nextRetries >= MAX_SYNC_RETRIES) {
+              console.warn(
+                `[ReportService] Dropping offline report after ${nextRetries} failed attempts:`,
+                item.title,
+              );
+              permanentDropIds.add(key);
+            } else {
+              failedRetryMap.set(key, nextRetries);
+            }
+          }
+        }
+      }
+
+      // Re-read queue so reports added while flushing are never overwritten
+      const latestRaw = await AsyncStorage.getItem(PENDING_REPORTS_KEY);
+      let latestList: QueuedReportEntry[] = [];
+      if (latestRaw) {
+        try {
+          const parsed = JSON.parse(latestRaw);
+          if (Array.isArray(parsed)) latestList = parsed;
         } catch {
-          remaining.push(item);
+          latestList = snapshot;
+        }
+      }
+
+      const nextQueue: QueuedReportEntry[] = [];
+      for (let i = 0; i < latestList.length; i++) {
+        const entry = latestList[i];
+        const key = entry._localId || `__idx_${i}_${entry.title}`;
+        if (processedIds.has(key) || permanentDropIds.has(key)) {
+          continue;
+        }
+        if (failedRetryMap.has(key)) {
+          nextQueue.push({ ...entry, _retryCount: failedRetryMap.get(key) });
+        } else {
+          nextQueue.push(entry);
         }
       }
 
       await AsyncStorage.setItem(
         PENDING_REPORTS_KEY,
-        JSON.stringify(remaining),
+        JSON.stringify(nextQueue),
       );
-      return { synced, remaining: remaining.length };
+      return { synced, remaining: nextQueue.length };
     } catch {
       return { synced: 0, remaining: 0 };
+    } finally {
+      isSyncingReports = false;
     }
   }
 
@@ -285,27 +347,29 @@ export class ReportService {
   static async confirm(
     reportId: string | number,
   ): Promise<{ confirmationsCount: number }> {
-    try {
-      const res = await apiClient.patch<
-        ApiResponse<{
-          confirmationsCount: number;
-          confirmations_count?: number;
-        }> & {
-          confirmationsCount?: number;
-          confirmations_count?: number;
-        }
-      >(`/reports/${reportId}/confirm`);
-      const payload: any = res.data;
-      const count =
-        payload?.confirmationsCount ??
-        payload?.confirmations_count ??
-        payload?.data?.confirmationsCount ??
-        payload?.data?.confirmations_count ??
-        1;
-      return { confirmationsCount: Number(count) };
-    } catch {
-      return { confirmationsCount: 1 };
+    const res = await apiClient.patch<
+      ApiResponse<{
+        confirmationsCount: number;
+        confirmations_count?: number;
+      }> & {
+        confirmationsCount?: number;
+        confirmations_count?: number;
+      }
+    >(`/reports/${reportId}/confirm`);
+    const payload: any = res.data;
+    const count =
+      payload?.confirmationsCount ??
+      payload?.confirmations_count ??
+      payload?.data?.confirmationsCount ??
+      payload?.data?.confirmations_count;
+    if (
+      count === undefined ||
+      count === null ||
+      !Number.isFinite(Number(count))
+    ) {
+      throw new Error('Invalid confirmation response from server');
     }
+    return { confirmationsCount: Number(count) };
   }
 
   /**
@@ -333,27 +397,22 @@ export class ReportService {
     uri: string,
     filename = 'hazard.jpg',
   ): Promise<string> {
-    try {
-      const formData = new FormData();
-      formData.append('photo', {
-        uri,
-        name: filename,
-        type: 'image/jpeg',
-      } as any);
+    const formData = new FormData();
+    formData.append('photo', {
+      uri,
+      name: filename,
+      type: 'image/jpeg',
+    } as any);
 
-      const res = await apiClient.post<ApiResponse<{ photoUrl: string }>>(
-        '/reports/upload-photo',
-        formData,
-        {
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          },
-        },
-      );
-      return (res.data as any).photoUrl || (res.data as any).data?.photoUrl;
-    } catch {
-      return uri; // Return original uri on fallback
+    const res = await apiClient.post<ApiResponse<{ photoUrl: string }>>(
+      '/reports/upload-photo',
+      formData,
+    );
+    const url = (res.data as any).photoUrl || (res.data as any).data?.photoUrl;
+    if (!url || typeof url !== 'string') {
+      throw new Error('Photo upload failed: missing URL in server response');
     }
+    return url;
   }
 
   /**

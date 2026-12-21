@@ -23,6 +23,7 @@ import {
   checkGuardianRateLimiter,
   uploadAudioRateLimiter,
   testGuardianRateLimiter,
+  contactCreateRateLimiter,
 } from "../middleware/rateLimiter";
 import {
   sosAlertSchema,
@@ -71,7 +72,7 @@ router.post(
   streamAudioChunk,
 );
 
-// Upload real SOS audio evidence (Rate-limited to 5 per 15 min)
+// Upload real SOS audio evidence (Rate-limited to 30 per 15 min)
 router.post(
   "/upload-audio",
   uploadAudioRateLimiter,
@@ -112,7 +113,12 @@ router.post("/guardians/requests/:id/respond", respondToGuardianRequest);
 
 // Trusted Contacts
 router.get("/contacts", getContacts);
-router.post("/contacts", validateBody(trustedContactSchema), addContact);
+router.post(
+  "/contacts",
+  contactCreateRateLimiter,
+  validateBody(trustedContactSchema),
+  addContact,
+);
 router.put("/contacts/:id", validateBody(trustedContactSchema), updateContact);
 router.delete("/contacts/:id", deleteContact);
 

@@ -1,9 +1,18 @@
-import { Request, Response, NextFunction } from "express";
+import { Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "../middleware/auth";
 import { JourneyService } from "../services/journeyService";
 import { JourneyRepository } from "../repositories/journeyRepository";
 import { WatchdogService } from "../services/watchdogService";
+import { broadcastJourneyEnded } from "../sockets/journeySocket";
 import { AppError } from "../errors/AppError";
+
+function parsePositiveId(raw: unknown, label = "ID"): number {
+  const num = Number(raw);
+  if (!Number.isSafeInteger(num) || num <= 0) {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
+  return num;
+}
 
 export async function getActiveJourneys(
   _req: AuthenticatedRequest,
@@ -70,9 +79,13 @@ export async function getAllJourneys(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const limit = Math.min(200, parseInt(String(req.query.limit || "100"), 10));
-    const page = parseInt(String(req.query.page || "1"), 10);
-    const offset = Math.max(0, (page - 1) * limit);
+    const rawLimit = parseInt(String(req.query.limit || "100"), 10);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(200, Math.max(1, rawLimit))
+      : 100;
+    const rawPage = parseInt(String(req.query.page || "1"), 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const offset = (page - 1) * limit;
     const status = req.query.status as string | undefined;
     const [rows, totalCount] = await Promise.all([
       JourneyRepository.findAll(limit, status, offset),
@@ -121,8 +134,8 @@ export async function getAllJourneys(
               ? String(r.ended_at)
               : null,
         deviatedAt: r.deviated_at || null,
-        battery: (r as any).battery || null,
-        speed: (r as any).speed || null,
+        battery: (r as any).battery ?? null,
+        speed: (r as any).speed ?? null,
         expectedDurationMins: 15,
       };
     });
@@ -151,8 +164,8 @@ export async function updateJourneyStatus(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const id = req.params.id as string;
-    const { status } = req.body;
+    const id = parsePositiveId(req.params.id, "journey ID");
+    const { status } = req.body || {};
     if (
       !status ||
       !["active", "deviated", "completed", "cancelled"].includes(status)
@@ -166,6 +179,23 @@ export async function updateJourneyStatus(
     const updated = await JourneyRepository.updateStatusByStaff(id, status);
     if (!updated) {
       throw new AppError("Journey not found", 404);
+    }
+
+    if (status === "completed" || status === "cancelled") {
+      WatchdogService.unregisterJourney(id);
+      broadcastJourneyEnded({
+        journeyId: id,
+        userId: updated.user_id,
+        status,
+        guardianUserIds: updated.trusted_contact_ids,
+      });
+    } else if (status === "active") {
+      await JourneyRepository.clearDeviatedAt(id);
+      WatchdogService.clearDeviated(id);
+    } else if (status === "deviated") {
+      const now = new Date();
+      await JourneyRepository.setDeviatedAt(id, now);
+      WatchdogService.setDeviated(id, now);
     }
 
     res.status(200).json({
@@ -185,14 +215,15 @@ export async function startJourney(
 ): Promise<void> {
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
+    const body = req.body || {};
 
     const journey = await JourneyService.startJourney({
       userId: req.user.id,
-      origin: req.body.origin,
-      destination: req.body.destination,
-      plannedRoute: req.body.planned_route,
-      expectedDurationMinutes: req.body.expected_duration_minutes,
-      trustedContactIds: req.body.trusted_contact_ids,
+      origin: body.origin,
+      destination: body.destination,
+      plannedRoute: body.planned_route,
+      expectedDurationMinutes: body.expected_duration_minutes,
+      trustedContactIds: body.trusted_contact_ids,
     });
 
     res.status(201).json({
@@ -211,15 +242,17 @@ export async function updateLocation(
   next: NextFunction,
 ): Promise<void> {
   try {
+    const id = parsePositiveId(req.params.id, "journey ID");
+    const body = req.body || {};
     const result = await JourneyService.updateLocation(
-      req.params.id as string,
+      id,
       {
-        latitude: req.body.latitude,
-        longitude: req.body.longitude,
+        latitude: body.latitude,
+        longitude: body.longitude,
       },
       {
-        speed: req.body.speed,
-        battery: req.body.battery,
+        speed: body.speed,
+        battery: body.battery,
         userId: req.user?.id,
         userRole: req.user?.role,
       },
@@ -240,31 +273,12 @@ export async function confirmSafe(
   next: NextFunction,
 ): Promise<void> {
   try {
+    const id = parsePositiveId(req.params.id, "journey ID");
     const result = await JourneyService.confirmSafe(
-      req.params.id as string,
+      id,
       req.user?.id,
       req.user?.role,
     );
-    res.status(200).json(result);
-  } catch (err) {
-    next(err);
-  }
-}
-
-export async function internalTick(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
-  const secret = req.header("X-Internal-Secret");
-  const expectedSecret = process.env.INTERNAL_TICK_SECRET;
-  if (!expectedSecret || !secret || secret !== expectedSecret) {
-    res.status(401).end();
-    return;
-  }
-
-  try {
-    const result = await WatchdogService.scan();
     res.status(200).json(result);
   } catch (err) {
     next(err);
@@ -277,11 +291,8 @@ export async function completeJourney(
   next: NextFunction,
 ): Promise<void> {
   try {
-    await JourneyService.completeJourney(
-      req.params.id as string,
-      req.user?.id,
-      req.user?.role,
-    );
+    const id = parsePositiveId(req.params.id, "journey ID");
+    await JourneyService.completeJourney(id, req.user?.id, req.user?.role);
     res.status(200).json({
       success: true,
       message: "Journey completed safely",
@@ -297,11 +308,8 @@ export async function cancelJourney(
   next: NextFunction,
 ): Promise<void> {
   try {
-    await JourneyService.cancelJourney(
-      req.params.id as string,
-      req.user?.id,
-      req.user?.role,
-    );
+    const id = parsePositiveId(req.params.id, "journey ID");
+    await JourneyService.cancelJourney(id, req.user?.id, req.user?.role);
     res.status(200).json({
       success: true,
       message: "Journey cancelled",
@@ -335,11 +343,8 @@ export async function deleteJourney(
 ): Promise<void> {
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
-    await JourneyService.deleteJourney(
-      req.params.id as string,
-      req.user.id,
-      req.user.role,
-    );
+    const id = parsePositiveId(req.params.id, "journey ID");
+    await JourneyService.deleteJourney(id, req.user.id, req.user.role);
     res.status(200).json({
       success: true,
       message: "Journey deleted",
@@ -371,10 +376,11 @@ export async function updateCorridorConfig(
   next: NextFunction,
 ): Promise<void> {
   try {
+    const body = req.body || {};
     const meters = Number(
-      req.body.deviationThresholdMeters || req.body.thresholdMeters,
+      body.deviationThresholdMeters ?? body.thresholdMeters,
     );
-    if (isNaN(meters) || meters < 20 || meters > 1000) {
+    if (!Number.isFinite(meters) || meters < 20 || meters > 1000) {
       throw new AppError(
         "deviationThresholdMeters must be a number between 20 and 1000 meters",
         400,

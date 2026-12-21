@@ -45,15 +45,28 @@ export const userService = {
   },
 
   async createUser(data: { name: string; email: string; phone?: string; password: string; role?: UserRole }): Promise<User> {
-    const res = await apiClient.post<{ success: boolean; user: User; token: string }>('/auth/register', {
+    const payload: Record<string, string> = {
       name: data.name,
       email: data.email,
-      phone: data.phone || '+91 98765 00000',
       password: data.password,
-    });
+    };
+    if (data.phone && data.phone.trim()) {
+      payload.phone = data.phone.trim();
+    }
+    const res = await apiClient.post<{ success: boolean; user: User; token: string }>('/auth/register', payload);
     const createdUser = res.data.user;
     if (data.role && data.role !== 'user') {
-      return await this.updateUserRole(createdUser.id, data.role);
+      try {
+        return await this.updateUserRole(createdUser.id, data.role);
+      } catch (roleErr: any) {
+        const err = new Error(
+          roleErr?.response?.data?.message ||
+            `User '${createdUser.name}' was created as a standard user, but assigning role '${data.role.toUpperCase()}' failed.`
+        ) as Error & { userCreated?: boolean; createdUser?: User };
+        err.userCreated = true;
+        err.createdUser = createdUser;
+        throw err;
+      }
     }
     return createdUser;
   },

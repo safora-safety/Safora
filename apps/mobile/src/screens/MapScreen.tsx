@@ -62,11 +62,13 @@ export interface MapScreenProps {
       timestamp?: number;
     };
   };
+  isFocused?: boolean;
 }
 
 export const MapScreen: React.FC<MapScreenProps> = ({
   onNavigateTab,
   route,
+  isFocused = true,
 }) => {
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
@@ -77,6 +79,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const { colors, isDark } = useTheme();
   const { isGuest } = useAuthStore();
   const mapRef = useRef<OpenMapViewRef | null>(null);
+  const searchSeqRef = useRef(0);
+  const routeSeqRef = useRef(0);
   const [coords, setCoords] = useState<LocationCoordinates>(CAMPUS_COORDINATES);
   const [userLivePos, setUserLivePos] =
     useState<LocationCoordinates>(CAMPUS_COORDINATES);
@@ -123,18 +127,28 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   // Debounced search for places
   useEffect(() => {
     if (!searchQuery.trim() || searchQuery.length < 2) {
+      searchSeqRef.current++;
+      setIsSearching(false);
       setSearchResults([]);
       return;
     }
 
     const timer = setTimeout(async () => {
+      const mySeq = ++searchSeqRef.current;
       setIsSearching(true);
-      const results = await searchPlaces(searchQuery, {
-        latitude: userLivePos.latitude,
-        longitude: userLivePos.longitude,
-      });
-      setSearchResults(results);
-      setIsSearching(false);
+      try {
+        const results = await searchPlaces(searchQuery, {
+          latitude: userLivePos.latitude,
+          longitude: userLivePos.longitude,
+        });
+        if (mySeq === searchSeqRef.current) {
+          setSearchResults(results);
+        }
+      } finally {
+        if (mySeq === searchSeqRef.current) {
+          setIsSearching(false);
+        }
+      }
     }, 400);
 
     return () => clearTimeout(timer);
@@ -152,12 +166,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     route?.params?.openReport,
     route?.params?.showHeatmap,
     route?.params?.timestamp,
+    isGuest,
   ]);
 
-  // Handle hardware back press inside MapScreen
+  // Handle hardware back press inside MapScreen (only when tab is focused)
   useEffect(() => {
+    if (!isFocused) return;
     const onBackPress = () => {
       if (searchResults.length > 0 || searchQuery.length > 0) {
+        searchSeqRef.current++;
+        setIsSearching(false);
         setSearchResults([]);
         setSearchQuery('');
         return true;
@@ -167,6 +185,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         return true;
       }
       if (activeRoute !== null) {
+        routeSeqRef.current++;
+        setIsCalculatingRoute(false);
         setActiveRoute(null);
         return true;
       }
@@ -178,13 +198,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       onBackPress,
     );
     return () => backSub.remove();
-  }, [searchResults, searchQuery, selectedHazard, activeRoute]);
-
-  useEffect(() => {
-    if (route?.params?.showHeatmap) {
-      setShowHeatmap(true);
-    }
-  }, [route?.params?.showHeatmap]);
+  }, [isFocused, searchResults, searchQuery, selectedHazard, activeRoute]);
 
   const loadMapData = async () => {
     setLoading(true);
@@ -205,7 +219,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       // Calculate real-time safety score at current coordinates
       ReportService.getSafetyScore(userPos.latitude, userPos.longitude)
         .then(scoreRes => setSafetyScore(scoreRes.safetyScore))
-        .catch(() => setSafetyScore(78));
+        .catch(() => setSafetyScore(null));
 
       // Check offline reports pending sync & auto-sync when online (Item 5.10)
       ReportService.getPendingCount()
@@ -255,6 +269,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     longitude: number;
     name: string;
   }) => {
+    const mySeq = ++routeSeqRef.current;
     setIsCalculatingRoute(true);
     try {
       const start: RouteCoord = {
@@ -266,6 +281,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         longitude: destination.longitude,
       };
       const result = await fetchMultiModalRoute(start, end);
+      if (mySeq !== routeSeqRef.current) return;
       setActiveRoute({
         destinationName: destination.name,
         destinationCoord: end,
@@ -283,13 +299,21 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       }
     } catch (err) {
       console.warn('[MapScreen] Failed to calculate multi-modal route:', err);
+      if (mySeq === routeSeqRef.current) {
+        Alert.alert(
+          'Route Unavailable',
+          'Could not calculate a route right now. Please check your internet connection.',
+        );
+      }
     } finally {
-      setIsCalculatingRoute(false);
+      if (mySeq === routeSeqRef.current) {
+        setIsCalculatingRoute(false);
+      }
     }
   };
 
   const handleSelectSearchResult = async (item: PlaceSearchResult) => {
-    setSearchQuery('');
+    setSearchQuery(item.name);
     setSearchResults([]);
     setCoords(prev => ({
       ...prev,
@@ -318,6 +342,32 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       // Silently maintain existing hazards
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSubmitSearch = async () => {
+    if (searchResults.length > 0) {
+      searchSeqRef.current++;
+      setIsSearching(false);
+      handleSelectSearchResult(searchResults[0]);
+    } else if (searchQuery.trim().length >= 2) {
+      const mySeq = ++searchSeqRef.current;
+      setIsSearching(true);
+      try {
+        const results = await searchPlaces(searchQuery.trim(), {
+          latitude: userLivePos.latitude,
+          longitude: userLivePos.longitude,
+        });
+        if (mySeq === searchSeqRef.current && results.length > 0) {
+          handleSelectSearchResult(results[0]);
+        }
+      } catch (err) {
+        console.warn('[MapScreen] Search submit error:', err);
+      } finally {
+        if (mySeq === searchSeqRef.current) {
+          setIsSearching(false);
+        }
+      }
     }
   };
 
@@ -367,32 +417,21 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         'Thank you! Your verification increases community safety confidence.',
       );
     } catch {
-      Alert.alert('Notice', 'Hazard status recorded.');
+      Alert.alert(
+        'Verification Failed',
+        'Could not verify this hazard right now. Please check your internet connection and try again.',
+      );
     }
   };
 
-  const handleResolveHazard = (reportId: string | number) => {
+  const handleResolveHazard = (_reportId: string | number) => {
     if (isGuest) {
       setShowGuestGuardModal(true);
       return;
     }
     Alert.alert(
-      'Mark as Resolved',
-      'Are you sure this hazard has been cleared or repaired?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Yes, Cleared',
-          onPress: () => {
-            setHazards(prev => prev.filter(h => h.id !== reportId));
-            setSelectedHazard(null);
-            Alert.alert(
-              'Thank You!',
-              'This hazard has been marked resolved. Community radar updated.',
-            );
-          },
-        },
-      ],
+      'Resolution Not Yet Supported',
+      'Citizen-side hazard resolution is managed by moderators to prevent accidental removal. If this hazard is still active, tap "Still Present (+1)".',
     );
   };
 
@@ -589,9 +628,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             onClear={() => {
+              searchSeqRef.current++;
+              routeSeqRef.current++;
+              setIsSearching(false);
+              setIsCalculatingRoute(false);
               setSearchQuery('');
               setSearchResults([]);
+              setActiveRoute(null);
             }}
+            onSubmitEditing={handleSubmitSearch}
+            hasActiveDestination={activeRoute !== null}
             isLoading={isSearching}
           />
 
@@ -1114,8 +1160,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         visible={showReportModal}
         onClose={() => setShowReportModal(false)}
         coordinates={{
-          latitude: coords.latitude,
-          longitude: coords.longitude,
+          latitude: userLivePos.latitude,
+          longitude: userLivePos.longitude,
         }}
         onReportCreated={newRep => {
           setHazards(prev => [newRep, ...prev.filter(h => h.id !== newRep.id)]);

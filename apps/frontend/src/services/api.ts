@@ -24,11 +24,22 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
+const AUTH_401_EXCLUDED_PATHS = ['/auth/login', '/auth/google', '/auth/change-password'];
+
+function isExcludedAuthRequest(url?: string): boolean {
+  if (!url) return false;
+  const rawPath = url.split('?')[0].replace(/\/+$/, '');
+  const path = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  return AUTH_401_EXCLUDED_PATHS.some(
+    (excluded) => path === excluded || path.endsWith(excluded)
+  );
+}
+
 // Response interceptor: Handle unauthorized/expired tokens
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !isExcludedAuthRequest(error.config?.url)) {
       localStorage.removeItem('safora_admin_token');
       localStorage.removeItem('safora_admin_user');
       // If not on login page, redirect

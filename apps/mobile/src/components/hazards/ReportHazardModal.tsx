@@ -84,19 +84,31 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   const miniMapRef = React.useRef<OpenMapViewRef | null>(null);
 
   React.useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
     setReportLat(coordinates.latitude);
     setReportLng(coordinates.longitude);
-    reverseGeocode(coordinates.latitude, coordinates.longitude).then(
-      setReportAddress,
-    );
+    reverseGeocode(coordinates.latitude, coordinates.longitude).then(addr => {
+      if (!cancelled) setReportAddress(addr);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [coordinates.latitude, coordinates.longitude, visible]);
 
   React.useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
     const timer = setTimeout(() => {
-      reverseGeocode(reportLat, reportLng).then(setReportAddress);
+      reverseGeocode(reportLat, reportLng).then(addr => {
+        if (!cancelled) setReportAddress(addr);
+      });
     }, 600);
-    return () => clearTimeout(timer);
-  }, [reportLat, reportLng]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [reportLat, reportLng, visible]);
 
   const handleUseLiveGps = async () => {
     try {
@@ -147,6 +159,11 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
         }
       } catch (err) {
         console.warn('Camera permission request error:', err);
+        Alert.alert(
+          'Camera Error',
+          'Could not request camera permission. You can also pick a photo from your gallery.',
+        );
+        return;
       }
     }
 
@@ -213,7 +230,15 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   };
 
   const handleAddCustomUrlPhoto = () => {
-    if (!customPhotoInput.trim()) return;
+    const trimmedUrl = customPhotoInput.trim();
+    if (!trimmedUrl) return;
+    if (!/^https?:\/\//i.test(trimmedUrl)) {
+      Alert.alert(
+        'Invalid Image URL',
+        'Please enter a valid http:// or https:// image URL.',
+      );
+      return;
+    }
     if (photoList.length >= 3) {
       Alert.alert(
         'Maximum Photos',
@@ -221,13 +246,57 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       );
       return;
     }
-    setPhotoList(prev => [...prev.slice(0, 2), customPhotoInput.trim()]);
+    setPhotoList(prev => [...prev.slice(0, 2), trimmedUrl]);
     setCustomPhotoInput('');
     setShowPhotoInput(false);
   };
 
   const handleRemovePhoto = (index: number) => {
     setPhotoList(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const finalizeSubmit = async (
+    trimmedTitle: string,
+    uploadedUrls: string[],
+  ) => {
+    const finalDescription = [
+      customCategoryTitle.trim()
+        ? `[Custom Hazard Type: ${customCategoryTitle.trim()}]`
+        : null,
+      description.trim() ? description.trim() : null,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const created = await ReportService.create({
+      category,
+      title: trimmedTitle,
+      description: finalDescription || undefined,
+      severity,
+      latitude: reportLat,
+      longitude: reportLng,
+      photo_url: uploadedUrls[0] || undefined,
+      photo_urls: uploadedUrls.length > 0 ? uploadedUrls : undefined,
+      is_anonymous: isAnonymous,
+    });
+
+    const isOfflineQueued = String(created.id).startsWith('offline-');
+    Alert.alert(
+      isOfflineQueued ? 'Saved Offline' : 'Hazard Reported',
+      isOfflineQueued
+        ? 'Saved offline — will sync when connected.'
+        : 'Thank you! Your safety report & photo evidence has been added to the community radar.',
+    );
+    onReportCreated(created);
+    setTitle('');
+    setCustomCategoryTitle('');
+    setDescription('');
+    setSeverity(3);
+    setPhotoList([]);
+    setIsAnonymous(false);
+    setCustomPhotoInput('');
+    setShowPhotoInput(false);
+    onClose();
   };
 
   const handleSubmit = async () => {
@@ -261,7 +330,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
 
     setLoading(true);
     try {
-      let uploadedUrls: string[] = [];
+      const uploadedUrls: string[] = [];
+      let failedCount = 0;
       if (photoList.length > 0) {
         setIsUploadingPhoto(true);
         try {
@@ -276,8 +346,12 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                   `hazard_${Date.now()}_${i}.jpg`,
                 );
                 uploadedUrls.push(uploaded);
-              } catch {
-                uploadedUrls.push(uri);
+              } catch (uploadErr) {
+                console.warn(
+                  `[ReportHazardModal] Photo ${i + 1} upload failed:`,
+                  uploadErr,
+                );
+                failedCount++;
               }
             }
           }
@@ -286,41 +360,41 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
         }
       }
 
-      const finalDescription = [
-        customCategoryTitle.trim()
-          ? `[Custom Hazard Type: ${customCategoryTitle.trim()}]`
-          : null,
-        description.trim() ? description.trim() : null,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+      if (failedCount > 0) {
+        setLoading(false);
+        const message =
+          failedCount === photoList.length
+            ? 'Could not upload your attached photo(s). Please check your connection and retry, or submit the report without photos.'
+            : `${failedCount} of ${photoList.length} photo(s) failed to upload. Retry uploading, or submit with only the uploaded photo(s)?`;
+        Alert.alert('Photo Upload Failed', message, [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Retry',
+            onPress: () => {
+              handleSubmit();
+            },
+          },
+          {
+            text:
+              uploadedUrls.length > 0
+                ? 'Submit Uploaded Only'
+                : 'Submit Without Photo',
+            onPress: async () => {
+              setLoading(true);
+              try {
+                await finalizeSubmit(trimmedTitle, uploadedUrls);
+              } catch {
+                setFormError('Failed to submit report. Please try again.');
+              } finally {
+                setLoading(false);
+              }
+            },
+          },
+        ]);
+        return;
+      }
 
-      const created = await ReportService.create({
-        category,
-        title: trimmedTitle,
-        description: finalDescription || undefined,
-        severity,
-        latitude: reportLat,
-        longitude: reportLng,
-        photo_url: uploadedUrls[0] || undefined,
-        photo_urls: uploadedUrls.length > 0 ? uploadedUrls : undefined,
-        is_anonymous: isAnonymous,
-      });
-
-      Alert.alert(
-        'Hazard Reported',
-        'Thank you! Your safety report & photo evidence has been added to the community radar.',
-      );
-      onReportCreated(created);
-      setTitle('');
-      setCustomCategoryTitle('');
-      setDescription('');
-      setSeverity(3);
-      setPhotoList([]);
-      setIsAnonymous(false);
-      setCustomPhotoInput('');
-      setShowPhotoInput(false);
-      onClose();
+      await finalizeSubmit(trimmedTitle, uploadedUrls);
     } catch {
       setFormError('Failed to submit report. Please try again.');
     } finally {
@@ -1178,7 +1252,7 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 10,
   },
-  errorText: { color: '#EF4444', fontSize: 12, fontWeight: '600' },
+  errorText: { color: '#EF4444', fontSize: 12, fontWeight: '600', flex: 1 },
   group: { gap: 8 },
   labelRow: {
     flexDirection: 'row',

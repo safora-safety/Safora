@@ -11,6 +11,7 @@ export class WatchdogService {
   private static activeJourneys = new Map<number, WatchdogState>();
   private static tickInterval: NodeJS.Timeout | null = null;
   private static bootstrapped = false;
+  private static isScanning = false;
 
   /**
    * Populate activeJourneys from PostgreSQL on server startup
@@ -20,9 +21,18 @@ export class WatchdogService {
     try {
       const rows = await JourneyRepository.findActiveForWatchdog();
       for (const row of rows) {
-        this.activeJourneys.set(Number(row.id), {
-          deviatedAt: row.deviated_at ? new Date(row.deviated_at) : null,
-          lastLocation: null,
+        const id = Number(row.id);
+        const existing = this.activeJourneys.get(id);
+        const dbLastLocation =
+          row.last_lat != null && row.last_lng != null
+            ? { lat: Number(row.last_lat), lng: Number(row.last_lng) }
+            : null;
+        this.activeJourneys.set(id, {
+          deviatedAt:
+            existing?.deviatedAt ??
+            (row.deviated_at ? new Date(row.deviated_at) : null),
+          // Preserve an already-live in-memory location if present
+          lastLocation: existing?.lastLocation ?? dbLastLocation,
         });
       }
       this.bootstrapped = true;
@@ -92,59 +102,86 @@ export class WatchdogService {
    * Escalates any journey whose deviatedAt is older than 60 seconds.
    */
   static async scan(): Promise<{ scanned: number; escalated: number }> {
-    if (!this.bootstrapped) {
-      await this.initialize();
+    if (this.isScanning) {
+      return { scanned: this.activeJourneys.size, escalated: 0 };
     }
-    const now = Date.now();
-    const ESCALATION_THRESHOLD_MS = 60 * 1000; // 60s without safe confirmation
-    let escalatedCount = 0;
+    this.isScanning = true;
+    try {
+      if (!this.bootstrapped) {
+        await this.initialize();
+      }
+      const now = Date.now();
+      const ESCALATION_THRESHOLD_MS = 60 * 1000; // 60s without safe confirmation
+      let escalatedCount = 0;
 
-    const entries = Array.from(this.activeJourneys.entries());
-    for (const [journeyId, state] of entries) {
-      if (
-        state.deviatedAt &&
-        now - state.deviatedAt.getTime() >= ESCALATION_THRESHOLD_MS
-      ) {
-        try {
-          const journey = await JourneyRepository.findById(journeyId);
-          if (
-            journey &&
-            journey.status !== "completed" &&
-            journey.status !== "cancelled"
-          ) {
+      const entries = Array.from(this.activeJourneys.entries());
+      for (const [journeyId, state] of entries) {
+        if (
+          state.deviatedAt &&
+          now - state.deviatedAt.getTime() >= ESCALATION_THRESHOLD_MS
+        ) {
+          try {
+            const journey = await JourneyRepository.findById(journeyId);
+            if (
+              !journey ||
+              journey.status === "completed" ||
+              journey.status === "cancelled"
+            ) {
+              this.activeJourneys.delete(journeyId);
+              continue;
+            }
+            if (journey.escalated_at) {
+              state.deviatedAt = null;
+              continue;
+            }
+
+            const claimed = await JourneyRepository.claimEscalation(journeyId);
+            if (!claimed) {
+              state.deviatedAt = null;
+              continue;
+            }
+
             const lat = state.lastLocation?.lat ?? Number(journey.origin_lat);
             const lng = state.lastLocation?.lng ?? Number(journey.origin_lng);
 
-            await SosService.triggerSOS({
-              userId: journey.user_id,
-              journeyId,
-              latitude: lat,
-              longitude: lng,
-              source: "watchdog",
-            });
+            try {
+              await SosService.triggerSOS({
+                userId: journey.user_id,
+                journeyId,
+                latitude: lat,
+                longitude: lng,
+                source: "watchdog",
+              });
+            } catch (triggerErr) {
+              // Release claim so a transient failure can be retried on the next tick
+              await JourneyRepository.releaseEscalation(journeyId).catch(
+                () => {},
+              );
+              throw triggerErr;
+            }
 
-            await JourneyRepository.setEscalatedAt(journeyId, new Date());
+            // Clear only after successful escalation
+            state.deviatedAt = null;
             escalatedCount++;
             console.log(
               `[Watchdog] Escalated journey #${journeyId} to SOS after 60s deviation grace window`,
             );
+          } catch (err) {
+            console.error(
+              `[Watchdog] Failed to escalate journey #${journeyId} (will retry on next tick):`,
+              err,
+            );
           }
-        } catch (err) {
-          console.error(
-            `[Watchdog] Failed to escalate journey #${journeyId}:`,
-            err,
-          );
-        } finally {
-          // Fire once per deviation event
-          state.deviatedAt = null;
         }
       }
-    }
 
-    return {
-      scanned: this.activeJourneys.size,
-      escalated: escalatedCount,
-    };
+      return {
+        scanned: this.activeJourneys.size,
+        escalated: escalatedCount,
+      };
+    } finally {
+      this.isScanning = false;
+    }
   }
 
   /**

@@ -16,6 +16,7 @@ import { Feather } from '../common/Icon';
 export interface SosGracePeriodOverlayProps {
   visible: boolean;
   countdown: number;
+  hapticsEnabled?: boolean;
   onCancel: () => void;
   onTriggerImmediately?: () => void;
 }
@@ -23,6 +24,7 @@ export interface SosGracePeriodOverlayProps {
 export const SosGracePeriodOverlay: React.FC<SosGracePeriodOverlayProps> = ({
   visible,
   countdown,
+  hapticsEnabled = true,
   onCancel,
   onTriggerImmediately,
 }) => {
@@ -33,7 +35,9 @@ export const SosGracePeriodOverlay: React.FC<SosGracePeriodOverlayProps> = ({
   useEffect(() => {
     if (visible && countdown > 0) {
       // Haptic pulse for each second
-      Vibration.vibrate(countdown <= 2 ? [0, 150, 80, 150] : 180);
+      if (hapticsEnabled) {
+        Vibration.vibrate(countdown <= 2 ? [0, 150, 80, 150] : 180);
+      }
 
       // Animate scale bounce
       pulseAnim.setValue(1.15);
@@ -52,7 +56,7 @@ export const SosGracePeriodOverlay: React.FC<SosGracePeriodOverlayProps> = ({
         useNativeDriver: true,
       }).start();
     }
-  }, [countdown, visible]);
+  }, [countdown, visible, hapticsEnabled]);
 
   if (!visible) return null;
 
@@ -334,6 +338,7 @@ const styles = StyleSheet.create({
     marginRight: 14,
   },
   cancelButtonTextCol: {
+    flex: 1,
     justifyContent: 'center',
   },
   cancelButtonMainText: {

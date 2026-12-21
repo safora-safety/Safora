@@ -13,6 +13,8 @@ export interface RateLimiterOptions {
   skipSuccessfulRequests?: boolean;
 }
 
+const MAX_RATE_LIMIT_ENTRIES = 5000;
+
 export function createRateLimiter(options: RateLimiterOptions) {
   const hits = new Map<string, RateLimitRecord>();
 
@@ -37,7 +39,7 @@ export function createRateLimiter(options: RateLimiterOptions) {
     const now = Date.now();
     const record = hits.get(key);
 
-    const setupSkipSuccess = () => {
+    const setupSkipSuccess = (trackedRecord: RateLimitRecord) => {
       if (
         options.skipSuccessfulRequests &&
         !res.locals?.[`_rateLimitSkipBound_${key}`]
@@ -48,8 +50,9 @@ export function createRateLimiter(options: RateLimiterOptions) {
         res.locals[`_rateLimitSkipBound_${key}`] = true;
         res.on("finish", () => {
           if (res.statusCode < 400) {
+            // Only decrement if the map still points to the same window record
             const current = hits.get(key);
-            if (current) {
+            if (current === trackedRecord) {
               current.count = Math.max(0, current.count - 1);
             }
           }
@@ -58,11 +61,28 @@ export function createRateLimiter(options: RateLimiterOptions) {
     };
 
     if (!record || now > record.resetTime) {
-      hits.set(key, {
+      if (!record && hits.size >= MAX_RATE_LIMIT_ENTRIES) {
+        for (const [k, r] of hits.entries()) {
+          if (now > r.resetTime) {
+            hits.delete(k);
+          }
+        }
+        if (hits.size >= MAX_RATE_LIMIT_ENTRIES) {
+          const oldestKey = hits.keys().next().value;
+          if (oldestKey !== undefined) {
+            hits.delete(oldestKey);
+          }
+        }
+      }
+      const newRecord: RateLimitRecord = {
         count: 1,
         resetTime: now + options.windowMs,
-      });
-      setupSkipSuccess();
+      };
+      if (record) {
+        hits.delete(key);
+      }
+      hits.set(key, newRecord);
+      setupSkipSuccess(newRecord);
       return next();
     }
 
@@ -77,7 +97,7 @@ export function createRateLimiter(options: RateLimiterOptions) {
       return;
     }
 
-    setupSkipSuccess();
+    setupSkipSuccess(record);
     next();
   };
 }
@@ -207,4 +227,45 @@ export const testGuardianRateLimiter = createRateLimiter({
   keyGenerator: userOrIpKeyGenerator,
   message:
     "Too many test safety drills dispatched. Please wait before testing again.",
+});
+
+// 15 hazard photo uploads per 15 minutes (keyed by user ID)
+export const photoUploadRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many photo uploads. Please wait before uploading again.",
+});
+
+// 5 password change attempts per 15 minutes (keyed by user ID)
+export const changePasswordRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many password change attempts. Please try again later.",
+});
+
+// 20 trusted contact additions per 15 minutes (keyed by user ID)
+export const contactCreateRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message:
+    "Too many trusted contact additions. Please wait before trying again.",
+});
+
+// 30 report confirmations per 15 minutes (keyed by user ID)
+export const reportConfirmRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many report confirmations. Please wait before trying again.",
+});
+
+// 2 diagnostic benchmark runs per minute (keyed by user ID)
+export const benchmarkRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 2,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Benchmark recently executed. Please wait before running again.",
 });

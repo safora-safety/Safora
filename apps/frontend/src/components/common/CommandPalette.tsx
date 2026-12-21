@@ -16,8 +16,10 @@ import {
   ShieldAlert,
   ArrowRight,
   Command,
+  Terminal,
 } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
+import { useAuth } from '../../context/AuthContext';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -40,7 +42,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  const { broadcastTestSos } = useSocket();
+  const { broadcastTestSos, toggleVoiceClarity } = useSocket();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
     if (isOpen) {
@@ -100,18 +104,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
         onClose();
       },
     },
-    {
-      id: 'nav-diagnostics',
-      category: 'Navigation',
-      title: 'System Diagnostics & Telemetry',
-      subtitle: 'Database latency, WebSocket health & Cloudinary queues',
-      icon: Radio,
-      hotkey: 'G T',
-      onSelect: () => {
-        navigate('/diagnostics');
-        onClose();
-      },
-    },
+    ...(isAdmin
+      ? [
+          {
+            id: 'nav-diagnostics',
+            category: 'Navigation' as const,
+            title: 'System Diagnostics & Telemetry',
+            subtitle: 'Database latency, WebSocket health & Cloudinary queues',
+            icon: Radio,
+            hotkey: 'G T',
+            onSelect: () => {
+              navigate('/diagnostics');
+              onClose();
+            },
+          },
+          {
+            id: 'nav-logs',
+            category: 'Navigation' as const,
+            title: 'Crash & System Logs',
+            subtitle: 'Live ring buffer runtime exceptions & backend errors',
+            icon: Terminal,
+            onSelect: () => {
+              navigate('/logs');
+              onClose();
+            },
+          },
+        ]
+      : []),
     {
       id: 'nav-analytics',
       category: 'Navigation',
@@ -154,9 +173,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       subtitle: 'Broadcast simulated SOS beacon to test operator alert chimes',
       icon: ShieldAlert,
       hotkey: 'Alt + S',
-      onSelect: () => {
-        broadcastTestSos(30.3165, 78.0322);
+      onSelect: async () => {
+        const confirmed = window.confirm(
+          'Trigger a simulated SOS drill beacon at Dehradun (30.3165, 78.0322)? This will send a test alert to all online dispatchers.'
+        );
+        if (!confirmed) return;
         onClose();
+        try {
+          await broadcastTestSos(30.3165, 78.0322);
+        } catch (err: any) {
+          window.alert(
+            err?.response?.data?.message || 'Failed to trigger simulated SOS drill.'
+          );
+        }
       },
     },
     {
@@ -167,10 +196,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       icon: Sparkles,
       hotkey: 'C',
       onSelect: () => {
-        try {
-          const current = localStorage.getItem('safora_voice_clarity') !== 'false';
-          localStorage.setItem('safora_voice_clarity', String(!current));
-        } catch {}
+        toggleVoiceClarity();
         onClose();
       },
     },
@@ -295,7 +321,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
                     <div className="truncate">
                       <div className="text-xs sm:text-sm font-semibold truncate flex items-center gap-2">
                         <span>{act.title}</span>
-                        <span className="text-[10px] uppercase font-mono px-1.5 py-0.2 rounded bg-obsidian-750 border border-white/5 text-gray-400">
+                        <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-obsidian-750 border border-white/5 text-gray-400">
                           {act.category}
                         </span>
                       </div>

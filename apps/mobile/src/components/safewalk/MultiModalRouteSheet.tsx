@@ -93,17 +93,27 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
   const mainRoadSecs = getBaseWalkSeconds();
   const mainRoadMeters = getBaseDistanceMeters();
 
-  const shortcutSecs =
-    shortcutDurationSeconds !== undefined && shortcutDurationSeconds > 0
-      ? shortcutDurationSeconds
-      : Math.max(60, Math.round(mainRoadSecs * 0.92));
+  const hasDistinctAlternative =
+    shortcutDurationSeconds !== undefined &&
+    shortcutDurationSeconds > 0 &&
+    shortcutDistanceMeters !== undefined &&
+    shortcutDistanceMeters > 0 &&
+    (Math.abs(shortcutDistanceMeters - mainRoadMeters) > 20 ||
+      Math.abs(shortcutDurationSeconds - mainRoadSecs) > 15);
 
-  const shortcutMeters =
-    shortcutDistanceMeters !== undefined && shortcutDistanceMeters > 0
-      ? shortcutDistanceMeters
-      : Math.max(80, Math.round(mainRoadMeters * 0.92));
-
-  const savedMins = Math.max(1, Math.round((mainRoadSecs - shortcutSecs) / 60));
+  const altSecs = hasDistinctAlternative
+    ? shortcutDurationSeconds!
+    : mainRoadSecs;
+  const altMeters = hasDistinctAlternative
+    ? shortcutDistanceMeters!
+    : mainRoadMeters;
+  const savedMins = hasDistinctAlternative
+    ? Math.max(0, Math.round((mainRoadSecs - altSecs) / 60))
+    : 0;
+  const effectiveStrategy: RouteStrategy = hasDistinctAlternative
+    ? selectedStrategy
+    : 'safest';
+  const activeSecs = effectiveStrategy === 'safest' ? mainRoadSecs : altSecs;
 
   return (
     <View
@@ -202,9 +212,9 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
         </View>
       </View>
 
-      {/* 2 Walking Paths: Path 1 Main Road vs Path 2 Shortcut */}
+      {/* Walking Route Option(s): Show alternative only when a distinct real route exists */}
       <View style={styles.strategyRow}>
-        {/* Path 1: Well-Lit Corridor (Main Road) */}
+        {/* Primary Walking Route */}
         <TouchableOpacity
           onPress={() => onSelectStrategy('safest')}
           activeOpacity={0.8}
@@ -212,13 +222,13 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
             styles.strategyCard,
             {
               backgroundColor:
-                selectedStrategy === 'safest'
+                effectiveStrategy === 'safest'
                   ? 'rgba(16, 185, 129, 0.14)'
                   : isDark
                     ? '#1E293B'
                     : '#F8FAFC',
               borderColor:
-                selectedStrategy === 'safest'
+                effectiveStrategy === 'safest'
                   ? colors.brandEmerald
                   : isDark
                     ? 'rgba(255, 255, 255, 0.1)'
@@ -226,16 +236,16 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Main Road Well-Lit Corridor"
+          accessibilityLabel="Primary Walking Route"
         >
           <View style={styles.strategyCardHeader}>
             <Feather name="shield" size={18} color="#10B981" />
             <View style={styles.recommendedBadge}>
-              <Text style={styles.recommendedText}>SAFEST • MAIN ROAD</Text>
+              <Text style={styles.recommendedText}>PRIMARY ROUTE</Text>
             </View>
           </View>
           <Text style={[styles.strategyTitle, { color: colors.textPrimary }]}>
-            Well-Lit Corridor
+            Suggested Path
           </Text>
           <Text
             style={[
@@ -249,68 +259,74 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           <Text
             style={[styles.strategyFootnote, { color: colors.textSecondary }]}
           >
-            96% street-lit • CCTV active • avoids unlit alleys
+            Standard pedestrian route via mapped roads
           </Text>
         </TouchableOpacity>
 
-        {/* Path 2: Direct Shortcut */}
-        <TouchableOpacity
-          onPress={() => onSelectStrategy('fastest')}
-          activeOpacity={0.8}
-          style={[
-            styles.strategyCard,
-            {
-              backgroundColor:
-                selectedStrategy === 'fastest'
-                  ? 'rgba(99, 102, 241, 0.14)'
-                  : isDark
-                    ? '#1E293B'
-                    : '#F8FAFC',
-              borderColor:
-                selectedStrategy === 'fastest'
-                  ? colors.primary
-                  : isDark
-                    ? 'rgba(255, 255, 255, 0.1)'
-                    : colors.border,
-            },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Direct Shortcut Path"
-        >
-          <View style={styles.strategyCardHeader}>
-            <Feather name="zap" size={18} color="#6366F1" />
-            <View
+        {/* Alternative Route (only shown when OSRM returned a distinct route) */}
+        {hasDistinctAlternative && (
+          <TouchableOpacity
+            onPress={() => onSelectStrategy('fastest')}
+            activeOpacity={0.8}
+            style={[
+              styles.strategyCard,
+              {
+                backgroundColor:
+                  effectiveStrategy === 'fastest'
+                    ? 'rgba(99, 102, 241, 0.14)'
+                    : isDark
+                      ? '#1E293B'
+                      : '#F8FAFC',
+                borderColor:
+                  effectiveStrategy === 'fastest'
+                    ? colors.primary
+                    : isDark
+                      ? 'rgba(255, 255, 255, 0.1)'
+                      : colors.border,
+              },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Alternative Walking Route"
+          >
+            <View style={styles.strategyCardHeader}>
+              <Feather name="map" size={18} color="#6366F1" />
+              <View
+                style={[
+                  styles.recommendedBadge,
+                  { backgroundColor: 'rgba(99, 102, 241, 0.2)' },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.recommendedText,
+                    { color: colors.primaryLight },
+                  ]}
+                >
+                  ALTERNATIVE
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.strategyTitle, { color: colors.textPrimary }]}>
+              Alternative Path
+            </Text>
+            <Text
               style={[
-                styles.recommendedBadge,
-                { backgroundColor: 'rgba(99, 102, 241, 0.2)' },
+                styles.strategyDetail,
+                typography.tabularNums,
+                { color: colors.primaryLight },
               ]}
             >
-              <Text
-                style={[styles.recommendedText, { color: colors.primaryLight }]}
-              >
-                FASTEST • SHORTCUT
-              </Text>
-            </View>
-          </View>
-          <Text style={[styles.strategyTitle, { color: colors.textPrimary }]}>
-            Direct Shortcut
-          </Text>
-          <Text
-            style={[
-              styles.strategyDetail,
-              typography.tabularNums,
-              { color: colors.primaryLight },
-            ]}
-          >
-            {formatDuration(shortcutSecs)} • {formatDistance(shortcutMeters)}
-          </Text>
-          <Text
-            style={[styles.strategyFootnote, { color: colors.textSecondary }]}
-          >
-            Saves {savedMins} min{savedMins > 1 ? 's' : ''} • connects side
-            lanes
-          </Text>
-        </TouchableOpacity>
+              {formatDuration(altSecs)} • {formatDistance(altMeters)}
+            </Text>
+            <Text
+              style={[styles.strategyFootnote, { color: colors.textSecondary }]}
+            >
+              {savedMins > 0
+                ? `${savedMins} min shorter • alternative mapped route`
+                : 'Alternative pedestrian route via mapped roads'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Start Escort Button */}
@@ -322,7 +338,7 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           styles.startBtn,
           {
             backgroundColor:
-              selectedStrategy === 'safest'
+              effectiveStrategy === 'safest'
                 ? colors.brandEmerald
                 : colors.primary,
           },
@@ -338,7 +354,7 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           }}
         >
           {!isStarting &&
-            (selectedStrategy === 'safest' ? (
+            (effectiveStrategy === 'safest' ? (
               <Feather
                 name="shield"
                 size={16}
@@ -347,7 +363,7 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
               />
             ) : (
               <Feather
-                name="zap"
+                name="map"
                 size={16}
                 color="#FFFFFF"
                 style={{ marginRight: 8 }}
@@ -356,9 +372,9 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           <Text style={styles.startBtnText}>
             {isStarting
               ? 'Activating Guardian Network...'
-              : selectedStrategy === 'safest'
-                ? `Start Main Road Walk (${Math.ceil(mainRoadSecs / 60)} min)`
-                : `Start Shortcut Walk (${Math.ceil(shortcutSecs / 60)} min)`}
+              : effectiveStrategy === 'safest'
+                ? `Start Safe Walk (${Math.ceil(activeSecs / 60)} min)`
+                : `Start Alternative Walk (${Math.ceil(activeSecs / 60)} min)`}
           </Text>
         </View>
       </TouchableOpacity>

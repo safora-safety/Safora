@@ -8,12 +8,14 @@ export interface JourneyRow {
   dest_lat: number;
   dest_lng: number;
   planned_route?: any;
-  trusted_contact_ids?: number[];
+  trusted_contact_ids?: number[] | null;
   status: JourneyStatus;
   started_at: Date | string;
   expected_arrival_at?: Date | string | null;
   ended_at?: Date | string | null;
   // V1 watchdog columns
+  last_lat?: number | null;
+  last_lng?: number | null;
   last_seen_at?: Date | string | null;
   deviated_at?: Date | string | null;
   escalated_at?: Date | string | null;

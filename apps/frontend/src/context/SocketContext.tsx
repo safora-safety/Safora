@@ -26,12 +26,19 @@ export interface LiveAudioChunk {
   timestamp: string;
 }
 
+export interface SosStatusUpdate {
+  alertId: string | number;
+  status: 'dispatched' | 'acknowledged' | 'resolved';
+  timestamp?: string;
+}
+
 interface SocketContextType {
   socket: Socket | null;
   isConnected: boolean;
   activeEmergency: InboundSosAlert | null;
   latestLiveAudioChunk: LiveAudioChunk | null;
   liveAudioChunksByAlert: Record<string, LiveAudioChunk[]>;
+  lastSosStatusUpdate: SosStatusUpdate | null;
   dismissEmergency: () => void;
   broadcastTestSos: (lat: number, lng: number) => Promise<void>;
   joinAlertRoom: (alertId: string | number) => void;
@@ -64,12 +71,57 @@ interface QueuedAudioChunk {
 }
 
 let webAudioContext: AudioContext | null = null;
-const audioQueue: QueuedAudioChunk[] = [];
+const audioQueuesByAlert = new Map<string, QueuedAudioChunk[]>();
+let activePlaybackAlertId: string | null = null;
 const enqueuedOrPlayedChunkKeys = new Set<string>();
+const MAX_CHUNK_KEY_CACHE = 200;
+const MAX_CHUNKS_PER_ALERT = 60;
+const MAX_RETAINED_ALERTS = 20;
 let isPlayingFromQueue = false;
+let playbackGeneration = 0;
+let audioBlockedCallback: (() => void) | null = null;
 let currentBufferSource: AudioBufferSourceNode | null = null;
 let currentGainNode: GainNode | null = null;
 let currentHtml5Audio: HTMLAudioElement | null = null;
+
+function getOrCreateAlertQueue(alertId: string | number): QueuedAudioChunk[] {
+  const key = String(alertId);
+  let queue = audioQueuesByAlert.get(key);
+  if (!queue) {
+    queue = [];
+    audioQueuesByAlert.set(key, queue);
+  }
+  return queue;
+}
+
+function getTotalQueuedChunks(): number {
+  let total = 0;
+  for (const queue of audioQueuesByAlert.values()) {
+    total += queue.length;
+  }
+  return total;
+}
+
+function dequeueNextAudioChunk(): QueuedAudioChunk | undefined {
+  if (activePlaybackAlertId) {
+    const activeQueue = audioQueuesByAlert.get(activePlaybackAlertId);
+    if (activeQueue && activeQueue.length > 0) {
+      return activeQueue.shift();
+    }
+    audioQueuesByAlert.delete(activePlaybackAlertId);
+    activePlaybackAlertId = null;
+  }
+
+  for (const [alertKey, queue] of audioQueuesByAlert.entries()) {
+    if (queue.length > 0) {
+      activePlaybackAlertId = alertKey;
+      return queue.shift();
+    }
+    audioQueuesByAlert.delete(alertKey);
+  }
+
+  return undefined;
+}
 
 // Admin Jitter Buffer & Out-of-Order Sequencer Engine
 interface AlertSequenceState {
@@ -116,10 +168,11 @@ function flushJitterBufferForAlert(alertId: string | number) {
   state.expectedSeq = lowestSeq;
 
   // Flush all contiguous chunks starting from lowestSeq
+  const alertQueue = getOrCreateAlertQueue(alertId);
   while (state.heldChunks.has(state.expectedSeq)) {
     const nextHeld = state.heldChunks.get(state.expectedSeq)!;
     state.heldChunks.delete(state.expectedSeq);
-    audioQueue.push(nextHeld);
+    alertQueue.push(nextHeld);
     state.expectedSeq++;
   }
 
@@ -130,42 +183,60 @@ function flushJitterBufferForAlert(alertId: string | number) {
     }, JITTER_BUFFER_WINDOW_MS);
   }
 
-  audioQueue.sort((a, b) => a.seq - b.seq);
+  alertQueue.sort((a, b) => a.seq - b.seq);
   if (!isPlayingFromQueue) {
     processAudioQueue();
   }
 }
 
-export function stopLiveAudioPlayback() {
+export function pauseLiveAudioPlayback() {
+  playbackGeneration++;
   if (currentBufferSource) {
-    try {
-      currentBufferSource.stop();
-      currentBufferSource.disconnect();
-    } catch {}
+    const oldSource = currentBufferSource;
     currentBufferSource = null;
+    try {
+      oldSource.onended = null;
+      oldSource.stop();
+      oldSource.disconnect();
+    } catch {}
   }
   if (currentGainNode) {
-    try {
-      currentGainNode.disconnect();
-    } catch {}
+    const oldGain = currentGainNode;
     currentGainNode = null;
+    try {
+      oldGain.disconnect();
+    } catch {}
   }
   if (currentHtml5Audio) {
-    try {
-      currentHtml5Audio.pause();
-      currentHtml5Audio.src = '';
-    } catch {}
+    const oldAudio = currentHtml5Audio;
     currentHtml5Audio = null;
+    try {
+      oldAudio.onended = null;
+      oldAudio.onerror = null;
+      oldAudio.pause();
+      oldAudio.src = '';
+    } catch {}
   }
-  audioQueue.length = 0;
+  // Keep queued/unplayed chunks intact across transient disconnects so nothing is dropped
   isPlayingFromQueue = false;
 
-  // Purge all pending jitter timers and out-of-order queues
+  // Cancel pending jitter timers while disconnected; onConnect re-arms them
   for (const [, state] of alertSequenceStates.entries()) {
     if (state.jitterTimer) {
       clearTimeout(state.jitterTimer);
       state.jitterTimer = null;
     }
+  }
+}
+
+export function stopLiveAudioPlayback() {
+  pauseLiveAudioPlayback();
+  audioQueuesByAlert.clear();
+  activePlaybackAlertId = null;
+  enqueuedOrPlayedChunkKeys.clear();
+
+  // Purge all out-of-order queues and sequence tracking
+  for (const [, state] of alertSequenceStates.entries()) {
     state.heldChunks.clear();
   }
   alertSequenceStates.clear();
@@ -176,37 +247,6 @@ function getWebAudioContext(): AudioContext {
     webAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
   }
   return webAudioContext;
-}
-
-function unlockBrowserAudio(): boolean {
-  try {
-    const ctx = getWebAudioContext();
-    if (ctx.state === 'suspended') {
-      ctx.resume().then(() => {
-        console.log('[SocketContext] AudioContext successfully resumed & unlocked');
-        if (audioQueue.length > 0 && !isPlayingFromQueue) {
-          processAudioQueue();
-        }
-      }).catch(() => {});
-    } else {
-      if (audioQueue.length > 0 && !isPlayingFromQueue) {
-        processAudioQueue();
-      }
-    }
-    return ctx.state === 'running';
-  } catch {
-    return false;
-  }
-}
-
-// Global user interaction listener to automatically unlock audio as soon as admin clicks anywhere
-if (typeof window !== 'undefined') {
-  const handleUserGesture = () => {
-    unlockBrowserAudio();
-  };
-  window.addEventListener('click', handleUserGesture, { passive: true });
-  window.addEventListener('keydown', handleUserGesture, { passive: true });
-  window.addEventListener('touchstart', handleUserGesture, { passive: true });
 }
 
 // Web Audio Voice Clarity & Noise Suppression DSP Chain
@@ -275,10 +315,16 @@ function getVoiceClarityDspChain(ctx: AudioContext): AudioNode {
 }
 
 async function processAudioQueue() {
-  if (audioQueue.length === 0) {
+  if (getTotalQueuedChunks() === 0) {
     isPlayingFromQueue = false;
+    activePlaybackAlertId = null;
     return;
   }
+
+  const gen = playbackGeneration;
+
+  // Acquire playback lock synchronously BEFORE awaiting ctx.resume() to avoid race conditions
+  isPlayingFromQueue = true;
 
   const ctx = getWebAudioContext();
 
@@ -287,15 +333,20 @@ async function processAudioQueue() {
     try {
       await ctx.resume();
     } catch {}
-    if (ctx.state === 'suspended') {
+    if (gen !== playbackGeneration) return;
+    if ((ctx.state as AudioContextState) !== 'running') {
       console.warn('[SocketContext] AudioContext suspended waiting for user gesture — preserving chunks in queue');
       isPlayingFromQueue = false;
+      audioBlockedCallback?.();
       return;
     }
   }
 
-  isPlayingFromQueue = true;
-  const nextItem = audioQueue.shift()!;
+  const nextItem = dequeueNextAudioChunk();
+  if (!nextItem) {
+    isPlayingFromQueue = false;
+    return;
+  }
 
   // Update chronological playback tracking for this alert
   const seqState = alertSequenceStates.get(String(nextItem.alertId));
@@ -305,16 +356,28 @@ async function processAudioQueue() {
 
   try {
     if (currentBufferSource) {
-      try { currentBufferSource.stop(); } catch {}
+      const oldSource = currentBufferSource;
       currentBufferSource = null;
+      try {
+        oldSource.onended = null;
+        oldSource.stop();
+        oldSource.disconnect();
+      } catch {}
     }
     if (currentGainNode) {
-      try { currentGainNode.disconnect(); } catch {}
+      const oldGain = currentGainNode;
       currentGainNode = null;
+      try { oldGain.disconnect(); } catch {}
     }
     if (currentHtml5Audio) {
-      currentHtml5Audio.pause();
+      const oldAudio = currentHtml5Audio;
       currentHtml5Audio = null;
+      try {
+        oldAudio.onended = null;
+        oldAudio.onerror = null;
+        oldAudio.pause();
+        oldAudio.src = '';
+      } catch {}
     }
 
     // Pipe 1: Web Audio API AudioBuffer playback (gapless, micro-fades, no autoplay restriction once context is running)
@@ -326,6 +389,7 @@ async function processAudioQueue() {
       } catch (decodeErr) {
         console.warn(`[SocketContext] Web Audio decoding failed for chunk #${nextItem.seq}:`, decodeErr);
       }
+      if (gen !== playbackGeneration) return;
     }
 
     if (buffer) {
@@ -350,12 +414,14 @@ async function processAudioQueue() {
       currentGainNode = gainNode;
 
       source.onended = () => {
+        if (currentBufferSource !== source) return;
         try {
           source.disconnect();
           gainNode.disconnect();
         } catch {}
         currentBufferSource = null;
         currentGainNode = null;
+        if (gen !== playbackGeneration) return;
         processAudioQueue();
       };
       source.start(0);
@@ -367,19 +433,44 @@ async function processAudioQueue() {
     const audio = new Audio(dataUri);
     currentHtml5Audio = audio;
     audio.onended = () => {
+      if (currentHtml5Audio !== audio) return;
       currentHtml5Audio = null;
+      if (gen !== playbackGeneration) return;
       processAudioQueue();
     };
     audio.onerror = () => {
+      if (currentHtml5Audio !== audio) return;
       currentHtml5Audio = null;
+      if (gen !== playbackGeneration) return;
       processAudioQueue();
     };
     await audio.play();
-  } catch (err) {
+  } catch (err: any) {
+    if (gen !== playbackGeneration) return;
     console.warn(`[SocketContext] Error playing queued audio chunk #${nextItem.seq}:`, err);
     currentBufferSource = null;
     currentGainNode = null;
-    currentHtml5Audio = null;
+    if (currentHtml5Audio) {
+      try {
+        currentHtml5Audio.onended = null;
+        currentHtml5Audio.onerror = null;
+        currentHtml5Audio.pause();
+        currentHtml5Audio.src = '';
+      } catch {}
+      currentHtml5Audio = null;
+    }
+    const isAutoplayBlocked =
+      err?.name === 'NotAllowedError' ||
+      /not allowed|user gesture|autoplay/i.test(String(err?.message || ''));
+    if (isAutoplayBlocked) {
+      // Pause queue cleanly instead of recursing in an infinite busy loop
+      const alertQueue = getOrCreateAlertQueue(nextItem.alertId);
+      alertQueue.unshift(nextItem);
+      alertQueue.sort((a, b) => a.seq - b.seq);
+      isPlayingFromQueue = false;
+      audioBlockedCallback?.();
+      return;
+    }
     processAudioQueue();
   }
 }
@@ -396,9 +487,10 @@ async function enqueueAndPlayChunk(chunk: LiveAudioChunk) {
       return;
     }
     enqueuedOrPlayedChunkKeys.add(chunkKey);
-    if (enqueuedOrPlayedChunkKeys.size > 200) {
+    if (enqueuedOrPlayedChunkKeys.size > MAX_CHUNK_KEY_CACHE) {
+      const overflow = enqueuedOrPlayedChunkKeys.size - MAX_CHUNK_KEY_CACHE;
       const it = enqueuedOrPlayedChunkKeys.values();
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < overflow; i++) {
         const key = it.next().value;
         if (key) enqueuedOrPlayedChunkKeys.delete(key);
       }
@@ -415,6 +507,7 @@ async function enqueueAndPlayChunk(chunk: LiveAudioChunk) {
     }
 
     // Pre-decode audio buffer in background for instant gapless playback
+    const gen = playbackGeneration;
     let decodedBuffer: AudioBuffer | null = null;
     try {
       const ctx = getWebAudioContext();
@@ -424,6 +517,11 @@ async function enqueueAndPlayChunk(chunk: LiveAudioChunk) {
       }
     } catch {}
 
+    // Abort if playback was stopped / reset / logged out during async decode
+    if (gen !== playbackGeneration) {
+      return;
+    }
+
     const queuedItem: QueuedAudioChunk = {
       alertId: chunk.alertId,
       seq: chunk.seq,
@@ -432,17 +530,18 @@ async function enqueueAndPlayChunk(chunk: LiveAudioChunk) {
       buffer: decodedBuffer,
     };
 
-    // Jitter Buffer & Out-of-Order Sequencer Engine:
+    // Jitter Buffer & Out-of-Order Sequencer Engine (per-alert isolated queue):
+    const alertQueue = getOrCreateAlertQueue(chunk.alertId);
     if (chunk.seq === state.expectedSeq) {
       // In-order slice arrived
-      audioQueue.push(queuedItem);
+      alertQueue.push(queuedItem);
       state.expectedSeq++;
 
       // Unblock any previously held subsequent contiguous slices
       while (state.heldChunks.has(state.expectedSeq)) {
         const nextHeld = state.heldChunks.get(state.expectedSeq)!;
         state.heldChunks.delete(state.expectedSeq);
-        audioQueue.push(nextHeld);
+        alertQueue.push(nextHeld);
         console.log(`[SocketContext] Jitter buffer unblocked held slice #${nextHeld.seq} for alert ${chunk.alertId}`);
         state.expectedSeq++;
       }
@@ -458,7 +557,7 @@ async function enqueueAndPlayChunk(chunk: LiveAudioChunk) {
         }, JITTER_BUFFER_WINDOW_MS);
       }
 
-      audioQueue.sort((a, b) => a.seq - b.seq);
+      alertQueue.sort((a, b) => a.seq - b.seq);
       if (!isPlayingFromQueue) {
         processAudioQueue();
       }
@@ -478,8 +577,8 @@ async function enqueueAndPlayChunk(chunk: LiveAudioChunk) {
     } else {
       // chunk.seq < state.expectedSeq but > state.lastPlayedSeq
       // (arrived before playout queue finished, but after a timeout advanced expectedSeq)
-      audioQueue.push(queuedItem);
-      audioQueue.sort((a, b) => a.seq - b.seq);
+      alertQueue.push(queuedItem);
+      alertQueue.sort((a, b) => a.seq - b.seq);
       if (!isPlayingFromQueue) {
         processAudioQueue();
       }
@@ -496,8 +595,10 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeEmergency, setActiveEmergency] = useState<InboundSosAlert | null>(null);
   const [latestLiveAudioChunk, setLatestLiveAudioChunk] = useState<LiveAudioChunk | null>(null);
   const [liveAudioChunksByAlert, setLiveAudioChunksByAlert] = useState<Record<string, LiveAudioChunk[]>>({});
+  const [lastSosStatusUpdate, setLastSosStatusUpdate] = useState<SosStatusUpdate | null>(null);
   const [isAudioUnlocked, setIsAudioUnlocked] = useState(false);
   const [isVoiceClarityEnabled, setIsVoiceClarityEnabled] = useState<boolean>(() => isVoiceClarityGlobalEnabled);
+  const joinedAlertRoomsRef = React.useRef<Set<string>>(new Set());
 
   const toggleVoiceClarity = () => {
     isVoiceClarityGlobalEnabled = !isVoiceClarityGlobalEnabled;
@@ -505,37 +606,117 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       localStorage.setItem('safora_voice_clarity', String(isVoiceClarityGlobalEnabled));
     } catch {}
     setIsVoiceClarityEnabled(isVoiceClarityGlobalEnabled);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('safora:voice-clarity-toggle', { detail: { enabled: isVoiceClarityGlobalEnabled } })
+      );
+    }
     if (webAudioContext && webAudioContext.state === 'running') {
       getVoiceClarityDspChain(webAudioContext);
     }
   };
 
   useEffect(() => {
-    const checkState = () => {
-      if (webAudioContext && webAudioContext.state === 'running') {
-        setIsAudioUnlocked(true);
+    audioBlockedCallback = () => setIsAudioUnlocked(false);
+    let attachedCtx: AudioContext | null = null;
+    const syncAudioState = () => {
+      const running = Boolean(webAudioContext && webAudioContext.state === 'running');
+      setIsAudioUnlocked(running);
+      if (webAudioContext && webAudioContext !== attachedCtx) {
+        if (attachedCtx) attachedCtx.onstatechange = null;
+        attachedCtx = webAudioContext;
+        attachedCtx.onstatechange = () => {
+          setIsAudioUnlocked(attachedCtx?.state === 'running');
+        };
       }
     };
-    checkState();
-    const timer = setInterval(checkState, 1500);
-    window.addEventListener('click', checkState, { passive: true });
-    window.addEventListener('keydown', checkState, { passive: true });
+    const handleUserGesture = () => {
+      try {
+        const ctx = getWebAudioContext();
+        if (ctx !== attachedCtx) {
+          if (attachedCtx) attachedCtx.onstatechange = null;
+          attachedCtx = ctx;
+          attachedCtx.onstatechange = () => {
+            setIsAudioUnlocked(attachedCtx?.state === 'running');
+          };
+        }
+        if (ctx.state === 'suspended') {
+          ctx.resume().then(() => {
+            if (ctx.state === 'running') {
+              setIsAudioUnlocked(true);
+              if (getTotalQueuedChunks() > 0 && !isPlayingFromQueue) {
+                processAudioQueue();
+              }
+            } else {
+              setIsAudioUnlocked(false);
+            }
+          }).catch(() => {
+            setIsAudioUnlocked(false);
+          });
+        } else {
+          syncAudioState();
+          if (ctx.state === 'running' && getTotalQueuedChunks() > 0 && !isPlayingFromQueue) {
+            processAudioQueue();
+          }
+        }
+      } catch {
+        setIsAudioUnlocked(false);
+      }
+    };
+    syncAudioState();
+    window.addEventListener('click', handleUserGesture, { passive: true });
+    window.addEventListener('keydown', handleUserGesture, { passive: true });
+    window.addEventListener('touchstart', handleUserGesture, { passive: true });
     return () => {
-      clearInterval(timer);
-      window.removeEventListener('click', checkState);
-      window.removeEventListener('keydown', checkState);
+      audioBlockedCallback = null;
+      if (attachedCtx) attachedCtx.onstatechange = null;
+      window.removeEventListener('click', handleUserGesture);
+      window.removeEventListener('keydown', handleUserGesture);
+      window.removeEventListener('touchstart', handleUserGesture);
     };
   }, []);
 
   useEffect(() => {
+    if (!token) {
+      stopLiveAudioPlayback();
+      joinedAlertRoomsRef.current.clear();
+      setActiveEmergency(null);
+      setLatestLiveAudioChunk(null);
+      setLiveAudioChunksByAlert({});
+      setLastSosStatusUpdate(null);
+      setIsConnected(false);
+      setSocket(null);
+      return;
+    }
+
     const s = socketService.connect(token);
     if (!s) {
       return;
     }
     setSocket(s);
 
-    const onConnect = () => setIsConnected(true);
-    const onDisconnect = () => setIsConnected(false);
+    const onConnect = () => {
+      setIsConnected(true);
+      // Re-join any alert rooms that were active before reconnect
+      for (const roomId of joinedAlertRoomsRef.current) {
+        s.emit('sos:join', { alertId: roomId });
+      }
+      // Resume any queued or held audio chunks paused during a transient disconnect
+      for (const [alertId, state] of alertSequenceStates.entries()) {
+        if (state.heldChunks.size > 0 && !state.jitterTimer) {
+          state.jitterTimer = setTimeout(() => {
+            flushJitterBufferForAlert(alertId);
+          }, JITTER_BUFFER_WINDOW_MS);
+        }
+      }
+      if (!isPlayingFromQueue && audioQueuesByAlert.size > 0) {
+        processAudioQueue();
+      }
+    };
+    const onDisconnect = () => {
+      setIsConnected(false);
+      pauseLiveAudioPlayback();
+    };
 
     s.on('connect', onConnect);
     s.on('disconnect', onDisconnect);
@@ -550,17 +731,30 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (soundEnabled) {
         try {
           const audioCtx = getWebAudioContext();
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(880, audioCtx.currentTime); // A5 note
-          osc.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + 0.8);
-          gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
-          gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.8);
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start();
-          osc.stop(audioCtx.currentTime + 0.8);
+          const playChime = () => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(880, audioCtx.currentTime); // A5 note
+            osc.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + 0.8);
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.8);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.onended = () => {
+              try {
+                osc.disconnect();
+                gain.disconnect();
+              } catch {}
+            };
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.8);
+          };
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume().then(playChime).catch(() => {});
+          } else {
+            playChime();
+          }
         } catch {
           // Audio playback prevented by autoplay policies until interaction
         }
@@ -577,8 +771,17 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const key = String(chunk.alertId);
         const existing = prev[key] || [];
         if (existing.some(c => c.seq === chunk.seq)) return prev;
-        const updated = [...existing, chunk].sort((a, b) => a.seq - b.seq);
-        return { ...prev, [key]: updated };
+        const updated = [...existing, chunk]
+          .sort((a, b) => a.seq - b.seq)
+          .slice(-MAX_CHUNKS_PER_ALERT);
+        const next: Record<string, LiveAudioChunk[]> = { ...prev, [key]: updated };
+        const keys = Object.keys(next);
+        if (keys.length > MAX_RETAINED_ALERTS) {
+          for (const staleKey of keys.slice(0, keys.length - MAX_RETAINED_ALERTS)) {
+            if (staleKey !== key) delete next[staleKey];
+          }
+        }
+        return next;
       });
       enqueueAndPlayChunk(chunk);
     });
@@ -594,13 +797,34 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     });
 
+    // Listen for real-time SOS status transitions emitted to staff room
+    s.on('sos:status', (data: { alertId?: string | number; id?: string | number; status: 'dispatched' | 'acknowledged' | 'resolved'; timestamp?: string }) => {
+      const targetId = data?.alertId ?? data?.id;
+      if (targetId == null || !data?.status) return;
+      setLastSosStatusUpdate({
+        alertId: targetId,
+        status: data.status,
+        timestamp: data.timestamp || new Date().toISOString(),
+      });
+      if (data.status === 'resolved') {
+        setActiveEmergency(prev =>
+          prev && String(prev.alertId) === String(targetId) ? null : prev
+        );
+      }
+    });
+
     return () => {
       s.off('connect', onConnect);
       s.off('disconnect', onDisconnect);
       s.off('sos:alert');
       s.off('sos:live_audio_chunk');
       s.off('sos:audio');
+      s.off('sos:status');
       stopLiveAudioPlayback();
+      joinedAlertRoomsRef.current.clear();
+      setActiveEmergency(null);
+      setLatestLiveAudioChunk(null);
+      setLiveAudioChunksByAlert({});
       socketService.disconnect();
     };
   }, [token]);
@@ -611,29 +835,50 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const joinAlertRoom = (alertId: string | number) => {
-    if (socket && alertId) {
+    if (!alertId) return;
+    const roomKey = String(alertId);
+    joinedAlertRoomsRef.current.add(roomKey);
+    if (socket) {
       socket.emit('sos:join', { alertId });
     }
   };
 
   const leaveAlertRoom = (alertId: string | number) => {
-    if (socket && alertId) {
+    if (!alertId) return;
+    const roomKey = String(alertId);
+    joinedAlertRoomsRef.current.delete(roomKey);
+    if (socket) {
       socket.emit('sos:leave', { alertId });
     }
   };
 
   const unlockAudio = () => {
-    unlockBrowserAudio();
-    setIsAudioUnlocked(true);
+    try {
+      const ctx = getWebAudioContext();
+      if (ctx.state === 'running') {
+        setIsAudioUnlocked(true);
+        if (getTotalQueuedChunks() > 0 && !isPlayingFromQueue) {
+          processAudioQueue();
+        }
+        return;
+      }
+      ctx.resume().then(() => {
+        const running = ctx.state === 'running';
+        setIsAudioUnlocked(running);
+        if (running && getTotalQueuedChunks() > 0 && !isPlayingFromQueue) {
+          processAudioQueue();
+        }
+      }).catch(() => {
+        setIsAudioUnlocked(false);
+      });
+    } catch {
+      setIsAudioUnlocked(false);
+    }
   };
 
   const broadcastTestSos = async (lat: number, lng: number) => {
-    try {
-      await sosService.triggerDispatcherSOS(lat, lng);
-      console.log('[SocketContext] Verified test SOS triggered via REST dispatch API');
-    } catch (err) {
-      console.error('[SocketContext] Failed to trigger dispatcher drill SOS:', err);
-    }
+    await sosService.triggerDispatcherSOS(lat, lng);
+    console.log('[SocketContext] Verified test SOS triggered via REST dispatch API');
   };
 
   return (
@@ -644,6 +889,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeEmergency,
         latestLiveAudioChunk,
         liveAudioChunksByAlert,
+        lastSosStatusUpdate,
         dismissEmergency,
         broadcastTestSos,
         joinAlertRoom,

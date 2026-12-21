@@ -1,6 +1,6 @@
 import React from 'react';
 import { useSocket } from '../../context/SocketContext';
-import { Flame, AlertOctagon, X, ArrowRight } from 'lucide-react';
+import { AlertOctagon, X, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export const SosBannerAlert: React.FC = () => {
@@ -37,7 +37,12 @@ export const SosBannerAlert: React.FC = () => {
           </div>
           <p className="text-xs text-red-300">
             User <span className="font-semibold text-white">{activeEmergency.userName || activeEmergency.userId}</span> triggered an emergency alert at GPS [
-            <span className="font-mono">{activeEmergency.latitude.toFixed(4)}, {activeEmergency.longitude.toFixed(4)}</span>
+            <span className="font-mono">
+              {Number.isFinite(Number(activeEmergency.latitude)) &&
+              Number.isFinite(Number(activeEmergency.longitude))
+                ? `${Number(activeEmergency.latitude).toFixed(4)}, ${Number(activeEmergency.longitude).toFixed(4)}`
+                : 'N/A'}
+            </span>
             ].
           </p>
         </div>

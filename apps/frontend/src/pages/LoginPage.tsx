@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { authService } from '../services/authService';
 import { Shield, Lock, Mail, ArrowRight, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
@@ -20,20 +19,13 @@ export const LoginPage: React.FC = () => {
 
     try {
       await login(email, password);
-      const user = authService.getStoredUser();
-
-      // Strict security: Enforce admin or moderator role requirement
-      if (user && user.role !== 'admin' && user.role !== 'moderator') {
-        authService.logout();
-        setError('Access Denied: Administrator or Dispatcher privileges required.');
-        return;
-      }
-
       navigate('/');
     } catch (err: any) {
       setError(
-        err.response?.data?.message ||
-          'Authentication failed. Verify your authorized administrator credentials.'
+        err?.code === 'FORBIDDEN_ROLE'
+          ? err.message
+          : err.response?.data?.message ||
+              'Authentication failed. Verify your authorized administrator credentials.'
       );
     } finally {
       setIsSubmitting(false);

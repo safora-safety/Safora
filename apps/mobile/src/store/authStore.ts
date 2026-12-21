@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Alert } from 'react-native';
+import { Alert, NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { User } from '@safora/shared-types';
 import { AuthService } from '../services/authService';
@@ -7,6 +7,11 @@ import { GoogleSignInService } from '../services/googleSignInService';
 import { notificationService } from '../services/notificationService';
 import { connectSocket, disconnectSocket } from '../services/socketService';
 import { setUnauthorizedHandler } from '../services/apiClient';
+import { useJourneyStore } from './journeyStore';
+import { SirenService } from '../services/sirenService';
+import { AudioRecorderService } from '../services/audioRecorderService';
+import { guardianSosService } from '../services/guardianSosService';
+import { apiClient } from '../services/apiClient';
 
 export type UserProfile = User;
 
@@ -24,6 +29,7 @@ interface AuthState {
   token: string | null;
   isAuthenticated: boolean;
   isGuest: boolean;
+  sessionExpired: boolean;
   hasSeenOnboarding: boolean;
   isHydrated: boolean;
   isLoading: boolean;
@@ -32,6 +38,7 @@ interface AuthState {
 
   // Actions
   hydrateAuth: () => Promise<void>;
+  setToken: (token: string) => Promise<void>;
   completeOnboarding: () => Promise<void>;
   enterAsGuest: () => Promise<void>;
   login: (email: string, pass: string) => Promise<boolean>;
@@ -78,16 +85,103 @@ function normalizeUser(u: User): User {
   };
 }
 
+const SESSION_DATA_KEYS = [
+  '@safora_active_journey_session',
+  '@safora_offline_pending_reports',
+  '@safora_cached_nearby_hazards',
+  '@safora_last_known_location',
+  '@safora_custom_emergency_contacts',
+];
+
+async function clearUserSessionData(options?: {
+  unregisterFcm?: boolean;
+  preservePendingReports?: boolean;
+}): Promise<void> {
+  if (options?.unregisterFcm) {
+    try {
+      const token = await AsyncStorage.getItem(STORAGE_KEYS.TOKEN);
+      const isGuest =
+        (await AsyncStorage.getItem(STORAGE_KEYS.IS_GUEST)) === 'true';
+      if (!isGuest && token && token !== 'guest-session-token') {
+        await apiClient
+          .post(
+            '/users/fcm-token',
+            { token: null },
+            {
+              timeout: 3000,
+              headers: { 'X-Skip-Auth-Logout': 'true' },
+            },
+          )
+          .catch(() => {});
+      }
+    } catch {
+      // Best-effort only
+    }
+  }
+
+  try {
+    notificationService.cleanup();
+  } catch {}
+  disconnectSocket();
+  try {
+    SirenService.stopSiren().catch(() => {});
+  } catch {}
+  try {
+    AudioRecorderService.stopSilent().catch(() => {});
+  } catch {}
+  if (Platform.OS === 'android') {
+    try {
+      NativeModules.SafeWalkService?.stop?.()?.catch?.(() => {});
+    } catch {}
+  }
+  try {
+    guardianSosService.dismissEmergency();
+  } catch {}
+  try {
+    useJourneyStore.getState().stopSession();
+  } catch {}
+  try {
+    const keysToRemove = options?.preservePendingReports
+      ? SESSION_DATA_KEYS.filter(
+          key => key !== '@safora_offline_pending_reports',
+        )
+      : SESSION_DATA_KEYS;
+    await Promise.all(keysToRemove.map(key => AsyncStorage.removeItem(key)));
+  } catch {
+    // Cleanup fallback
+  }
+}
+
 export const useAuthStore = create<AuthState>((set, _get) => ({
   user: null,
   token: null,
   isAuthenticated: false,
   isGuest: false,
+  sessionExpired: false,
   hasSeenOnboarding: false,
   isHydrated: false,
   isLoading: false,
   error: null,
   savedProfiles: [],
+
+  setToken: async (newToken: string) => {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, newToken);
+    } catch {
+      // Storage fallback
+    }
+    set({ token: newToken, sessionExpired: false });
+    if (!_get().isGuest && newToken && newToken !== 'guest-session-token') {
+      if (Platform.OS === 'android') {
+        try {
+          NativeModules.SafeWalkService?.updateAuthToken?.(newToken)?.catch?.(
+            () => {},
+          );
+        } catch {}
+      }
+      connectSocket(newToken);
+    }
+  },
 
   hydrateAuth: async () => {
     try {
@@ -107,7 +201,8 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
 
       let parsedProfiles: SavedProfile[] = [];
       try {
-        parsedProfiles = storedProfiles ? JSON.parse(storedProfiles) : [];
+        const rawProfiles = storedProfiles ? JSON.parse(storedProfiles) : [];
+        parsedProfiles = Array.isArray(rawProfiles) ? rawProfiles : [];
       } catch {
         parsedProfiles = [];
       }
@@ -120,21 +215,32 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         try {
           parsedUser = JSON.parse(storedUser) as User;
         } catch {
-          parsedUser = {
-            id: 'guest-user',
-            name: 'Guest Explorer',
-            email: 'guest@safora.app',
-            role: 'user',
-          };
+          await clearUserSessionData();
+          await Promise.all([
+            AsyncStorage.removeItem(STORAGE_KEYS.USER),
+            AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
+            AsyncStorage.removeItem(STORAGE_KEYS.IS_GUEST),
+          ]).catch(() => {});
+          set({
+            user: null,
+            token: null,
+            isAuthenticated: false,
+            isGuest: false,
+            hasSeenOnboarding,
+            isHydrated: true,
+            savedProfiles: parsedProfiles,
+          });
+          return;
         }
 
         parsedUser = normalizeUser(parsedUser);
 
         set({
           user: parsedUser,
-          token: storedToken || 'guest-session-token',
+          token: isGuest ? storedToken || 'guest-session-token' : storedToken,
           isAuthenticated: true,
           isGuest,
+          sessionExpired: false,
           hasSeenOnboarding: true,
           isHydrated: true,
           savedProfiles: parsedProfiles,
@@ -142,7 +248,6 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
 
         if (!isGuest && storedToken && storedToken !== 'guest-session-token') {
           connectSocket(storedToken);
-          notificationService.registerTokenWithBackend().catch(() => {});
         }
       } else {
         set({
@@ -170,6 +275,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
   },
 
   enterAsGuest: async () => {
+    await clearUserSessionData({ unregisterFcm: true });
     const guestUser: User = {
       id: 'guest-user',
       name: 'Guest Explorer',
@@ -182,7 +288,6 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, 'guest-session-token');
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'true');
       await AsyncStorage.setItem(STORAGE_KEYS.ONBOARDING_SEEN, 'true');
-      await AsyncStorage.removeItem('@safora_custom_emergency_contacts');
     } catch {
       // Storage fallback
     }
@@ -204,6 +309,11 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       const user = normalizeUser(rawUser.user);
       const token = rawUser.token;
 
+      const prevUserId = _get().user?.id;
+      if (prevUserId && String(prevUserId) !== String(user.id)) {
+        await clearUserSessionData({ unregisterFcm: true });
+      }
+
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
       await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'false');
@@ -231,13 +341,13 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         token,
         isAuthenticated: true,
         isGuest: false,
+        sessionExpired: false,
         hasSeenOnboarding: true,
         isLoading: false,
         savedProfiles: updatedProfiles,
       });
 
       connectSocket(token);
-      notificationService.registerTokenWithBackend().catch(() => {});
       return true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Authentication failed';
@@ -254,6 +364,11 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       const user = normalizeUser(rawUser.user);
       const token = rawUser.token;
 
+      const prevUserId = _get().user?.id;
+      if (prevUserId && String(prevUserId) !== String(user.id)) {
+        await clearUserSessionData({ unregisterFcm: true });
+      }
+
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
       await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'false');
@@ -281,13 +396,13 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         token,
         isAuthenticated: true,
         isGuest: false,
+        sessionExpired: false,
         hasSeenOnboarding: true,
         isLoading: false,
         savedProfiles: updatedProfiles,
       });
 
       connectSocket(token);
-      notificationService.registerTokenWithBackend().catch(() => {});
       return true;
     } catch (err: unknown) {
       const msg =
@@ -309,6 +424,11 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       const user = normalizeUser(rawUser.user);
       const token = rawUser.token;
 
+      const prevUserId = _get().user?.id;
+      if (prevUserId && String(prevUserId) !== String(user.id)) {
+        await clearUserSessionData({ unregisterFcm: true });
+      }
+
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
       await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'false');
@@ -336,13 +456,13 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         token,
         isAuthenticated: true,
         isGuest: false,
+        sessionExpired: false,
         hasSeenOnboarding: true,
         isLoading: false,
         savedProfiles: updatedProfiles,
       });
 
       connectSocket(token);
-      notificationService.registerTokenWithBackend().catch(() => {});
       return true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Registration failed';
@@ -352,7 +472,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
   },
 
   logout: async () => {
-    disconnectSocket();
+    await clearUserSessionData({ unregisterFcm: true });
     GoogleSignInService.signOut().catch(() => {});
     const currentUser = _get().user;
     let profiles = _get().savedProfiles;
@@ -387,7 +507,6 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         AsyncStorage.removeItem(STORAGE_KEYS.USER),
         AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
         AsyncStorage.removeItem(STORAGE_KEYS.IS_GUEST),
-        AsyncStorage.removeItem('@safora_custom_emergency_contacts'),
       ]);
     } catch {
       // Cleanup fallback
@@ -398,6 +517,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       token: null,
       isAuthenticated: false,
       isGuest: false,
+      sessionExpired: false,
       error: null,
       savedProfiles: profiles,
     });
@@ -492,16 +612,48 @@ setUnauthorizedHandler(() => {
   if (state.isGuest) {
     return;
   }
+
+  const hasActiveEmergencyOrWalk =
+    AudioRecorderService.isCurrentlyRecording() ||
+    useJourneyStore.getState().isActive;
   const wasLoggedIn = state.isAuthenticated && !state.isGuest;
-  disconnectSocket();
+  const now = Date.now();
+
+  if (hasActiveEmergencyOrWalk) {
+    // Never interrupt an active SOS recording or Safe Walk on 401.
+    // Clear only the revoked token and keep user/UI/offline queue/contacts alive.
+    AsyncStorage.removeItem(STORAGE_KEYS.TOKEN).catch(() => {});
+    useAuthStore.setState({
+      token: null,
+      sessionExpired: true,
+    });
+
+    if (wasLoggedIn && now - lastSessionExpiredAlert > 15000) {
+      lastSessionExpiredAlert = now;
+      Alert.alert(
+        'Session Expired',
+        'Your security session expired while an active safety session is running. Your active Safe Walk / SOS recording continues uninterrupted — please sign in again once you are safe.',
+        [{ text: 'OK' }],
+      );
+    }
+    return;
+  }
+
+  clearUserSessionData({ preservePendingReports: true }).catch(() => {});
+  Promise.all([
+    AsyncStorage.removeItem(STORAGE_KEYS.USER),
+    AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
+    AsyncStorage.removeItem(STORAGE_KEYS.IS_GUEST),
+  ]).catch(() => {});
+
   useAuthStore.setState({
     user: null,
     token: null,
     isAuthenticated: false,
     isGuest: false,
+    sessionExpired: false,
   });
 
-  const now = Date.now();
   if (wasLoggedIn && now - lastSessionExpiredAlert > 15000) {
     lastSessionExpiredAlert = now;
     Alert.alert(

@@ -23,6 +23,9 @@ export const GuardianSosLiveModal: React.FC = () => {
     guardianSosService.getState(),
   );
   const [minimized, setMinimized] = useState(false);
+  const minimizedRef = useRef(false);
+  minimizedRef.current = minimized;
+  const lastEmergencyIdRef = useRef<string | number | null>(null);
 
   // Soundwave animation
   const waveAnim1 = useRef(new Animated.Value(0.3)).current;
@@ -37,9 +40,14 @@ export const GuardianSosLiveModal: React.FC = () => {
     guardianSosService.initialize();
     const unsub = guardianSosService.subscribe(newState => {
       setState({ ...newState });
-      if (newState.activeEmergency && minimized) {
-        // Expand if new emergency comes in
-        setMinimized(false);
+      const nextId = newState.activeEmergency?.alertId ?? null;
+      if (nextId && String(nextId) !== String(lastEmergencyIdRef.current)) {
+        lastEmergencyIdRef.current = nextId;
+        if (minimizedRef.current) {
+          setMinimized(false);
+        }
+      } else if (!nextId) {
+        lastEmergencyIdRef.current = null;
       }
     });
 
@@ -50,8 +58,9 @@ export const GuardianSosLiveModal: React.FC = () => {
 
   // Beacon pulse animation
   useEffect(() => {
+    let loop: Animated.CompositeAnimation | null = null;
     if (state.activeEmergency) {
-      Animated.loop(
+      loop = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
             toValue: 1.25,
@@ -64,8 +73,14 @@ export const GuardianSosLiveModal: React.FC = () => {
             useNativeDriver: true,
           }),
         ]),
-      ).start();
+      );
+      loop.start();
+    } else {
+      pulseAnim.setValue(1);
     }
+    return () => {
+      loop?.stop();
+    };
   }, [state.activeEmergency, pulseAnim]);
 
   // Audio wave animation when chunk or master is playing
@@ -246,7 +261,7 @@ export const GuardianSosLiveModal: React.FC = () => {
               </Text>
               <Text style={styles.wardStatus}>
                 Needs immediate assistance &bull;{' '}
-                {activeEmergency.batteryPercentage !== undefined
+                {activeEmergency.batteryPercentage != null
                   ? `${activeEmergency.batteryPercentage}% Battery`
                   : 'Safety Signal Active'}
               </Text>

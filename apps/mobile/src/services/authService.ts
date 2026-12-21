@@ -6,6 +6,18 @@ export interface AuthResponseData {
   user: User;
 }
 
+function extractAuthPayload(
+  body: any,
+  fallbackMessage: string,
+): { user: User; token: string } {
+  const user = body?.user || body?.data?.user;
+  const token = body?.token || body?.data?.token;
+  if (!user || !token || typeof token !== 'string') {
+    throw new Error(fallbackMessage);
+  }
+  return { user, token };
+}
+
 export class AuthService {
   static async login(
     email: string,
@@ -13,12 +25,12 @@ export class AuthService {
   ): Promise<{ user: User; token: string }> {
     try {
       const response = await apiClient.post<
-        ApiResponse<AuthResponseData> & { token: string; user: User }
+        ApiResponse<AuthResponseData> & { token?: string; user?: User }
       >('/auth/login', { email, password });
-      return {
-        user: response.data.user,
-        token: response.data.token,
-      };
+      return extractAuthPayload(
+        response.data,
+        'Login failed: invalid response from server.',
+      );
     } catch (err: any) {
       const message =
         err?.response?.data?.message ||
@@ -33,12 +45,12 @@ export class AuthService {
   ): Promise<{ user: User; token: string }> {
     try {
       const response = await apiClient.post<
-        ApiResponse<AuthResponseData> & { token: string; user: User }
+        ApiResponse<AuthResponseData> & { token?: string; user?: User }
       >('/auth/google', { idToken });
-      return {
-        user: response.data.user,
-        token: response.data.token,
-      };
+      return extractAuthPayload(
+        response.data,
+        'Google login failed: invalid response from server.',
+      );
     } catch (err: any) {
       const message =
         err?.response?.data?.message ||
@@ -56,12 +68,12 @@ export class AuthService {
   ): Promise<{ user: User; token: string }> {
     try {
       const response = await apiClient.post<
-        ApiResponse<AuthResponseData> & { token: string; user: User }
+        ApiResponse<AuthResponseData> & { token?: string; user?: User }
       >('/auth/register', { name, email, phone, password });
-      return {
-        user: response.data.user,
-        token: response.data.token,
-      };
+      return extractAuthPayload(
+        response.data,
+        'Registration failed: invalid response from server.',
+      );
     } catch (err: any) {
       const message =
         err?.response?.data?.message ||
@@ -109,18 +121,26 @@ export class AuthService {
   static async changePassword(
     oldPassword: string,
     newPassword: string,
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; token?: string }> {
     try {
       const response = await apiClient.post<{
         success: boolean;
         message: string;
+        token?: string;
+        data?: { token?: string };
       }>('/auth/change-password', {
         oldPassword,
         newPassword,
         old_password: oldPassword,
         new_password: newPassword,
       });
-      return response.data;
+      const token = response.data?.token || response.data?.data?.token;
+      return {
+        success: Boolean(response.data?.success),
+        message: response.data?.message || 'Password updated.',
+        token:
+          typeof token === 'string' && token.length > 0 ? token : undefined,
+      };
     } catch (err: any) {
       const message =
         err?.response?.data?.message ||

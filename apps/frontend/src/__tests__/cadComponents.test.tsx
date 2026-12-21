@@ -14,6 +14,17 @@ vi.mock('../context/SocketContext', () => ({
   }),
 }));
 
+vi.mock('../context/AuthContext', () => ({
+  useAuth: () => ({
+    user: { id: 1, name: 'Test Admin', email: 'admin@test.local', role: 'admin' },
+    token: 'test-token',
+    isAuthenticated: true,
+    isLoading: false,
+    login: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
+
 describe('Admin CAD Command Center Components', () => {
   describe('CommandPalette', () => {
     it('does not render when isOpen is false', () => {

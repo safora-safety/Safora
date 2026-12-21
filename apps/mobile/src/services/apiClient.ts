@@ -32,6 +32,13 @@ apiClient.interceptors.request.use(async config => {
     ) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    if (
+      typeof FormData !== 'undefined' &&
+      config.data instanceof FormData &&
+      config.headers
+    ) {
+      delete config.headers['Content-Type'];
+    }
   } catch {
     // Continue without token
   }
@@ -55,17 +62,21 @@ apiClient.interceptors.response.use(
       }
 
       const url = error.config?.url || '';
+      const skipAuthLogout =
+        Boolean((error.config as any)?.skipAuthLogout) ||
+        Boolean(error.config?.headers?.['X-Skip-Auth-Logout']) ||
+        Boolean(error.config?.headers?.['x-skip-auth-logout']);
       const isAuthEndpoint =
-        url.includes('/auth/login') || url.includes('/auth/register');
+        url.includes('/auth/login') ||
+        url.includes('/auth/register') ||
+        url.includes('/auth/google') ||
+        url.includes('/auth/change-password') ||
+        url.includes('/users/fcm-token');
 
-      if (!isAuthEndpoint && !isHandling401) {
+      if (!skipAuthLogout && !isAuthEndpoint && !isHandling401) {
         isHandling401 = true;
         try {
-          await Promise.all([
-            AsyncStorage.removeItem('@safora_user'),
-            AsyncStorage.removeItem('@safora_token'),
-            AsyncStorage.removeItem('@safora_is_guest'),
-          ]);
+          await AsyncStorage.removeItem('@safora_token');
         } catch {
           // Fallback
         }

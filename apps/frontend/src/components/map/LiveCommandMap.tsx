@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, useMap } from 'react-leaflet';
 import { HazardReport } from '@safora/shared-types';
 import { HazardMarker } from './HazardMarker';
 import { SosBeacon } from './SosBeacon';
-import { Maximize2, Layers } from 'lucide-react';
+import { Layers } from 'lucide-react';
 
 interface LiveCommandMapProps {
   hazards?: HazardReport[];
@@ -14,12 +14,14 @@ interface LiveCommandMapProps {
   onSelectSos?: (sos: any) => void;
 }
 
-// Controller to smoothly pan to center on coordinate updates
-function MapCenterController({ center }: { center: [number, number] }) {
+// Controller to smoothly pan to center on coordinate updates (only when numeric values change)
+function MapCenterController({ lat, lng }: { lat: number; lng: number }) {
   const map = useMap();
   React.useEffect(() => {
-    map.setView(center, map.getZoom());
-  }, [center, map]);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      map.setView([lat, lng], map.getZoom());
+    }
+  }, [lat, lng, map]);
   return null;
 }
 
@@ -80,7 +82,7 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
         className="w-full h-full"
         style={{ minHeight: '340px', background: '#070A11' }}
       >
-        <MapCenterController center={center} />
+        <MapCenterController lat={center[0]} lng={center[1]} />
         <TileLayer
           key={tileMode}
           attribution={tileConfigs[tileMode].attribution}
@@ -93,28 +95,44 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
         />
 
         {/* Hazard Incident Pins */}
-        {hazards.map((hazard) => (
-          <HazardMarker
-            key={`hazard-${hazard.id}`}
-            report={hazard}
-            onInspectPhoto={onInspectPhoto}
-          />
-        ))}
+        {hazards
+          .filter(
+            (hazard) =>
+              Number.isFinite(Number(hazard.latitude)) &&
+              Number.isFinite(Number(hazard.longitude))
+          )
+          .map((hazard) => (
+            <HazardMarker
+              key={`hazard-${hazard.id}`}
+              report={{
+                ...hazard,
+                latitude: Number(hazard.latitude),
+                longitude: Number(hazard.longitude),
+              }}
+              onInspectPhoto={onInspectPhoto}
+            />
+          ))}
 
         {/* Emergency SOS Pulsing Beacons */}
-        {sosAlerts.map((sos) => (
-          <SosBeacon
-            key={`sos-${sos.id || sos.alertId}`}
-            id={sos.id || sos.alertId}
-            latitude={Number(sos.latitude)}
-            longitude={Number(sos.longitude)}
-            userName={sos.senderName || sos.userName || 'Emergency Alert'}
-            batteryPercentage={sos.batteryPercentage}
-            audioUrl={sos.audioUrl}
-            createdAt={sos.createdAt || sos.timestamp}
-            onSelect={() => onSelectSos && onSelectSos(sos)}
-          />
-        ))}
+        {sosAlerts
+          .filter(
+            (sos) =>
+              Number.isFinite(Number(sos.latitude)) &&
+              Number.isFinite(Number(sos.longitude))
+          )
+          .map((sos) => (
+            <SosBeacon
+              key={`sos-${sos.id || sos.alertId}`}
+              id={sos.id || sos.alertId}
+              latitude={Number(sos.latitude)}
+              longitude={Number(sos.longitude)}
+              userName={sos.senderName || sos.userName || 'Emergency Alert'}
+              batteryPercentage={sos.batteryPercentage}
+              audioUrl={sos.audioUrl}
+              createdAt={sos.createdAt || sos.timestamp}
+              onSelect={() => onSelectSos && onSelectSos(sos)}
+            />
+          ))}
       </MapContainer>
 
       {/* Floating Tactical Layer Selector Controls */}

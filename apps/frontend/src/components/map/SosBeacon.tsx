@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 
@@ -22,9 +22,11 @@ export const SosBeacon: React.FC<SosBeaconProps> = ({
   createdAt,
   onSelect,
 }) => {
-  const customIcon = L.divIcon({
-    className: 'custom-sos-beacon',
-    html: `
+  const customIcon = useMemo(
+    () =>
+      L.divIcon({
+        className: 'custom-sos-beacon',
+        html: `
       <div style="position: relative; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;">
         <span style="
           position: absolute;
@@ -45,10 +47,14 @@ export const SosBeacon: React.FC<SosBeaconProps> = ({
         "></span>
       </div>
     `,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
-    popupAnchor: [0, -18],
-  });
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
+        popupAnchor: [0, -18],
+      }),
+    []
+  );
+
+  const hasCoords = Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude));
 
   return (
     <Marker position={[latitude, longitude]} icon={customIcon}>
@@ -65,9 +71,12 @@ export const SosBeacon: React.FC<SosBeaconProps> = ({
 
           <div className="text-xs text-gray-300 space-y-1">
             <div>
-              GPS: <span className="font-mono text-gray-200">{latitude.toFixed(5)}, {longitude.toFixed(5)}</span>
+              GPS:{' '}
+              <span className="font-mono text-gray-200">
+                {hasCoords ? `${Number(latitude).toFixed(5)}, ${Number(longitude).toFixed(5)}` : 'N/A'}
+              </span>
             </div>
-            {batteryPercentage !== undefined && (
+            {batteryPercentage != null && (
               <div>
                 Battery Telemetry: <span className="font-mono font-bold text-amber-400">{batteryPercentage}%</span>
               </div>

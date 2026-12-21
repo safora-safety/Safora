@@ -44,7 +44,7 @@ export class FakeCallService {
       if (Platform.OS === 'android' && SafeWalkService?.playFakeCall) {
         return await SafeWalkService.playFakeCall(language, isSpeaker);
       }
-      return true;
+      return false;
     } catch (err) {
       console.warn('[FakeCallService] Failed to play fake call audio:', err);
       return false;
@@ -59,7 +59,7 @@ export class FakeCallService {
       if (Platform.OS === 'android' && SafeWalkService?.stopFakeCall) {
         return await SafeWalkService.stopFakeCall();
       }
-      return true;
+      return false;
     } catch {
       return false;
     }

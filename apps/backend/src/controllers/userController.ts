@@ -2,6 +2,34 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middleware/auth";
 import { UserRepository } from "../repositories/userRepository";
 import { UserModel } from "../models/User";
+import { WatchdogService } from "../services/watchdogService";
+import { JourneyService } from "../services/journeyService";
+import { disconnectUserSockets } from "../sockets/journeySocket";
+import { db } from "../config/database";
+
+function parsePositiveIntId(raw: unknown): number | null {
+  if (typeof raw !== "string" && typeof raw !== "number") return null;
+  if (typeof raw === "string" && !/^\d+$/.test(raw.trim())) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+async function cleanupUserActiveState(userId: number): Promise<void> {
+  try {
+    const activeRes = await db.query(
+      `SELECT id FROM journeys WHERE user_id = $1 AND status IN ('active', 'deviated');`,
+      [userId],
+    );
+    for (const row of activeRes.rows) {
+      const journeyId = Number(row.id);
+      JourneyService.clearDeviationSnooze(journeyId);
+      WatchdogService.unregisterJourney(journeyId);
+    }
+  } catch (err) {
+    console.warn("[WARN] Failed to unregister user active journeys:", err);
+  }
+  disconnectUserSockets(userId);
+}
 
 export async function listUsers(
   req: AuthenticatedRequest,
@@ -10,11 +38,12 @@ export async function listUsers(
   try {
     const search = req.query.search ? String(req.query.search) : undefined;
     const role = req.query.role ? String(req.query.role) : undefined;
-    const page = Math.max(1, parseInt(String(req.query.page || "1"), 10));
-    const limit = Math.min(
-      100,
-      Math.max(1, parseInt(String(req.query.limit || "50"), 10)),
-    );
+    const rawPage = parseInt(String(req.query.page || "1"), 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const rawLimit = parseInt(String(req.query.limit || "50"), 10);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(100, Math.max(1, rawLimit))
+      : 50;
     const offset = (page - 1) * limit;
 
     const [rows, total] = await Promise.all([
@@ -40,11 +69,10 @@ export async function listUsers(
       },
     });
   } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
+    console.error("[UserController.listUsers]:", err);
     res.status(500).json({
       success: false,
       message: "Failed to fetch users",
-      error: errorMsg,
     });
   }
 }
@@ -71,11 +99,10 @@ export async function getUserStats(
       },
     });
   } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
+    console.error("[UserController.getUserStats]:", err);
     res.status(500).json({
       success: false,
       message: "Failed to fetch user stats",
-      error: errorMsg,
     });
   }
 }
@@ -85,8 +112,15 @@ export async function updateUserRole(
   res: Response,
 ): Promise<void> {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const { role } = req.body;
+    const rawId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const id = parsePositiveIntId(rawId);
+    if (!id) {
+      res.status(400).json({ success: false, message: "Invalid user ID" });
+      return;
+    }
+    const { role } = req.body || {};
 
     if (!role || !["user", "moderator", "admin"].includes(role)) {
       res.status(400).json({
@@ -110,6 +144,12 @@ export async function updateUserRole(
       return;
     }
 
+    // Disconnect active sockets so role downgrades take effect immediately
+    // (staff room membership is assigned at handshake time).
+    if (role === "user") {
+      disconnectUserSockets(id);
+    }
+
     res.status(200).json({
       success: true,
       message: `User role updated to ${role}`,
@@ -129,8 +169,15 @@ export async function updateUserStatus(
   res: Response,
 ): Promise<void> {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const { isActive } = req.body;
+    const rawId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const id = parsePositiveIntId(rawId);
+    if (!id) {
+      res.status(400).json({ success: false, message: "Invalid user ID" });
+      return;
+    }
+    const { isActive } = req.body || {};
 
     if (typeof isActive !== "boolean") {
       res
@@ -151,6 +198,10 @@ export async function updateUserStatus(
     if (!updated) {
       res.status(404).json({ success: false, message: "User not found" });
       return;
+    }
+
+    if (!isActive) {
+      await cleanupUserActiveState(id);
     }
 
     res.status(200).json({
@@ -176,11 +227,12 @@ export async function updateFcmToken(
       res.status(401).json({ success: false, message: "Unauthorized" });
       return;
     }
-    const { token } = req.body;
-    if (token !== null && typeof token !== "string") {
-      res
-        .status(400)
-        .json({ success: false, message: "token must be a string or null" });
+    const { token } = req.body || {};
+    if (token !== null && (typeof token !== "string" || token.length > 4096)) {
+      res.status(400).json({
+        success: false,
+        message: "token must be a string up to 4096 characters or null",
+      });
       return;
     }
 
@@ -211,6 +263,20 @@ export async function deleteMyAccount(
     }
 
     const userId = req.user.id;
+    let activeJourneyIds: number[] = [];
+    try {
+      const activeRes = await db.query(
+        `SELECT id FROM journeys WHERE user_id = $1 AND status IN ('active', 'deviated');`,
+        [userId],
+      );
+      activeJourneyIds = activeRes.rows.map((r: any) => Number(r.id));
+    } catch (err) {
+      console.warn(
+        "[WARN] Failed to snapshot active journeys before delete:",
+        err,
+      );
+    }
+
     const deleted = await UserRepository.deleteUser(userId);
     if (!deleted) {
       res
@@ -218,6 +284,12 @@ export async function deleteMyAccount(
         .json({ success: false, message: "User account not found" });
       return;
     }
+
+    for (const jId of activeJourneyIds) {
+      JourneyService.clearDeviationSnooze(jId);
+      WatchdogService.unregisterJourney(jId);
+    }
+    disconnectUserSockets(userId);
 
     res.status(200).json({
       success: true,

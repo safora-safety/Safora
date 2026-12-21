@@ -9,7 +9,7 @@ This guide takes a new developer from a clean machine to a running backend, admi
 | Node.js | 22.11 or later | `node --version` |
 | npm | Bundled with Node | The repository is an npm workspace monorepo |
 | PostgreSQL | 15 or later with the **PostGIS** extension | A free Neon project is sufficient |
-| Android SDK | Platform 34 or 35 | Install through Android Studio |
+| Android SDK | compileSdk 37 / targetSdk 36 (Android 16) | Install through Android Studio |
 | Android NDK | 27.1.12297006 | Required by React Native 0.87 |
 | JDK | OpenJDK 17 | `java -version` |
 | Android device or emulator | Android 10 or later | Use a physical device for location, audio and battery tests |

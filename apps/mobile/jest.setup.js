@@ -115,6 +115,7 @@ jest.mock('react-native-maps', () => {
 // Mock Safe Area Context
 jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
+  const { View } = require('react-native');
   const inset = { top: 0, right: 0, bottom: 0, left: 0 };
   const frame = { x: 0, y: 0, width: 390, height: 844 };
   const SafeAreaInsetsContext = React.createContext(inset);
@@ -122,6 +123,7 @@ jest.mock('react-native-safe-area-context', () => {
   return {
     SafeAreaProvider: ({ children }) => children,
     SafeAreaConsumer: ({ children }) => children(inset),
+    SafeAreaView: ({ children, ...props }) => <View {...props}>{children}</View>,
     SafeAreaInsetsContext,
     SafeAreaFrameContext,
     useSafeAreaInsets: () => inset,

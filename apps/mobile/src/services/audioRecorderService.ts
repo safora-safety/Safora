@@ -16,7 +16,9 @@ import {
 } from './socketService';
 
 let isRecording = false;
+let isStarting = false;
 let isNativeAudioActive = false;
+let pipelineGeneration = 0;
 let currentPipelineAlertId: string | number | null = null;
 let pipelineIntervalTimer: any = null;
 let appStateSubscription: any = null;
@@ -24,10 +26,12 @@ let chunkSubscription: any = null;
 let masterCompletionSubscription: any = null;
 let failureSubscription: any = null;
 const pendingChunkBuffer: any[] = [];
+const MAX_PENDING_CHUNK_BUFFER = 60;
 let pendingMasterUpload: { alertId: string | number; filePath: string } | null =
   null;
 
 const TOTAL_DURATION_SEC = 30;
+// Reserved for future interrupted-evidence recovery persistence
 const PENDING_SOS_AUDIO_KEY = '@safora_pending_sos_audio';
 const MIC_PERMISSION_PROMPTED_KEY = '@safora_mic_permission_prompted';
 
@@ -114,24 +118,33 @@ export class AudioRecorderService {
     alertId?: string | number,
     totalSeconds = TOTAL_DURATION_SEC,
   ): Promise<boolean> {
+    if (isStarting) {
+      return false;
+    }
+    isStarting = true;
+    const myGen = ++pipelineGeneration;
     try {
       let hasPermission = await this.isPermissionGranted();
+      if (myGen !== pipelineGeneration) return false;
       if (!hasPermission) {
         console.log(
           '[AudioRecorder] Microphone permission not yet granted, prompting user...',
         );
         hasPermission = await this.requestPermission();
       }
-      if (!hasPermission) {
-        console.warn(
-          '[AudioRecorder] Microphone permission missing or denied, skipping audio recording',
-        );
+      if (!hasPermission || myGen !== pipelineGeneration) {
+        if (!hasPermission) {
+          console.warn(
+            '[AudioRecorder] Microphone permission missing or denied, skipping audio recording',
+          );
+        }
         return false;
       }
 
       // Stop any previously running session safely
-      if (isRecording) {
-        await this.stopSilent();
+      if (isRecording || chunkSubscription || masterCompletionSubscription) {
+        await this.stopSilent(false);
+        if (myGen !== pipelineGeneration) return false;
       }
 
       // Pre-warm Socket.IO connection in background (non-blocking)
@@ -148,6 +161,7 @@ export class AudioRecorderService {
       chunkSubscription = DeviceEventEmitter.addListener(
         'onSosAudioChunk',
         (chunk: any) => {
+          if (myGen !== pipelineGeneration) return;
           if (chunk && chunk.data) {
             const resolvedId =
               chunk.alertId &&
@@ -172,6 +186,9 @@ export class AudioRecorderService {
               console.log(
                 `[AudioRecorder] Buffering live audio slice #${chunk.seq} while alert ID resolves...`,
               );
+              if (pendingChunkBuffer.length >= MAX_PENDING_CHUNK_BUFFER) {
+                pendingChunkBuffer.shift();
+              }
               pendingChunkBuffer.push(chunk);
             }
           }
@@ -187,6 +204,7 @@ export class AudioRecorderService {
           success,
           bytesRecorded,
         }: any) => {
+          if (myGen !== pipelineGeneration) return;
           const targetAlertId =
             finishedAlertId &&
             finishedAlertId !== 'emergency' &&
@@ -208,14 +226,16 @@ export class AudioRecorderService {
                 targetAlertId,
                 filePath,
               );
-              AudioRecorderService.cleanupPipeline();
+              if (myGen === pipelineGeneration) {
+                AudioRecorderService.cleanupPipeline();
+              }
             } else {
               console.log(
                 `[AudioRecorder] Master audio ready (${filePath}) but alert ID still pending. Stashing upload for when setAlertId resolves.`,
               );
               pendingMasterUpload = { alertId: '', filePath };
             }
-          } else {
+          } else if (myGen === pipelineGeneration) {
             AudioRecorderService.cleanupPipeline();
           }
         },
@@ -225,12 +245,19 @@ export class AudioRecorderService {
       failureSubscription = DeviceEventEmitter.addListener(
         'onSosAudioFailed',
         async ({ alertId: failedAlertId, error }: any) => {
+          if (myGen !== pipelineGeneration) return;
           console.warn(
             `[AudioRecorder] Native AudioRecord unavailable (${error}) for alert ${failedAlertId}. Activating fallback Sound.startRecorder()`,
           );
           isNativeAudioActive = false;
           try {
             await Sound.startRecorder();
+            if (myGen !== pipelineGeneration) {
+              try {
+                await Sound.stopRecorder();
+              } catch {}
+              return;
+            }
             isRecording = true;
           } catch (fallbackErr) {
             console.error(
@@ -271,6 +298,7 @@ export class AudioRecorderService {
             currentPipelineAlertId || alertId || 'sos_emergency',
           );
           const token = await AsyncStorage.getItem('@safora_token');
+          if (myGen !== pipelineGeneration) return false;
           if (
             token &&
             NativeModules.SafeWalkService?.startEmergencyAudioWithToken
@@ -282,23 +310,38 @@ export class AudioRecorderService {
           } else {
             await NativeModules.SafeWalkService.startEmergencyAudio(nativeId);
           }
+          if (myGen !== pipelineGeneration) {
+            NativeModules.SafeWalkService?.stopEmergencyAudio?.().catch?.(
+              () => {},
+            );
+            return false;
+          }
           isNativeAudioActive = true;
           isRecording = true;
           console.log(
             `[AudioRecorder] Dual-sink native audio started for alert ${nativeId}`,
           );
         } catch (nativeErr) {
+          if (myGen !== pipelineGeneration) return false;
           console.warn(
             '[AudioRecorder] Native recorder error, falling back to NitroSound:',
             nativeErr,
           );
           await Sound.startRecorder();
+          if (myGen !== pipelineGeneration) {
+            Sound.stopRecorder().catch(() => {});
+            return false;
+          }
           isNativeAudioActive = false;
           isRecording = true;
         }
       } else {
         // Fallback for non-Android / emulator
         await Sound.startRecorder();
+        if (myGen !== pipelineGeneration) {
+          Sound.stopRecorder().catch(() => {});
+          return false;
+        }
         isNativeAudioActive = false;
         isRecording = true;
       }
@@ -309,7 +352,7 @@ export class AudioRecorderService {
         : (totalSeconds + 1) * 1000;
 
       pipelineIntervalTimer = setTimeout(async () => {
-        if (isRecording) {
+        if (myGen === pipelineGeneration && isRecording) {
           console.log(
             `[AudioRecorder] Fallback timer triggered after ${totalSeconds}s`,
           );
@@ -320,9 +363,13 @@ export class AudioRecorderService {
       return true;
     } catch (err) {
       console.warn('[AudioRecorder] Failed to start audio recording:', err);
-      isRecording = false;
-      this.cleanupPipeline();
+      if (myGen === pipelineGeneration) {
+        isRecording = false;
+        this.cleanupPipeline();
+      }
       return false;
+    } finally {
+      isStarting = false;
     }
   }
 
@@ -382,13 +429,16 @@ export class AudioRecorderService {
     // Flush pending master upload if recording finished before alert ID arrived
     if (pendingMasterUpload && pendingMasterUpload.filePath) {
       const { filePath } = pendingMasterUpload;
+      const myGen = pipelineGeneration;
       pendingMasterUpload = null;
       console.log(
         `[AudioRecorder] Alert ID now known (${alertId}). Uploading pending master audio: ${filePath}`,
       );
       AudioRecorderService.uploadAndAttachMaster(alertId, filePath).finally(
         () => {
-          AudioRecorderService.cleanupPipeline();
+          if (myGen === pipelineGeneration) {
+            AudioRecorderService.cleanupPipeline();
+          }
         },
       );
     }
@@ -445,9 +495,11 @@ export class AudioRecorderService {
     const targetAlert = alertId || currentPipelineAlertId;
 
     if (!isRecording) {
+      this.cleanupPipeline();
       return null;
     }
 
+    const myGen = pipelineGeneration;
     try {
       if (
         isNativeAudioActive &&
@@ -463,7 +515,9 @@ export class AudioRecorderService {
 
       isRecording = false;
       const uri = await Sound.stopRecorder();
-      this.cleanupPipeline();
+      if (myGen === pipelineGeneration) {
+        this.cleanupPipeline();
+      }
       if (!uri) return null;
 
       if (targetAlert) {
@@ -475,7 +529,9 @@ export class AudioRecorderService {
         '[AudioRecorder] Failed to stop & upload audio evidence:',
         err,
       );
-      this.cleanupPipeline();
+      if (myGen === pipelineGeneration) {
+        this.cleanupPipeline();
+      }
       return null;
     }
   }
@@ -483,22 +539,25 @@ export class AudioRecorderService {
   /**
    * Stop recording silently without uploading (for aborts/cancellations)
    */
-  static async stopSilent(): Promise<void> {
-    if (!isRecording) {
-      return;
+  static async stopSilent(bumpGeneration = true): Promise<void> {
+    if (bumpGeneration) {
+      pipelineGeneration++;
     }
+    const wasRecording = isRecording;
+    isRecording = false;
 
     try {
-      isRecording = false;
-      if (
-        isNativeAudioActive &&
-        NativeModules.SafeWalkService?.stopEmergencyAudio
-      ) {
-        await NativeModules.SafeWalkService.stopEmergencyAudio().catch(
-          () => {},
-        );
-      } else {
-        await Sound.stopRecorder().catch(() => {});
+      if (wasRecording) {
+        if (
+          isNativeAudioActive &&
+          NativeModules.SafeWalkService?.stopEmergencyAudio
+        ) {
+          await NativeModules.SafeWalkService.stopEmergencyAudio().catch(
+            () => {},
+          );
+        } else {
+          await Sound.stopRecorder().catch(() => {});
+        }
       }
     } catch {
       // Ignore

@@ -67,16 +67,12 @@ export class SosService {
    * Fetch user's registered emergency trusted contacts
    */
   static async getContacts(): Promise<TrustedContact[]> {
-    try {
-      const res = await apiClient.get<
-        ApiResponse<{ contacts: TrustedContact[] }> & {
-          contacts: TrustedContact[];
-        }
-      >('/sos/contacts');
-      return res.data.contacts || (res.data as any).data?.contacts || [];
-    } catch {
-      return [];
-    }
+    const res = await apiClient.get<
+      ApiResponse<{ contacts: TrustedContact[] }> & {
+        contacts: TrustedContact[];
+      }
+    >('/sos/contacts');
+    return res.data.contacts || (res.data as any).data?.contacts || [];
   }
 
   /**
@@ -128,7 +124,7 @@ export class SosService {
    */
   static async checkGuardian(
     email: string,
-  ): Promise<{ exists: boolean; name?: string }> {
+  ): Promise<{ exists: boolean; name?: string; error?: boolean }> {
     try {
       const res = await apiClient.get<{
         success: boolean;
@@ -140,7 +136,7 @@ export class SosService {
         name: res.data.name,
       };
     } catch {
-      return { exists: false };
+      return { exists: false, error: true };
     }
   }
 
@@ -223,11 +219,7 @@ export class SosService {
       success: boolean;
       audioUrl: string;
       publicId: string;
-    }>('/sos/upload-audio', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    }>('/sos/upload-audio', formData);
 
     return { audioUrl: res.data.audioUrl };
   }

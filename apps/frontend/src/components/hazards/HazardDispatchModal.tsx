@@ -142,12 +142,19 @@ export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition((pos) => {
+              if (!navigator.geolocation) {
+                window.alert('Geolocation is not supported by your browser.');
+                return;
+              }
+              navigator.geolocation.getCurrentPosition(
+                (pos) => {
                   onChangeLatitude(pos.coords.latitude.toFixed(6));
                   onChangeLongitude(pos.coords.longitude.toFixed(6));
-                });
-              }
+                },
+                (err) => {
+                  window.alert(`Unable to retrieve your location: ${err.message || 'Permission denied.'}`);
+                }
+              );
             }}
             className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[10px] text-emerald-300 font-mono border border-white/5 flex items-center gap-1"
           >

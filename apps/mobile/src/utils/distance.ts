@@ -20,7 +20,8 @@ export function calculateDistanceMeters(
       Math.cos(phi2) *
       Math.sin(deltaLambda / 2) *
       Math.sin(deltaLambda / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const c =
+    2 * Math.atan2(Math.sqrt(Math.max(0, a)), Math.sqrt(Math.max(0, 1 - a)));
 
   return Math.round(R * c);
 }

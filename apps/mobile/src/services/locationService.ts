@@ -1,16 +1,19 @@
 import { PermissionsAndroid, Platform } from 'react-native';
 import Geolocation from '@react-native-community/geolocation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Config from 'react-native-config';
 
 export interface LocationCoordinates {
   latitude: number;
   longitude: number;
   accuracy?: number;
+  speed?: number | null;
   areaName: string;
   isLive: boolean;
 }
 
-const MAPTILER_KEY = 'NWS4ts6GlPJ2wfFvWYgJ';
+const MAPTILER_KEY =
+  (Config as any)?.MAPTILER_API_KEY || (Config as any)?.MAPTILER_KEY || '';
 const LAST_KNOWN_LOCATION_KEY = '@safora_last_known_location';
 
 // Default universal fallback
@@ -29,9 +32,15 @@ export async function reverseGeocode(
   latitude: number,
   longitude: number,
 ): Promise<string> {
+  if (!MAPTILER_KEY) {
+    return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(
       `https://api.maptiler.com/geocoding/${longitude},${latitude}.json?key=${MAPTILER_KEY}`,
+      { signal: controller.signal },
     );
     if (!res.ok) return 'Live GPS Location';
     const data = await res.json();
@@ -47,6 +56,8 @@ export async function reverseGeocode(
     return 'Live GPS Location';
   } catch {
     return 'Live GPS Location';
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -89,19 +100,18 @@ const saveLastKnown = async (loc: LocationCoordinates) => {
  * when GPS satellite lock has not yet resolved and AsyncStorage is empty.
  */
 async function fetchCoarseIpCoordinates(): Promise<LocationCoordinates | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2500);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2500);
     const res = await fetch('https://ipapi.co/json/', {
       signal: controller.signal,
     });
-    clearTimeout(timeout);
     if (!res.ok) return null;
     const data = await res.json();
     if (
       data &&
-      typeof data.latitude === 'number' &&
-      typeof data.longitude === 'number'
+      Number.isFinite(data.latitude) &&
+      Number.isFinite(data.longitude)
     ) {
       const area = data.city
         ? `${data.city}, ${data.region || data.country_name}`
@@ -118,6 +128,8 @@ async function fetchCoarseIpCoordinates(): Promise<LocationCoordinates | null> {
     }
   } catch {
     // Silently fall through
+  } finally {
+    clearTimeout(timeout);
   }
   return null;
 }
@@ -127,7 +139,11 @@ const getFallbackCoordinates = async (): Promise<LocationCoordinates> => {
     const cached = await AsyncStorage.getItem(LAST_KNOWN_LOCATION_KEY);
     if (cached) {
       const parsed = JSON.parse(cached);
-      if (parsed && typeof parsed.latitude === 'number') {
+      if (
+        parsed &&
+        Number.isFinite(parsed.latitude) &&
+        Number.isFinite(parsed.longitude)
+      ) {
         return { ...parsed, isLive: false };
       }
     }
@@ -151,9 +167,18 @@ const getFallbackCoordinates = async (): Promise<LocationCoordinates> => {
  * 5. Falls back to persistent cache or IP geolocation before default coordinates.
  */
 export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
-  await requestLocationPermission();
+  const granted = await requestLocationPermission();
+  if (!granted) {
+    return getFallbackCoordinates();
+  }
 
-  return new Promise(async resolve => {
+  let highAccuracy = true;
+  try {
+    const pref = await AsyncStorage.getItem('@safora_pref_high_accuracy_gps');
+    if (pref === 'false') highAccuracy = false;
+  } catch {}
+
+  return new Promise(resolve => {
     const handleSuccess = async (lat: number, lng: number, acc: number) => {
       const resolvedName = await reverseGeocode(lat, lng);
       const loc: LocationCoordinates = {
@@ -250,7 +275,11 @@ export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
               { enableHighAccuracy: false, timeout: 5000, maximumAge: 30000 },
             );
           },
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 },
+          {
+            enableHighAccuracy: highAccuracy,
+            timeout: 8000,
+            maximumAge: 10000,
+          },
         );
       },
       { enableHighAccuracy: false, timeout: 2000, maximumAge: 30000 },
@@ -269,10 +298,17 @@ export function watchUserLocation(
       const lat = position.coords.latitude;
       const lng = position.coords.longitude;
       const accuracy = Math.round(position.coords.accuracy || 8);
+      const speed =
+        typeof position.coords.speed === 'number' &&
+        Number.isFinite(position.coords.speed) &&
+        position.coords.speed >= 0
+          ? position.coords.speed
+          : null;
       onUpdate({
         latitude: lat,
         longitude: lng,
         accuracy,
+        speed,
         areaName: 'Tracking live...',
         isLive: true,
       });

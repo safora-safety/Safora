@@ -6,11 +6,13 @@ import {
   Modal,
   TouchableOpacity,
   Vibration,
-  SafeAreaView,
   StatusBar,
   Platform,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import {
   FakeCallService,
   FakeCallLanguage,
@@ -49,7 +51,7 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
     FakeCallService.getPreferredLanguage().then(setLanguage);
   }, [visible]);
 
-  // Vibration pattern while ringing
+  // Vibration pattern while ringing (do NOT stop call audio when transitioning incoming -> connected!)
   useEffect(() => {
     if (visible && callState === 'incoming') {
       Vibration.vibrate([500, 1000, 500, 1000], true);
@@ -58,9 +60,20 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
     }
     return () => {
       Vibration.cancel();
-      FakeCallService.stopFakeCallAudio();
     };
   }, [visible, callState]);
+
+  // Stop fake call audio only when modal closes or unmounts
+  useEffect(() => {
+    if (!visible) {
+      Vibration.cancel();
+      FakeCallService.stopFakeCallAudio();
+    }
+    return () => {
+      Vibration.cancel();
+      FakeCallService.stopFakeCallAudio();
+    };
+  }, [visible]);
 
   // Call timer when connected
   useEffect(() => {
@@ -73,15 +86,12 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
     return () => clearInterval(interval);
   }, [visible, callState]);
 
-  // Reset on open/close
+  // Reset on open
   useEffect(() => {
     if (visible) {
       setCallState('incoming');
       setCallSeconds(0);
       setIsMuted(false);
-    } else {
-      Vibration.cancel();
-      FakeCallService.stopFakeCallAudio();
     }
   }, [visible]);
 
@@ -127,6 +137,7 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
       animationType="slide"
       transparent={false}
       statusBarTranslucent
+      onRequestClose={handleDecline}
     >
       <StatusBar barStyle="light-content" />
       <SafeAreaView
@@ -306,9 +317,14 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
                 <Feather
                   name={isMuted ? 'mic-off' : 'mic'}
                   size={22}
-                  color="#FFFFFF"
+                  color={isMuted ? '#0F172A' : '#FFFFFF'}
                 />
-                <Text style={styles.gridBtnLabel}>
+                <Text
+                  style={[
+                    styles.gridBtnLabel,
+                    isMuted && styles.gridBtnLabelActive,
+                  ]}
+                >
                   {isMuted ? 'Muted' : 'Mute'}
                 </Text>
               </TouchableOpacity>
@@ -325,9 +341,14 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
                 <Feather
                   name={isSpeaker ? 'volume-2' : 'volume-1'}
                   size={22}
-                  color="#FFFFFF"
+                  color={isSpeaker ? '#0F172A' : '#FFFFFF'}
                 />
-                <Text style={styles.gridBtnLabel}>
+                <Text
+                  style={[
+                    styles.gridBtnLabel,
+                    isSpeaker && styles.gridBtnLabelActive,
+                  ]}
+                >
                   {isSpeaker ? 'Speaker On' : 'Earpiece'}
                 </Text>
               </TouchableOpacity>
@@ -595,6 +616,10 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     marginTop: 4,
     fontWeight: '600',
+  },
+  gridBtnLabelActive: {
+    color: '#0F172A',
+    fontWeight: '700',
   },
   endCallWrapper: {
     alignItems: 'center',

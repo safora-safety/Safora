@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,11 +6,10 @@ import {
   Modal,
   TouchableOpacity,
   Vibration,
-  SafeAreaView,
   StatusBar,
-  Alert,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { SosService } from '../../services/sosService';
 import { getCurrentCoordinates } from '../../services/locationService';
 import { AudioRecorderService } from '../../services/audioRecorderService';
@@ -32,6 +31,27 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   const [prevVal, setPrevVal] = useState<number | null>(null);
   const [operator, setOperator] = useState<string | null>(null);
   const [clearOnNext, setClearOnNext] = useState(false);
+  const cancelledRef = useRef(false);
+  const duressInFlightRef = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const retryResolveRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    cancelledRef.current = false;
+    return () => {
+      cancelledRef.current = true;
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      if (retryResolveRef.current) {
+        const resolvePending = retryResolveRef.current;
+        retryResolveRef.current = null;
+        resolvePending();
+      }
+    };
+  }, []);
 
   const handleNumber = (digit: string) => {
     if (display === '0' || clearOnNext) {
@@ -63,6 +83,7 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   ): Promise<string | number | undefined> => {
     const delays = [5000, 15000, 30000];
     for (let attempt = 0; attempt < attemptsLeft; attempt++) {
+      if (cancelledRef.current) return undefined;
       try {
         const res = await SosService.triggerSOS({
           latitude: coords.latitude,
@@ -72,10 +93,15 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
           return res.alert.id;
         }
       } catch {
-        if (attempt < attemptsLeft - 1) {
-          await new Promise(resolve =>
-            setTimeout(resolve, delays[attempt] || 10000),
-          );
+        if (attempt < attemptsLeft - 1 && !cancelledRef.current) {
+          await new Promise<void>(resolve => {
+            retryResolveRef.current = resolve;
+            retryTimerRef.current = setTimeout(() => {
+              retryTimerRef.current = null;
+              retryResolveRef.current = null;
+              resolve();
+            }, delays[attempt] || 10000);
+          });
         }
       }
     }
@@ -85,25 +111,42 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   const handleEqual = async () => {
     // Secret Duress Check!
     if (display === duressPin) {
-      // Discreet single micro-pulse to confirm trigger without notifying attacker
-      Vibration.vibrate(100);
       setDisplay('0');
       setPrevVal(null);
       setOperator(null);
+      if (duressInFlightRef.current) {
+        return;
+      }
+      duressInFlightRef.current = true;
+      // Discreet single micro-pulse to confirm trigger without notifying attacker
+      Vibration.vibrate(100);
 
-      // Start silent ambient audio recording
-      AudioRecorderService.startRecording().catch(() => {});
-
+      // Start silent ambient audio ONLY if mic permission is already granted
+      // (NEVER pop a visible SAFORA permission dialog in front of an attacker!)
       // Trigger silent background SOS with retry queue
       (async () => {
         try {
+          let audioStarted = false;
+          try {
+            const hasMicPermission =
+              await AudioRecorderService.isPermissionGranted();
+            if (hasMicPermission && !cancelledRef.current) {
+              audioStarted = await AudioRecorderService.startRecording();
+            }
+          } catch {
+            // Stay completely stealthy
+          }
+
           const coords = await getCurrentCoordinates();
+          if (cancelledRef.current) return;
           const alertId = await dispatchSilentSosWithRetry(coords, 3);
-          if (alertId) {
+          if (alertId && audioStarted && !cancelledRef.current) {
             AudioRecorderService.setAlertId(alertId);
           }
         } catch {
           // Silently fails without suspicious error dialogs
+        } finally {
+          duressInFlightRef.current = false;
         }
       })();
       return;
@@ -140,7 +183,14 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
       {
         label: '±',
         type: 'function',
-        action: () => setDisplay(String(-parseFloat(display))),
+        action: () => {
+          const num = parseFloat(display);
+          if (!Number.isFinite(num) || num === 0) {
+            setDisplay('0');
+          } else {
+            setDisplay(String(-num));
+          }
+        },
       },
       {
         label: '%',
@@ -181,7 +231,12 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   ];
 
   return (
-    <Modal visible={visible} animationType="fade" transparent={false}>
+    <Modal
+      visible={visible}
+      animationType="fade"
+      transparent={false}
+      onRequestClose={onClose}
+    >
       <StatusBar barStyle="light-content" />
       <SafeAreaView style={styles.container}>
         {/* Stealth Header */}

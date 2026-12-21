@@ -24,6 +24,7 @@ import { MedicalNotesCard } from '../components/profile/MedicalNotesCard';
 import { HelplinesSection } from '../components/profile/HelplinesSection';
 import { useTheme } from '../theme/ThemeContext';
 import { SosService } from '../services/sosService';
+import { getCurrentCoordinates } from '../services/locationService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 
 interface Contact {
@@ -37,17 +38,6 @@ interface Contact {
   guardianUserId?: string | number | null;
   isHelpline?: boolean;
 }
-
-const INITIAL_FAMILY_CONTACTS: Contact[] = [
-  {
-    id: 'family-1',
-    name: 'Emergency Guardian (Family)',
-    relationship: 'Parent / Primary Guardian',
-    phone: '+91 98765 43210',
-    email: 'guardian@gmail.com',
-    isHelpline: false,
-  },
-];
 
 const CONTACTS_STORAGE_KEY = '@safora_custom_emergency_contacts';
 
@@ -80,11 +70,14 @@ export const ProfileScreen: React.FC = () => {
 
   const fetchHandshakeData = async () => {
     if (isGuest || !user) return;
+    const expectedUserId = String(user.id);
     try {
       const [reqs, wards] = await Promise.all([
         SosService.getPendingRequests(),
         SosService.getWards(),
       ]);
+      const currentUserId = useAuthStore.getState().user?.id;
+      if (!currentUserId || String(currentUserId) !== expectedUserId) return;
       setPendingRequests(reqs);
       setEscortWards(wards);
     } catch {}
@@ -93,31 +86,52 @@ export const ProfileScreen: React.FC = () => {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
+      if (isGuest || !user) {
+        setUnreadNotifications(0);
+        return;
+      }
+      const expectedUserId = String(user.id);
+      const isSameUser = () => {
+        const currentUserId = useAuthStore.getState().user?.id;
+        return Boolean(
+          currentUserId && String(currentUserId) === expectedUserId,
+        );
+      };
       const notifs = await SosService.getNotifications();
+      if (!isSameUser()) return;
       setUnreadNotifications(notifs.filter(n => !n.isRead).length);
       await fetchHandshakeData();
-      if (!isGuest && user) {
-        const dbContacts = await SosService.getContacts();
-        if (dbContacts.length > 0) {
-          const mapped: Contact[] = dbContacts.map(c => ({
-            id: String(c.id),
-            name: c.name,
-            phone: c.phone,
-            email: c.email,
-            hasSaforaAccount: c.hasSaforaAccount,
-            status: c.status,
-            guardianUserId: c.guardianUserId,
-            relationship: c.relationship || 'Guardian',
-            isHelpline: false,
-          }));
-          setCustomContacts(mapped);
-          await AsyncStorage.setItem(
-            CONTACTS_STORAGE_KEY,
-            JSON.stringify(mapped),
-          );
-        }
+      if (!isSameUser()) return;
+      const dbContacts = await SosService.getContacts();
+      if (!isSameUser()) return;
+      const userOnly = dbContacts.filter(
+        c =>
+          !String(c.id).startsWith('police-') &&
+          !String(c.id).startsWith('ambulance-'),
+      );
+      if (userOnly.length > 0) {
+        const mapped: Contact[] = userOnly.map(c => ({
+          id: String(c.id),
+          name: c.name,
+          phone: c.phone,
+          email: c.email,
+          hasSaforaAccount: c.hasSaforaAccount,
+          status: c.status,
+          guardianUserId: c.guardianUserId,
+          relationship: c.relationship || 'Guardian',
+          isHelpline: false,
+        }));
+        setCustomContacts(mapped);
+        await AsyncStorage.setItem(
+          CONTACTS_STORAGE_KEY,
+          JSON.stringify(mapped),
+        );
+      } else {
+        setCustomContacts([]);
+        await AsyncStorage.removeItem(CONTACTS_STORAGE_KEY);
       }
     } catch {
+      // Preserve cached contacts on network/API failure
     } finally {
       setRefreshing(false);
     }
@@ -126,6 +140,10 @@ export const ProfileScreen: React.FC = () => {
   // Monitor unread safety notifications for bell counter badge
   useEffect(() => {
     const fetchUnread = async () => {
+      if (isGuest || !user) {
+        setUnreadNotifications(0);
+        return;
+      }
       try {
         const notifs = await SosService.getNotifications();
         const unread = notifs.filter(n => !n.isRead).length;
@@ -135,11 +153,19 @@ export const ProfileScreen: React.FC = () => {
     fetchUnread();
     const unsub = navigation.addListener('focus', fetchUnread);
     return unsub;
-  }, [navigation]);
+  }, [navigation, isGuest, user]);
   const [isContactsLoaded, setIsContactsLoaded] = useState(false);
 
   // Load custom contacts from persistent storage and sync from database
   useEffect(() => {
+    let cancelled = false;
+    const expectedUserId = user?.id != null ? String(user.id) : null;
+    const isStale = () => {
+      if (cancelled) return true;
+      const currentUserId = useAuthStore.getState().user?.id;
+      return String(currentUserId ?? '') !== String(expectedUserId ?? '');
+    };
+
     const loadAndSyncContacts = async () => {
       if (isGuest || !user) {
         setCustomContacts([]);
@@ -151,6 +177,7 @@ export const ProfileScreen: React.FC = () => {
 
       try {
         const stored = await AsyncStorage.getItem(CONTACTS_STORAGE_KEY);
+        if (isStale()) return;
         if (stored !== null) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed)) {
@@ -160,16 +187,21 @@ export const ProfileScreen: React.FC = () => {
           setCustomContacts([]);
         }
       } catch {
-        setCustomContacts([]);
+        if (!isStale()) {
+          setCustomContacts([]);
+        }
       } finally {
-        setIsContactsLoaded(true);
+        if (!isStale()) {
+          setIsContactsLoaded(true);
+        }
       }
 
       // If logged in, sync with PostgreSQL database
-      if (!isGuest && user) {
+      if (!isGuest && user && !isStale()) {
         try {
           fetchHandshakeData();
           const dbContacts = await SosService.getContacts();
+          if (isStale()) return;
           const userOnly = dbContacts.filter(
             c =>
               !String(c.id).startsWith('police-') &&
@@ -192,6 +224,9 @@ export const ProfileScreen: React.FC = () => {
               CONTACTS_STORAGE_KEY,
               JSON.stringify(mapped),
             );
+          } else {
+            setCustomContacts([]);
+            await AsyncStorage.removeItem(CONTACTS_STORAGE_KEY);
           }
         } catch {
           // Keep local list if offline
@@ -200,6 +235,9 @@ export const ProfileScreen: React.FC = () => {
     };
 
     loadAndSyncContacts();
+    return () => {
+      cancelled = true;
+    };
   }, [user, isGuest]);
 
   const saveCustomContacts = async (updated: Contact[]) => {
@@ -229,6 +267,11 @@ export const ProfileScreen: React.FC = () => {
             : `Guardian request from ${wardName} was declined.`,
         );
         fetchHandshakeData();
+      } else {
+        Alert.alert(
+          'Request Failed',
+          `Could not ${action} the guardian request from ${wardName}. Please try again.`,
+        );
       }
     } catch {
       Alert.alert(
@@ -288,11 +331,7 @@ export const ProfileScreen: React.FC = () => {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            // Update local state and AsyncStorage immediately
-            const updated = customContacts.filter(c => c.id !== contact.id);
-            await saveCustomContacts(updated);
-
-            // If real contact exists in DB, delete from PostgreSQL database
+            // If real contact exists in DB, delete from backend first so failures don't desync silently
             if (
               !isGuest &&
               user &&
@@ -301,10 +340,19 @@ export const ProfileScreen: React.FC = () => {
             ) {
               try {
                 await SosService.deleteContact(contact.id);
-              } catch {
-                // Handled gracefully
+              } catch (err: any) {
+                Alert.alert(
+                  'Delete Failed',
+                  err?.response?.data?.message ||
+                    err?.message ||
+                    `Could not remove ${contact.name} from the server. Please check your connection and try again.`,
+                );
+                return;
               }
             }
+
+            const updated = customContacts.filter(c => c.id !== contact.id);
+            await saveCustomContacts(updated);
 
             Alert.alert(
               'Contact Removed',
@@ -326,15 +374,13 @@ export const ProfileScreen: React.FC = () => {
     let hasAccount = false;
     if (savedData.email) {
       const checkRes = await SosService.checkGuardian(savedData.email);
-      hasAccount = checkRes.exists;
-    } else if (savedData.phone) {
-      const checkRes = await SosService.checkGuardian(savedData.phone);
-      hasAccount = checkRes.exists;
+      hasAccount = !checkRes.error && checkRes.exists;
     }
 
     if (savedData.id) {
       // Edit existing
       let assignedId = savedData.id;
+      let dbContactResult: any = null;
       if (
         !isGuest &&
         user &&
@@ -348,11 +394,17 @@ export const ProfileScreen: React.FC = () => {
             email: savedData.email,
             relationship: savedData.relationship,
           });
+          dbContactResult = dbContact;
           if (dbContact && dbContact.hasSaforaAccount !== undefined) {
             hasAccount = dbContact.hasSaforaAccount;
           }
-        } catch (e) {
-          // Handled gracefully
+        } catch (err: any) {
+          const msg =
+            err?.response?.data?.message ||
+            err?.message ||
+            'Could not update contact on the server. Please check your connection and try again.';
+          Alert.alert('Update Failed', msg);
+          throw new Error(msg);
         }
       } else if (
         !isGuest &&
@@ -368,14 +420,21 @@ export const ProfileScreen: React.FC = () => {
             email: savedData.email,
             relationship: savedData.relationship,
           });
-          if (dbContact && dbContact.id) {
-            assignedId = String(dbContact.id);
-            if (dbContact.hasSaforaAccount !== undefined) {
-              hasAccount = dbContact.hasSaforaAccount;
-            }
+          if (!dbContact || !dbContact.id) {
+            throw new Error('Server did not return a saved contact record.');
           }
-        } catch {
-          // Fallback to local
+          dbContactResult = dbContact;
+          assignedId = String(dbContact.id);
+          if (dbContact.hasSaforaAccount !== undefined) {
+            hasAccount = dbContact.hasSaforaAccount;
+          }
+        } catch (err: any) {
+          const msg =
+            err?.response?.data?.message ||
+            err?.message ||
+            'Could not save contact to the server. Please check your connection and try again.';
+          Alert.alert('Save Failed', msg);
+          throw new Error(msg);
         }
       }
 
@@ -387,7 +446,18 @@ export const ProfileScreen: React.FC = () => {
               name: savedData.name,
               phone: savedData.phone,
               email: savedData.email,
-              hasSaforaAccount: hasAccount,
+              hasSaforaAccount:
+                dbContactResult?.hasSaforaAccount !== undefined
+                  ? dbContactResult.hasSaforaAccount
+                  : hasAccount,
+              status:
+                dbContactResult && 'status' in dbContactResult
+                  ? dbContactResult.status
+                  : c.status,
+              guardianUserId:
+                dbContactResult && 'guardianUserId' in dbContactResult
+                  ? dbContactResult.guardianUserId
+                  : c.guardianUserId,
               relationship: savedData.relationship,
             }
           : c,
@@ -404,6 +474,7 @@ export const ProfileScreen: React.FC = () => {
     } else {
       // Add new contact - save to PostgreSQL database if logged in
       let assignedId = `custom-${Date.now()}`;
+      let dbContactResult: any = null;
       if (!isGuest && user) {
         try {
           const dbContact = await SosService.addContact({
@@ -412,14 +483,21 @@ export const ProfileScreen: React.FC = () => {
             email: savedData.email,
             relationship: savedData.relationship,
           });
-          if (dbContact && dbContact.id) {
-            assignedId = String(dbContact.id);
-            if (dbContact.hasSaforaAccount !== undefined) {
-              hasAccount = dbContact.hasSaforaAccount;
-            }
+          if (!dbContact || !dbContact.id) {
+            throw new Error('Server did not return a saved contact record.');
           }
-        } catch {
-          // Fallback to local ID
+          dbContactResult = dbContact;
+          assignedId = String(dbContact.id);
+          if (dbContact.hasSaforaAccount !== undefined) {
+            hasAccount = dbContact.hasSaforaAccount;
+          }
+        } catch (err: any) {
+          const msg =
+            err?.response?.data?.message ||
+            err?.message ||
+            'Could not save guardian to the server. Please check your connection and try again.';
+          Alert.alert('Add Contact Failed', msg);
+          throw new Error(msg);
         }
       }
 
@@ -428,7 +506,12 @@ export const ProfileScreen: React.FC = () => {
         name: savedData.name,
         phone: savedData.phone,
         email: savedData.email,
-        hasSaforaAccount: hasAccount,
+        hasSaforaAccount:
+          dbContactResult?.hasSaforaAccount !== undefined
+            ? dbContactResult.hasSaforaAccount
+            : hasAccount,
+        status: dbContactResult?.status,
+        guardianUserId: dbContactResult?.guardianUserId,
         relationship: savedData.relationship,
         isHelpline: false,
       };
@@ -464,8 +547,22 @@ export const ProfileScreen: React.FC = () => {
     const cleanPhone = contact.phone
       ? contact.phone.replace(/[^\d+]/g, '')
       : '';
-    const mapsLink = 'https://maps.google.com/?q=30.3165,78.0322';
-    const drillMsg = `[SAFORA SAFETY DRILL] Test SOS alert from your emergency contact. All safe! Test GPS: ${mapsLink} - Sent via SAFORA`;
+    let locationText = 'Location unavailable (enable GPS)';
+    try {
+      const liveCoords = await Promise.race([
+        getCurrentCoordinates(),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 3500)),
+      ]);
+      if (
+        liveCoords &&
+        liveCoords.isLive &&
+        Number.isFinite(liveCoords.latitude) &&
+        Number.isFinite(liveCoords.longitude)
+      ) {
+        locationText = `https://maps.google.com/?q=${liveCoords.latitude.toFixed(5)},${liveCoords.longitude.toFixed(5)}`;
+      }
+    } catch {}
+    const drillMsg = `[SAFORA SAFETY DRILL] Test SOS alert from your emergency contact. All safe! Live GPS: ${locationText} - Sent via SAFORA`;
 
     // If contact has a registered Safora account/email, dispatch in-app push drill first
     if (contact.hasSaforaAccount || contact.email) {
@@ -538,7 +635,6 @@ export const ProfileScreen: React.FC = () => {
         style: 'destructive',
         onPress: async () => {
           await logout();
-          navigation.navigate('AccountSelect');
         },
       },
     ]);
@@ -928,23 +1024,7 @@ export const ProfileScreen: React.FC = () => {
 
                       {/* Safora App Registration & Acceptance Status Badge */}
                       <View style={styles.badgeRow}>
-                        {contact.status === 'pending' ? (
-                          <View
-                            style={[
-                              styles.badgePending,
-                              {
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: 4,
-                              },
-                            ]}
-                          >
-                            <Feather name="clock" size={10} color="#F59E0B" />
-                            <Text style={styles.badgePendingText}>
-                              Request Pending Guardian Acceptance
-                            </Text>
-                          </View>
-                        ) : contact.hasSaforaAccount ? (
+                        {contact.status === 'accepted' ? (
                           <View
                             style={[
                               styles.badgeSaforaActive,
@@ -964,10 +1044,46 @@ export const ProfileScreen: React.FC = () => {
                               Accepted Guardian (Live Escort Active)
                             </Text>
                           </View>
+                        ) : contact.status === 'pending' ? (
+                          <View
+                            style={[
+                              styles.badgePending,
+                              {
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 4,
+                              },
+                            ]}
+                          >
+                            <Feather name="clock" size={10} color="#F59E0B" />
+                            <Text style={styles.badgePendingText}>
+                              Request Pending Guardian Acceptance
+                            </Text>
+                          </View>
+                        ) : contact.status === 'declined' ? (
+                          <View
+                            style={[
+                              styles.badgeDeclined,
+                              {
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 4,
+                              },
+                            ]}
+                          >
+                            <Feather
+                              name="x-circle"
+                              size={10}
+                              color="#EF4444"
+                            />
+                            <Text style={styles.badgeDeclinedText}>
+                              Request Declined (SMS Only)
+                            </Text>
+                          </View>
                         ) : (
                           <View
                             style={[
-                              styles.badgeSmsOnly,
+                              styles.badgeNeutral,
                               {
                                 flexDirection: 'row',
                                 alignItems: 'center',
@@ -978,9 +1094,9 @@ export const ProfileScreen: React.FC = () => {
                             <Feather
                               name="message-square"
                               size={10}
-                              color="#38BDF8"
+                              color="#94A3B8"
                             />
-                            <Text style={styles.badgeSmsOnlyText}>
+                            <Text style={styles.badgeNeutralText}>
                               Direct Cellular SMS
                             </Text>
                           </View>
@@ -1676,6 +1792,32 @@ const styles = StyleSheet.create({
   },
   badgePendingText: {
     color: '#F59E0B',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  badgeDeclined: {
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  badgeDeclinedText: {
+    color: '#EF4444',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  badgeNeutral: {
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  badgeNeutralText: {
+    color: '#94A3B8',
     fontSize: 9,
     fontWeight: '700',
   },

@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  SafeAreaView,
   StatusBar,
   ActivityIndicator,
   Alert,
@@ -174,7 +173,8 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
           <Text style={styles.bodyText}>
             • <Text style={styles.bold}>Community Reports:</Text> Hazard
             reports, categories, and photos you choose to submit to the
-            community safety radar. Public reports never expose your identity.
+            community safety radar. You can toggle Report Anonymously to hide
+            your profile name on the public map.
           </Text>
           <Text style={styles.bodyText}>
             • <Text style={styles.bold}>Emergency Audio:</Text> Optional
@@ -226,15 +226,17 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
           </View>
           <Text style={styles.bodyText}>
             • <Text style={styles.bold}>Designated Guardians:</Text> When you
-            trigger SOS, emergency SMS notifications with your live GPS location
-            are instantly dispatched to your trusted contacts.
+            trigger SOS, high-priority push notifications with your live GPS
+            location are sent to your registered Safora guardians, and you can
+            send direct carrier SMS alerts via your phone&apos;s SMS app.
           </Text>
           <Text style={[styles.bodyText, { marginTop: 6 }]}>
             • <Text style={styles.bold}>If No Contacts Configured:</Text> If no
-            personal guardians are added to your profile, SOS panic alerts are
-            routed exclusively to Central Emergency Dispatch and National
-            Services (112). We recommend adding at least 1 guardian for personal
-            protection.
+            personal guardians are added to your profile, SAFORA shows a direct
+            112 dial button and SMS option, and does not automatically dispatch
+            to emergency services. We strongly recommend adding at least 1
+            trusted guardian and always calling 112 directly in an immediate
+            emergency.
           </Text>
         </View>
 
@@ -566,6 +568,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     textAlign: 'center',
+    flex: 1,
   },
   submitButton: {
     backgroundColor: colors.accent,

@@ -5,7 +5,7 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "npx tsx watch src/server.ts",
-    "seed:admin": "npx tsx src/scripts/seedAdmin.ts",
+    "seed:admin": "npx tsx scripts/seedAdmin.ts",
     "prebuild": "tsc -p ../../packages/shared-types/tsconfig.json",
     "build": "tsc && node -e \"const fs=require('fs'); if(!fs.existsSync('dist/docs')) fs.mkdirSync('dist/docs', {recursive:true}); if(fs.existsSync('src/docs/openapi.yaml')) fs.copyFileSync('src/docs/openapi.yaml', 'dist/docs/openapi.yaml');\"",
     "start": "node dist/server.js",

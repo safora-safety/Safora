@@ -13,12 +13,12 @@ export class SirenService {
   static async startSiren(): Promise<boolean> {
     try {
       if (Platform.OS === 'android' && SafeWalkService?.playSiren) {
-        await SafeWalkService.playSiren();
-        isPlaying = true;
-        return true;
+        const started = await SafeWalkService.playSiren();
+        isPlaying = started !== false;
+        return isPlaying;
       }
-      isPlaying = true;
-      return true;
+      isPlaying = false;
+      return false;
     } catch (err) {
       console.warn('[SirenService] Failed to start native siren alarm:', err);
       isPlaying = false;

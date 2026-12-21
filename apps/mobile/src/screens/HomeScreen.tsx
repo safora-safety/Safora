@@ -81,6 +81,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [isAudioRecording, setIsAudioRecording] = useState(false);
 
   const lastAlertedJourneyIdRef = useRef<string | number | null>(null);
+  const isDispatchingSosRef = useRef(false);
+  const sosCancelledRef = useRef(false);
+  const [sosHapticsEnabled, setSosHapticsEnabled] = useState(true);
 
   const checkActiveEscort = async () => {
     if (isGuest || !user) return;
@@ -114,14 +117,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           );
         }
 
-        setActiveTrackedWalker({
-          journeyId: escort.id,
-          walkerName: escort.walkerName || `Walker #${escort.userId}`,
-          latitude: Number(escort.currentLocation.latitude),
-          longitude: Number(escort.currentLocation.longitude),
-          deviated: escort.status === 'deviated',
-          lastSeen: new Date(escort.lastSeenAt || escort.startedAt),
-        });
+        const escortLoc = escort.currentLocation || escort.lastLocation;
+        const lat =
+          escortLoc?.latitude != null ? Number(escortLoc.latitude) : NaN;
+        const lng =
+          escortLoc?.longitude != null ? Number(escortLoc.longitude) : NaN;
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          setActiveTrackedWalker({
+            journeyId: escort.id,
+            walkerName: escort.walkerName || `Walker #${escort.userId}`,
+            latitude: lat,
+            longitude: lng,
+            deviated: escort.status === 'deviated',
+            lastSeen: new Date(escort.lastSeenAt || escort.startedAt),
+          });
+        }
       } else {
         lastAlertedJourneyIdRef.current = null;
         setActiveTrackedWalker(null);
@@ -141,13 +151,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     }, 8000);
 
     const unsubLoc = onJourneyLocation((payload: any) => {
-      if (!payload || !payload.latitude || !payload.longitude) return;
+      if (isGuest || !user) return;
+      if (!payload || payload.latitude == null || payload.longitude == null) {
+        return;
+      }
+      const lat = Number(payload.latitude);
+      const lng = Number(payload.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       if (payload.walkerName) {
         setActiveTrackedWalker({
           journeyId: payload.journeyId,
           walkerName: payload.walkerName,
-          latitude: Number(payload.latitude),
-          longitude: Number(payload.longitude),
+          latitude: lat,
+          longitude: lng,
           deviated: payload.deviated,
           lastSeen: new Date(),
         });
@@ -155,6 +171,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     });
 
     const unsubStart = onJourneyStart((payload: any) => {
+      if (isGuest || !user) return;
+      if (
+        payload?.journeyId &&
+        String(payload.journeyId) === String(lastAlertedJourneyIdRef.current)
+      ) {
+        return;
+      }
+      if (payload?.journeyId) {
+        lastAlertedJourneyIdRef.current = payload.journeyId;
+      }
       checkActiveEscort();
       Vibration.vibrate([0, 300, 100, 300]);
       const walker = payload?.walkerName || 'Your contact';
@@ -284,11 +310,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     return () => clearInterval(audioCheckTimer);
   }, []);
 
-  // 5-second countdown abort window for SOS
+  // 5-second countdown abort window for SOS (vibration handled by SosGracePeriodOverlay to avoid double-tick)
   useEffect(() => {
     let timer: any;
     if (sosCountdown !== null && sosCountdown > 0) {
-      Vibration.vibrate(200);
       timer = setInterval(() => {
         setSosCountdown(prev => (prev !== null ? prev - 1 : null));
       }, 1000);
@@ -311,7 +336,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     return () => clearTimeout(timer);
   }, [fakeCallDelay]);
 
-  const handleSosPress = () => {
+  const handleSosPress = async () => {
     if (isGuest) {
       Alert.alert(
         'SOS Locked in Guest Mode',
@@ -330,10 +355,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       );
       return;
     }
-    setSosCountdown(5);
+
+    sosCancelledRef.current = false;
+    let useCountdown = true;
+    try {
+      const [countdownPref, hapticPref] = await Promise.all([
+        AsyncStorage.getItem('@safora_pref_sos_countdown'),
+        AsyncStorage.getItem('@safora_pref_haptic_sos'),
+      ]);
+      if (countdownPref === 'false') useCountdown = false;
+      setSosHapticsEnabled(hapticPref !== 'false');
+    } catch {}
+
+    if (useCountdown) {
+      setSosCountdown(5);
+    } else {
+      dispatchRealSos();
+    }
   };
 
   const cancelSos = () => {
+    sosCancelledRef.current = true;
+    isDispatchingSosRef.current = false;
     setSosCountdown(null);
     Vibration.cancel();
     SirenService.stopSiren().catch(() => {});
@@ -344,103 +387,153 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   };
 
   const dispatchRealSos = async () => {
-    Vibration.vibrate([0, 800, 300, 800]);
-
-    let isLoudSiren = false;
-    try {
-      const loudPref = await AsyncStorage.getItem('@safora_pref_loud_siren');
-      isLoudSiren = loudPref === 'true';
-    } catch {}
-
-    if (isLoudSiren) {
-      SirenService.startSiren().catch(() => {});
-      setIsSirenActive(true);
-    }
-
-    // Pre-warm Socket.IO connection in parallel with SOS dispatch
-    ensureSocketConnected(3000).catch(() => {});
-
-    if (!isLoudSiren) {
-      AudioRecorderService.startRecording()
-        .then(started => {
-          if (started) setIsAudioRecording(true);
-        })
-        .catch(() => {});
-    }
-
-    let onlineSuccess = false;
-    let contactsCount = 0;
-    let alertId: string | number | undefined;
+    if (isDispatchingSosRef.current || sosCancelledRef.current) return;
+    isDispatchingSosRef.current = true;
 
     try {
-      const res = await SosService.triggerSOS({
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-      });
+      let hapticEnabled = sosHapticsEnabled;
+      let isLoudSiren = false;
+      try {
+        const [loudPref, hapticPref] = await Promise.all([
+          AsyncStorage.getItem('@safora_pref_loud_siren'),
+          AsyncStorage.getItem('@safora_pref_haptic_sos'),
+        ]);
+        isLoudSiren = loudPref === 'true';
+        if (hapticPref !== null) hapticEnabled = hapticPref === 'true';
+      } catch {}
 
-      if (res && res.alert) {
-        onlineSuccess = !res.isOffline;
-        contactsCount = res.contactsNotified || 0;
-        alertId = res.alert.id;
-        if (!isLoudSiren) {
-          AudioRecorderService.setAlertId(alertId);
-        }
+      if (sosCancelledRef.current) return;
+
+      if (hapticEnabled) {
+        Vibration.vibrate([0, 800, 300, 800]);
       }
-    } catch {
-      onlineSuccess = false;
-    }
 
-    // Determine target primary contact for carrier SMS
-    let targetPhone = '112';
-    let contactName = 'Emergency Helpline';
-    try {
-      const stored = await AsyncStorage.getItem(
-        '@safora_custom_emergency_contacts',
-      );
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const firstReal = parsed.find(
-            c => c.phone && c.phone.replace(/\D/g, '').length >= 10,
-          );
-          if (firstReal && firstReal.phone) {
-            targetPhone = firstReal.phone.replace(/[^\d+]/g, '');
-            contactName = firstReal.name || 'Guardian';
+      // Start deterrent siren immediately before GPS wait
+      if (isLoudSiren) {
+        SirenService.startSiren().catch(() => {});
+        setIsSirenActive(true);
+      }
+
+      // Refresh live GPS quickly (fallback to current coords after 3.5s)
+      let activeCoords = coords;
+      try {
+        const fresh = await Promise.race([
+          getCurrentCoordinates(),
+          new Promise<null>(resolve => setTimeout(() => resolve(null), 3500)),
+        ]);
+        if (
+          fresh &&
+          Number.isFinite(fresh.latitude) &&
+          Number.isFinite(fresh.longitude)
+        ) {
+          activeCoords = fresh;
+          setCoords(fresh);
+        }
+      } catch {}
+
+      if (sosCancelledRef.current) return;
+
+      // Pre-warm Socket.IO connection in parallel with SOS dispatch
+      ensureSocketConnected(3000).catch(() => {});
+
+      if (!isLoudSiren) {
+        AudioRecorderService.startRecording()
+          .then(started => {
+            if (started && !sosCancelledRef.current) {
+              setIsAudioRecording(true);
+            } else if (sosCancelledRef.current) {
+              AudioRecorderService.stopSilent().catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
+
+      let onlineSuccess = false;
+      let contactsCount = 0;
+      let alertId: string | number | undefined;
+
+      try {
+        const res = await SosService.triggerSOS({
+          latitude: activeCoords.latitude,
+          longitude: activeCoords.longitude,
+        });
+
+        if (sosCancelledRef.current) return;
+
+        if (res && res.alert) {
+          onlineSuccess = !res.isOffline;
+          contactsCount = res.contactsNotified || 0;
+          alertId = res.alert.id;
+          if (!isLoudSiren) {
+            AudioRecorderService.setAlertId(alertId);
           }
         }
+      } catch {
+        onlineSuccess = false;
       }
-    } catch {}
 
-    const mapsLink = `https://maps.google.com/?q=${coords.latitude.toFixed(5)},${coords.longitude.toFixed(5)}`;
-    const body = encodeURIComponent(
-      `EMERGENCY SOS! I need immediate help. My live GPS coordinates: ${mapsLink} (${coords.areaName}) - Sent via SAFORA`,
-    );
+      if (sosCancelledRef.current) return;
 
-    // Dual Dispatch Dialog: Confirms online dispatch and offers direct carrier SMS
-    Alert.alert(
-      'EMERGENCY SOS BROADCAST',
-      onlineSuccess
-        ? `Emergency broadcast transmitted!\n\n• GPS: ${coords.latitude.toFixed(4)}°N, ${coords.longitude.toFixed(4)}°E (${coords.areaName})\n• ${contactsCount} guardian(s) alerted via push notification.\n• 30s ambient audio evidence is recording.\n\nOpen SMS now to send direct carrier text to ${contactName} (${targetPhone})?`
-        : `Network offline or server unreachable.\n\nImmediate cellular failover: Send emergency SMS to ${contactName} (${targetPhone}) now with live GPS coordinates?`,
-      [
-        { text: 'Dismiss', style: 'cancel' },
-        {
-          text: 'Send Emergency SMS',
-          style: 'destructive',
-          onPress: () => {
-            Linking.openURL(`sms:${targetPhone}?body=${body}`).catch(() => {
-              Linking.openURL(`sms:?body=${body}`).catch(() => {
-                Alert.alert(
-                  'Offline SMS',
-                  `Emergency coordinates: ${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}\nPlease text ${targetPhone}.`,
-                );
+      // Determine target primary contact for carrier SMS
+      let targetPhone = '112';
+      let contactName = 'Emergency Helpline';
+      try {
+        const stored = await AsyncStorage.getItem(
+          '@safora_custom_emergency_contacts',
+        );
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const firstReal = parsed.find(
+              c => c.phone && c.phone.replace(/\D/g, '').length >= 10,
+            );
+            if (firstReal && firstReal.phone) {
+              targetPhone = firstReal.phone.replace(/[^\d+]/g, '');
+              contactName = firstReal.name || 'Guardian';
+            }
+          }
+        }
+      } catch {}
+
+      if (sosCancelledRef.current) return;
+
+      const mapsLink = `https://maps.google.com/?q=${activeCoords.latitude.toFixed(5)},${activeCoords.longitude.toFixed(5)}`;
+      const body = encodeURIComponent(
+        `EMERGENCY SOS! I need immediate help. My live GPS coordinates: ${mapsLink} (${activeCoords.areaName}) - Sent via SAFORA`,
+      );
+
+      const audioStatusLine = isLoudSiren
+        ? '• Loud emergency siren active (ambient audio recording paused while siren sounds).'
+        : '• 30s ambient audio evidence is recording.';
+
+      // Dual Dispatch Dialog: Confirms online dispatch and offers direct carrier SMS
+      Alert.alert(
+        'EMERGENCY SOS BROADCAST',
+        onlineSuccess
+          ? `Emergency broadcast transmitted!\n\n• GPS: ${activeCoords.latitude.toFixed(4)}°N, ${activeCoords.longitude.toFixed(4)}°E (${activeCoords.areaName})\n• ${contactsCount} guardian(s) alerted via push notification.\n${audioStatusLine}\n\nOpen SMS now to send direct carrier text to ${contactName} (${targetPhone})?`
+          : `Network offline or server unreachable.\n\nImmediate cellular failover: Send emergency SMS to ${contactName} (${targetPhone}) now with live GPS coordinates?`,
+        [
+          { text: 'Dismiss', style: 'cancel' },
+          {
+            text: 'Send Emergency SMS',
+            style: 'destructive',
+            onPress: () => {
+              Linking.openURL(`sms:${targetPhone}?body=${body}`).catch(() => {
+                Linking.openURL(`sms:?body=${body}`).catch(() => {
+                  Alert.alert(
+                    'Offline SMS',
+                    `Emergency coordinates: ${activeCoords.latitude.toFixed(5)}, ${activeCoords.longitude.toFixed(5)}\nPlease text ${targetPhone}.`,
+                  );
+                });
               });
-            });
+            },
           },
-        },
-      ],
-      { cancelable: false },
-    );
+        ],
+        { cancelable: false },
+      );
+    } finally {
+      isDispatchingSosRef.current = false;
+    }
   };
 
   // Offline SMS Fallback (Zero-Internet SOS Dispatch)
@@ -1246,8 +1339,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       <SosGracePeriodOverlay
         visible={sosCountdown !== null && sosCountdown > 0}
         countdown={sosCountdown || 0}
+        hapticsEnabled={sosHapticsEnabled}
         onCancel={cancelSos}
         onTriggerImmediately={() => {
+          sosCancelledRef.current = false;
           setSosCountdown(null);
           dispatchRealSos();
         }}

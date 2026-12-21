@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { sosService, AdminSosAlert } from '../services/sosService';
 import { useSocket, LiveAudioChunk, InboundSosAlert } from '../context/SocketContext';
 import { Badge } from '../components/common/Badge';
@@ -12,7 +13,6 @@ import {
   RefreshCw,
   ExternalLink,
   Volume2,
-  VolumeX,
   Play,
   Pause,
   Radio,
@@ -21,17 +21,26 @@ import {
 } from 'lucide-react';
 
 export const SosAlertsPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const statusParam = searchParams.get('status') || 'all';
+
   const [alerts, setAlerts] = useState<AdminSosAlert[]>([]);
   const [selectedAlert, setSelectedAlert] = useState<AdminSosAlert | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{ type: 'error' | 'warning' | 'success'; message: string } | null>(null);
+  const [isResolvingAll, setIsResolvingAll] = useState(false);
   const [playingChunkSeq, setPlayingChunkSeq] = useState<number | null>(null);
   const activeChunkAudioRef = useRef<HTMLAudioElement | null>(null);
+  const latestAlertChunksRef = useRef<LiveAudioChunk[]>([]);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     socket,
     activeEmergency,
     latestLiveAudioChunk,
     liveAudioChunksByAlert,
+    lastSosStatusUpdate,
     joinAlertRoom,
     leaveAlertRoom,
     unlockAudio,
@@ -40,6 +49,47 @@ export const SosAlertsPage: React.FC = () => {
     isVoiceClarityEnabled,
     toggleVoiceClarity,
   } = useSocket();
+
+  const showFeedback = (type: 'error' | 'warning' | 'success', message: string) => {
+    setActionFeedback({ type, message });
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => {
+      setActionFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 5000);
+  };
+
+  const stopSliceAudio = () => {
+    if (activeChunkAudioRef.current) {
+      const oldAudio = activeChunkAudioRef.current;
+      activeChunkAudioRef.current = null;
+      try {
+        oldAudio.onended = null;
+        oldAudio.onerror = null;
+        oldAudio.pause();
+        oldAudio.src = '';
+      } catch {}
+    }
+    setPlayingChunkSeq(null);
+  };
+
+  // Keep latest chunks ref synced for autoNext playback callbacks (avoids stale closure)
+  useEffect(() => {
+    latestAlertChunksRef.current = selectedAlert
+      ? liveAudioChunksByAlert[String(selectedAlert.id)] || []
+      : [];
+  }, [selectedAlert, liveAudioChunksByAlert]);
+
+  // Pause and clean up chunk audio element and timers on unmount
+  useEffect(() => {
+    return () => {
+      stopSliceAudio();
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+        feedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Automatically join the alert's dedicated room so 5s live audio slices stream directly
   useEffect(() => {
@@ -52,22 +102,14 @@ export const SosAlertsPage: React.FC = () => {
 
   const loadAlerts = async (silent = false): Promise<AdminSosAlert[] | undefined> => {
     if (!silent) setIsLoading(true);
+    setLoadError(null);
     try {
       const data = await sosService.getAdminAlerts();
       setAlerts(data);
       if (data.length > 0) {
         setSelectedAlert((prev) => {
           if (!prev) return data[0];
-          // If active emergency is present, prioritize it
-          if (activeEmergency) {
-            const activeMatch = data.find((a) => String(a.id) === String(activeEmergency.alertId));
-            if (activeMatch) return activeMatch;
-          }
-          // If latest alert is dispatched and previous selection is resolved, auto-switch to new emergency
-          if (data[0].status === 'dispatched' && prev.status === 'resolved') {
-            return data[0];
-          }
-          const found = data.find((a) => a.id === prev.id);
+          const found = data.find((a) => String(a.id) === String(prev.id));
           return found || data[0];
         });
       } else {
@@ -76,6 +118,7 @@ export const SosAlertsPage: React.FC = () => {
       return data;
     } catch (err) {
       console.warn('Failed to load SOS alerts:', err);
+      setLoadError('Unable to load emergency SOS alerts from the backend API. Please verify connectivity and retry.');
     } finally {
       if (!silent) setIsLoading(false);
     }
@@ -98,6 +141,18 @@ export const SosAlertsPage: React.FC = () => {
     });
   }, [latestLiveAudioChunk, alerts]);
 
+  // Apply real-time sos:status updates emitted by backend to staff room
+  useEffect(() => {
+    if (!lastSosStatusUpdate) return;
+    const { alertId, status } = lastSosStatusUpdate;
+    setAlerts((prev) =>
+      prev.map((a) => (String(a.id) === String(alertId) ? { ...a, status } : a))
+    );
+    setSelectedAlert((prev) =>
+      prev && String(prev.id) === String(alertId) ? { ...prev, status } : prev
+    );
+  }, [lastSosStatusUpdate]);
+
   // Real-time automatic background updates when new citizen SOS or audio arrives
   useEffect(() => {
     if (!socket) return;
@@ -106,7 +161,7 @@ export const SosAlertsPage: React.FC = () => {
         if (incoming?.alertId && freshAlerts) {
           const match = freshAlerts.find((a) => String(a.id) === String(incoming.alertId));
           if (match) {
-            setSelectedAlert(match);
+            setSelectedAlert((prev) => prev ?? match);
           }
         }
       });
@@ -131,15 +186,22 @@ export const SosAlertsPage: React.FC = () => {
     try {
       await sosService.updateAlertStatus(id, status);
       setAlerts((prev) =>
-        prev.map((a) => (a.id === id ? { ...a, status } : a)),
+        prev.map((a) => (String(a.id) === String(id) ? { ...a, status } : a)),
       );
-      if (selectedAlert?.id === id) {
-        setSelectedAlert((prev) => (prev ? { ...prev, status } : null));
-      }
-    } catch (err) {
+      setSelectedAlert((prev) =>
+        prev && String(prev.id) === String(id) ? { ...prev, status } : prev
+      );
+      showFeedback('success', `Alert #${id} marked as ${status.toUpperCase()}.`);
+    } catch (err: any) {
       console.error('Failed to update alert status:', err);
+      showFeedback(
+        'error',
+        err?.response?.data?.message || `Failed to update status for Alert #${id}. Please retry.`
+      );
     }
   };
+
+  const unresolvedCount = alerts.filter((a) => a.status !== 'resolved').length;
 
   const handleResolveAll = async () => {
     const unresolved = alerts.filter((a) => a.status !== 'resolved');
@@ -150,19 +212,79 @@ export const SosAlertsPage: React.FC = () => {
     );
     if (!confirmed) return;
 
+    setIsResolvingAll(true);
     try {
-      await Promise.all(
+      const results = await Promise.allSettled(
         unresolved.map((a) => sosService.updateAlertStatus(a.id, 'resolved')),
       );
-      setAlerts((prev) => prev.map((a) => ({ ...a, status: 'resolved' })));
-      if (selectedAlert) {
+      const succeededIds = new Set<string>();
+      let failedCount = 0;
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          succeededIds.add(String(unresolved[idx].id));
+        } else {
+          failedCount++;
+        }
+      });
+
+      if (succeededIds.size > 0) {
+        setAlerts((prev) =>
+          prev.map((a) => (succeededIds.has(String(a.id)) ? { ...a, status: 'resolved' } : a)),
+        );
         setSelectedAlert((prev) =>
-          prev ? { ...prev, status: 'resolved' } : null,
+          prev && succeededIds.has(String(prev.id)) ? { ...prev, status: 'resolved' } : prev
         );
       }
-    } catch (err) {
-      console.error('Failed to resolve all alerts:', err);
+
+      if (failedCount === 0) {
+        showFeedback('success', `All ${succeededIds.size} alert(s) marked as resolved.`);
+      } else if (succeededIds.size > 0) {
+        showFeedback(
+          'warning',
+          `Resolved ${succeededIds.size} of ${unresolved.length} alert(s); ${failedCount} failed. Please retry remaining alerts.`
+        );
+      } else {
+        showFeedback('error', `Failed to resolve ${failedCount} alert(s). Please check connectivity and retry.`);
+      }
+    } finally {
+      setIsResolvingAll(false);
     }
+  };
+
+  const displayedAlerts = alerts.filter((alert) => {
+    if (statusParam === 'all') return true;
+    if (statusParam === 'active') return alert.status !== 'resolved';
+    return alert.status === statusParam;
+  });
+
+  const getSourceBadge = (source?: string, isTest?: boolean) => {
+    const normalized = (source || (isTest ? 'test' : 'user')).toLowerCase();
+    if (normalized === 'watchdog') {
+      return {
+        label: 'WATCHDOG',
+        cls: 'bg-amber-950/60 border-amber-500/40 text-amber-300',
+        variant: 'warning' as const,
+      };
+    }
+    if (normalized === 'test' || isTest) {
+      return {
+        label: 'TEST',
+        cls: 'bg-obsidian-700 border-white/10 text-gray-300',
+        variant: 'neutral' as const,
+      };
+    }
+    if (normalized === 'lockscreen_notification') {
+      return {
+        label: 'LOCKSCREEN',
+        cls: 'bg-purple-950/60 border-purple-500/40 text-purple-300',
+        variant: 'info' as const,
+      };
+    }
+    return {
+      label: 'USER',
+      cls: 'bg-red-950/60 border-red-500/40 text-red-300',
+      variant: 'danger' as const,
+    };
   };
 
   return (
@@ -184,11 +306,20 @@ export const SosAlertsPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
+          {statusParam !== 'all' && (
+            <button
+              onClick={() => setSearchParams({})}
+              className="px-3 py-2 rounded-xl bg-amber-950/50 hover:bg-amber-950/80 border border-amber-500/40 text-amber-200 font-mono text-xs transition-colors"
+            >
+              Filter: {statusParam.toUpperCase()} &times;
+            </button>
+          )}
           <button
             onClick={handleResolveAll}
-            className="px-3.5 py-2 rounded-xl bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-gray-300 font-semibold text-xs transition-colors"
+            disabled={unresolvedCount === 0 || isResolvingAll}
+            className="px-3.5 py-2 rounded-xl bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-gray-300 font-semibold text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            Mark All Resolved
+            {isResolvingAll ? 'Resolving...' : 'Mark All Resolved'}
           </button>
           <button
             onClick={() => loadAlerts(false)}
@@ -201,13 +332,50 @@ export const SosAlertsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Action Feedback Banner */}
+      {actionFeedback && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs font-mono flex items-center justify-between gap-3 ${
+            actionFeedback.type === 'success'
+              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+              : actionFeedback.type === 'warning'
+              ? 'bg-amber-950/60 border-amber-500/40 text-amber-200'
+              : 'bg-red-950/60 border-red-500/40 text-red-200'
+          }`}
+        >
+          <span>{actionFeedback.message}</span>
+          <button
+            onClick={() => setActionFeedback(null)}
+            className="text-xs opacity-75 hover:opacity-100 shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Fetch Error Banner */}
+      {loadError && (
+        <div className="p-4 rounded-2xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            onClick={() => loadAlerts(false)}
+            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Main Split View: Queue List on Left, Selected Alert Details & Audio on Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Alerts List (5 cols) */}
         <div className="lg:col-span-5 space-y-3">
           <div className="flex items-center justify-between text-xs font-mono text-gray-400 pb-1">
             <span>
-              CITIZEN BEACONS ({alerts.length}){' '}
+              CITIZEN BEACONS ({displayedAlerts.length}){' '}
               <span className="text-[10px] text-gray-500 font-normal">
                 (LATEST 100)
               </span>
@@ -216,20 +384,23 @@ export const SosAlertsPage: React.FC = () => {
           </div>
 
           <div className="space-y-2.5 max-h-[720px] overflow-y-auto pr-1">
-            {alerts.length === 0 && !isLoading && (
+            {displayedAlerts.length === 0 && !isLoading && !loadError && (
               <div className="p-8 rounded-2xl bg-obsidian-850/80 border border-white/10 text-center space-y-2">
                 <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
                 <p className="text-sm font-semibold text-white">All Clear</p>
                 <p className="text-xs text-gray-400">
-                  No active emergency SOS alerts pending in the regional grid.
+                  {statusParam !== 'all'
+                    ? `No emergency SOS alerts matching filter '${statusParam}'.`
+                    : 'No active emergency SOS alerts pending in the regional grid.'}
                 </p>
               </div>
             )}
 
-            {alerts.map((alert) => {
+            {displayedAlerts.map((alert) => {
               const isSelected = selectedAlert?.id === alert.id;
               const isResolved = alert.status === 'resolved';
               const isAcknowledged = alert.status === 'acknowledged';
+              const sourceBadge = getSourceBadge(alert.source, alert.isTest);
 
               return (
                 <div
@@ -237,11 +408,7 @@ export const SosAlertsPage: React.FC = () => {
                   onClick={() => {
                     unlockAudio();
                     stopLiveAudioPlayback();
-                    if (activeChunkAudioRef.current) {
-                      activeChunkAudioRef.current.pause();
-                      activeChunkAudioRef.current = null;
-                    }
-                    setPlayingChunkSeq(null);
+                    stopSliceAudio();
                     setSelectedAlert(alert);
                   }}
                   className={`p-4 rounded-2xl cursor-pointer border transition-all ${
@@ -253,7 +420,7 @@ export const SosAlertsPage: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span
                         className={`w-2.5 h-2.5 rounded-full ${
                           isResolved
@@ -266,16 +433,11 @@ export const SosAlertsPage: React.FC = () => {
                       <span className="font-bold text-sm text-white">
                         {alert.userName || 'Citizen Beacon'}
                       </span>
-                      {alert.isTest && (
-                        <span className="text-[10px] font-mono uppercase bg-obsidian-700 border border-white/10 text-gray-300 px-1.5 py-0.5 rounded">
-                          TEST
-                        </span>
-                      )}
-                      {alert.source === 'watchdog' && (
-                        <span className="text-[10px] font-mono uppercase bg-amber-950/60 border border-amber-500/40 text-amber-300 px-1.5 py-0.5 rounded">
-                          WATCHDOG
-                        </span>
-                      )}
+                      <span
+                        className={`text-[10px] font-mono uppercase border px-1.5 py-0.5 rounded ${sourceBadge.cls}`}
+                      >
+                        {sourceBadge.label}
+                      </span>
                     </div>
                     <Badge
                       variant={
@@ -297,7 +459,17 @@ export const SosAlertsPage: React.FC = () => {
                       ? 'System verification drill (Staff simulated dispatch).'
                       : alert.source === 'watchdog'
                       ? 'Automatic watchdog escalation: safe walk route deviation unconfirmed after 60s.'
-                      : `Emergency SOS triggered at coordinates ${alert.latitude?.toFixed(4)}, ${alert.longitude?.toFixed(4)}.`}
+                      : alert.source === 'lockscreen_notification'
+                      ? `SOS triggered via lock-screen notification at ${
+                          Number.isFinite(Number(alert.latitude)) && Number.isFinite(Number(alert.longitude))
+                            ? `${Number(alert.latitude).toFixed(4)}, ${Number(alert.longitude).toFixed(4)}`
+                            : 'unknown coordinates'
+                        }.`
+                      : `Emergency SOS triggered at coordinates ${
+                          Number.isFinite(Number(alert.latitude)) && Number.isFinite(Number(alert.longitude))
+                            ? `${Number(alert.latitude).toFixed(4)}, ${Number(alert.longitude).toFixed(4)}`
+                            : 'unknown coordinates'
+                        }.`}
                   </p>
 
                   <div className="mt-3 flex items-center justify-between text-[11px] font-mono text-gray-400 pt-2 border-t border-white/5">
@@ -310,7 +482,7 @@ export const SosAlertsPage: React.FC = () => {
                           })
                         : 'Live'}
                     </span>
-                    {alert.batteryPercentage !== undefined && (
+                    {alert.batteryPercentage != null && (
                       <span className="flex items-center gap-1 text-amber-400">
                         <Battery className="w-3 h-3" />
                         {alert.batteryPercentage}%
@@ -320,10 +492,12 @@ export const SosAlertsPage: React.FC = () => {
                       const chunks = liveAudioChunksByAlert[String(alert.id)] || [];
                       const isStreamingNow = !alert.audioUrl && chunks.length > 0;
                       if (isStreamingNow) {
+                        const lastChunk = chunks[chunks.length - 1];
+                        const totalExpected = lastChunk.totalChunksExpected || 6;
                         return (
                           <span className="flex items-center gap-1 text-red-400 font-bold animate-pulse">
                             <Radio className="w-3 h-3" />
-                            Live Audio ({chunks[chunks.length - 1].seq}/6)
+                            Live Audio ({lastChunk.seq}/{totalExpected})
                           </span>
                         );
                       }
@@ -367,12 +541,9 @@ export const SosAlertsPage: React.FC = () => {
                     >
                       {selectedAlert.status.toUpperCase()}
                     </Badge>
-                    {selectedAlert.isTest && (
-                      <Badge variant="neutral">DRILL / TEST</Badge>
-                    )}
-                    {selectedAlert.source === 'watchdog' && (
-                      <Badge variant="warning">WATCHDOG DEVIATION</Badge>
-                    )}
+                    <Badge variant={getSourceBadge(selectedAlert.source, selectedAlert.isTest).variant}>
+                      {getSourceBadge(selectedAlert.source, selectedAlert.isTest).label}
+                    </Badge>
                   </div>
                   <h2 className="text-xl font-black text-white mt-1">
                     {selectedAlert.userName || 'Citizen Beacon'}
@@ -423,17 +594,24 @@ export const SosAlertsPage: React.FC = () => {
                     <span>GPS Telemetry</span>
                   </div>
                   <div className="text-base font-mono font-bold text-white">
-                    {selectedAlert.latitude?.toFixed(5) || '30.3165'},{' '}
-                    {selectedAlert.longitude?.toFixed(5) || '78.0322'}
+                    {Number.isFinite(Number(selectedAlert.latitude)) && Number.isFinite(Number(selectedAlert.longitude))
+                      ? `${Number(selectedAlert.latitude).toFixed(5)}, ${Number(selectedAlert.longitude).toFixed(5)}`
+                      : 'N/A'}
                   </div>
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${selectedAlert.latitude},${selectedAlert.longitude}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium pt-1"
-                  >
-                    Open in External Maps <ExternalLink className="w-3 h-3" />
-                  </a>
+                  {Number.isFinite(Number(selectedAlert.latitude)) && Number.isFinite(Number(selectedAlert.longitude)) ? (
+                    <a
+                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${Number(selectedAlert.latitude)},${Number(selectedAlert.longitude)}`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium pt-1"
+                    >
+                      Open in External Maps <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <span className="text-xs text-gray-500 font-mono block pt-1">
+                      Coordinates unavailable
+                    </span>
+                  )}
                 </div>
 
                 <div className="p-4 rounded-xl bg-obsidian-800/80 border border-white/5 space-y-1">
@@ -442,7 +620,9 @@ export const SosAlertsPage: React.FC = () => {
                     <span>Device Battery Level</span>
                   </div>
                   <div className="text-base font-mono font-bold text-amber-400">
-                    {selectedAlert.batteryPercentage ?? 85}% Remaining
+                    {selectedAlert.batteryPercentage != null
+                      ? `${selectedAlert.batteryPercentage}% Remaining`
+                      : 'N/A'}
                   </div>
                   <div className="text-xs text-gray-400">
                     Transmitted via SAFORA Safety Guard
@@ -459,7 +639,7 @@ export const SosAlertsPage: React.FC = () => {
                 <p className="text-sm text-gray-200 leading-relaxed font-sans">
                   {selectedAlert.isTest
                     ? 'This is a verified test drill dispatched for operations team response training.'
-                    : `Emergency signal dispatched by user #${selectedAlert.userId}. Accuracy: ±${selectedAlert.accuracy || 5}m. Journey ID: ${selectedAlert.journeyId || 'None (Direct SOS)'}.`}
+                    : `Emergency signal dispatched by user #${selectedAlert.userId}. Source: ${(selectedAlert.source || 'user').toUpperCase()}. Accuracy: ${selectedAlert.accuracy != null ? `±${selectedAlert.accuracy}m` : 'N/A'}. Journey ID: ${selectedAlert.journeyId || 'None (Direct SOS)'}.`}
                 </p>
               </div>
 
@@ -480,12 +660,15 @@ export const SosAlertsPage: React.FC = () => {
                     const currentSeq = alertChunks.length > 0
                       ? alertChunks[alertChunks.length - 1].seq
                       : (latestLiveAudioChunk?.seq || 1);
+                    const totalExpected = alertChunks.length > 0
+                      ? alertChunks[alertChunks.length - 1].totalChunksExpected || 6
+                      : latestLiveAudioChunk?.totalChunksExpected || 6;
 
                     if (isStreaming) {
                       return (
                         <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-950/80 border border-red-500/50 text-[11px] font-bold text-red-200 shadow-md">
                           <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
-                          LIVE STREAMING CHUNK #{currentSeq}/6
+                          LIVE STREAMING CHUNK #{currentSeq}/{totalExpected}
                         </span>
                       );
                     }
@@ -519,18 +702,33 @@ export const SosAlertsPage: React.FC = () => {
                   }
 
                   if (isLiveStreamActive && !selectedAlert.audioUrl) {
-                    const bufferedSec = Math.min(30, alertChunks.length * 5);
-                    const progressPercent = Math.min(100, Math.round((bufferedSec / 30) * 100));
+                    const expectedTotalChunks =
+                      alertChunks.length > 0
+                        ? alertChunks[alertChunks.length - 1].totalChunksExpected || 6
+                        : 6;
+                    const expectedDurationSec = alertChunks.reduce(
+                      (max, c) =>
+                        c.durationSec && c.totalChunksExpected
+                          ? Math.max(max, c.durationSec * c.totalChunksExpected)
+                          : max,
+                      expectedTotalChunks * 5
+                    );
+                    const totalBufferedRaw = alertChunks.reduce(
+                      (sum, c) => sum + (Number.isFinite(Number(c.durationSec)) && Number(c.durationSec) > 0 ? Number(c.durationSec) : 5),
+                      0
+                    );
+                    const bufferedSec = Math.min(expectedDurationSec, Math.round(totalBufferedRaw));
+                    const progressPercent =
+                      expectedDurationSec > 0
+                        ? Math.min(100, Math.round((bufferedSec / expectedDurationSec) * 100))
+                        : 0;
 
                     const playChunk = (chunk: LiveAudioChunk, autoNext = false) => {
                       unlockAudio();
-                      if (activeChunkAudioRef.current) {
-                        activeChunkAudioRef.current.pause();
-                        activeChunkAudioRef.current = null;
-                      }
+                      stopLiveAudioPlayback();
+                      stopSliceAudio();
 
                       if (playingChunkSeq === chunk.seq && !autoNext) {
-                        setPlayingChunkSeq(null);
                         return;
                       }
 
@@ -538,16 +736,28 @@ export const SosAlertsPage: React.FC = () => {
                       activeChunkAudioRef.current = audio;
                       setPlayingChunkSeq(chunk.seq);
                       audio.onended = () => {
+                        if (activeChunkAudioRef.current !== audio) return;
+                        activeChunkAudioRef.current = null;
                         setPlayingChunkSeq(null);
                         if (autoNext) {
-                          const nextIdx = alertChunks.findIndex((c) => c.seq === chunk.seq) + 1;
-                          if (nextIdx < alertChunks.length) {
-                            playChunk(alertChunks[nextIdx], true);
+                          const latestChunks = latestAlertChunksRef.current;
+                          const nextIdx = latestChunks.findIndex((c) => c.seq === chunk.seq) + 1;
+                          if (nextIdx > 0 && nextIdx < latestChunks.length) {
+                            playChunk(latestChunks[nextIdx], true);
                           }
                         }
                       };
-                      audio.onerror = () => setPlayingChunkSeq(null);
-                      audio.play().catch(() => setPlayingChunkSeq(null));
+                      audio.onerror = () => {
+                        if (activeChunkAudioRef.current !== audio) return;
+                        activeChunkAudioRef.current = null;
+                        setPlayingChunkSeq(null);
+                      };
+                      audio.play().catch(() => {
+                        if (activeChunkAudioRef.current === audio) {
+                          activeChunkAudioRef.current = null;
+                          setPlayingChunkSeq(null);
+                        }
+                      });
                     };
 
                     return (
@@ -591,12 +801,9 @@ export const SosAlertsPage: React.FC = () => {
                             <button
                               onClick={() => {
                                 unlockAudio();
+                                stopLiveAudioPlayback();
                                 if (playingChunkSeq !== null) {
-                                  if (activeChunkAudioRef.current) {
-                                    activeChunkAudioRef.current.pause();
-                                    activeChunkAudioRef.current = null;
-                                  }
-                                  setPlayingChunkSeq(null);
+                                  stopSliceAudio();
                                 } else if (alertChunks.length > 0) {
                                   playChunk(alertChunks[0], true);
                                 }
@@ -625,7 +832,7 @@ export const SosAlertsPage: React.FC = () => {
                         {/* Real-time buffer bar */}
                         <div className="space-y-1">
                           <div className="flex justify-between text-[10px] font-mono text-red-300">
-                            <span>Live Ingested Buffer: {bufferedSec}s / 30s</span>
+                            <span>Live Ingested Buffer: {bufferedSec}s / {expectedDurationSec}s</span>
                             <span>{progressPercent}% Complete</span>
                           </div>
                           <div className="w-full h-2 rounded-full bg-black/50 overflow-hidden border border-white/5">
@@ -661,7 +868,9 @@ export const SosAlertsPage: React.FC = () => {
                                       <Play className="w-3 h-3 text-red-400" />
                                     )}
                                     <span>
-                                      Slice #{chunk.seq} ({(chunk.seq - 1) * 5}-{chunk.seq * 5}s)
+                                      Slice #{chunk.seq} ({chunk.seq === 0
+                                        ? '0-5s'
+                                        : `${Math.max(0, (chunk.seq - 1) * 5)}-${Math.max(5, chunk.seq * 5)}s`})
                                     </span>
                                   </button>
                                 );

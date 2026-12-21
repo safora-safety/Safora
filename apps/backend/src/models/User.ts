@@ -16,6 +16,7 @@ export interface UserRow {
   age?: number | null;
   age_notice_ack?: boolean | null;
   terms_accepted_at?: Date | string | null;
+  password_changed_at?: Date | string | null;
   created_at: Date | string;
 }
 

@@ -3,6 +3,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { RouteCoord } from '../services/routingService';
 
 const JOURNEY_SESSION_KEY = '@safora_active_journey_session';
+const MAX_SESSION_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+function persistJourneyState(
+  state: Partial<JourneySessionState> & { startedAt?: number },
+) {
+  AsyncStorage.setItem(
+    JOURNEY_SESSION_KEY,
+    JSON.stringify({
+      ...state,
+      startedAt: state.startedAt ?? Date.now(),
+    }),
+  ).catch(() => {});
+}
 
 export interface JourneySessionState {
   isActive: boolean;
@@ -67,13 +80,7 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       selectedGuardianIds: data.selectedGuardianIds,
     };
     set(nextState);
-    AsyncStorage.setItem(
-      JOURNEY_SESSION_KEY,
-      JSON.stringify({
-        ...nextState,
-        startedAt: Date.now(),
-      }),
-    ).catch(() => {});
+    persistJourneyState({ ...nextState, startedAt: Date.now() });
   },
 
   updateSecondsRemaining: updater => {
@@ -84,10 +91,50 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
 
   setDeviation: (isDeviated, countdown = null) => {
     set({ isDeviated, deviationCountdown: countdown });
+    const state = get();
+    if (state.isActive && state.journeyId) {
+      persistJourneyState({
+        isActive: state.isActive,
+        journeyId: state.journeyId,
+        destination: state.destination,
+        routeCoords: state.routeCoords,
+        routeDistanceMeters: state.routeDistanceMeters,
+        routeDurationSeconds: state.routeDurationSeconds,
+        secondsRemaining: state.secondsRemaining,
+        isDeviated,
+        deviationCountdown: countdown,
+        guardianAlertDispatched: state.guardianAlertDispatched,
+        selectedGuardianIds: state.selectedGuardianIds,
+        startedAt:
+          Date.now() -
+          Math.max(0, state.routeDurationSeconds - state.secondsRemaining) *
+            1000,
+      });
+    }
   },
 
   setGuardianAlertDispatched: guardianAlertDispatched => {
     set({ guardianAlertDispatched });
+    const state = get();
+    if (state.isActive && state.journeyId) {
+      persistJourneyState({
+        isActive: state.isActive,
+        journeyId: state.journeyId,
+        destination: state.destination,
+        routeCoords: state.routeCoords,
+        routeDistanceMeters: state.routeDistanceMeters,
+        routeDurationSeconds: state.routeDurationSeconds,
+        secondsRemaining: state.secondsRemaining,
+        isDeviated: state.isDeviated,
+        deviationCountdown: state.deviationCountdown,
+        guardianAlertDispatched,
+        selectedGuardianIds: state.selectedGuardianIds,
+        startedAt:
+          Date.now() -
+          Math.max(0, state.routeDurationSeconds - state.secondsRemaining) *
+            1000,
+      });
+    }
   },
 
   stopSession: () => {
@@ -111,8 +158,13 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed && parsed.isActive && parsed.journeyId) {
-        const elapsedSeconds = parsed.startedAt
-          ? Math.floor((Date.now() - parsed.startedAt) / 1000)
+        const startedAt = Number(parsed.startedAt) || 0;
+        if (startedAt > 0 && Date.now() - startedAt > MAX_SESSION_AGE_MS) {
+          await AsyncStorage.removeItem(JOURNEY_SESSION_KEY).catch(() => {});
+          return;
+        }
+        const elapsedSeconds = startedAt
+          ? Math.floor((Date.now() - startedAt) / 1000)
           : 0;
         const remaining = Math.max(
           0,
