@@ -98,7 +98,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             });
           }
         } catch {
-          navigation.navigate('MainTabs');
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'MainTabs' }],
+          });
         }
       }
     } else {
@@ -106,12 +109,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setLocalError('Please enter your full name.');
         return;
       }
-      if (!phone.trim() || phone.trim().length < 10) {
+      const phoneDigits = phone.replace(/\D/g, '');
+      if (phoneDigits.length < 10) {
         setLocalError('Please enter a valid 10-digit phone number.');
         return;
       }
-      if (password.length < 6) {
-        setLocalError('Password must be at least 6 characters.');
+      if (password.length < 8) {
+        setLocalError('Password must be at least 8 characters.');
         return;
       }
       const ok = await register(
@@ -128,7 +132,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             routes: [{ name: 'Terms' }],
           });
         } catch {
-          navigation.navigate('Terms');
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'Terms' }],
+          });
         }
       }
     }
@@ -159,7 +166,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             });
           }
         } catch {
-          navigation.navigate('MainTabs');
+          navigation.reset({
+            index: 0,
+            routes: [{ name: 'MainTabs' }],
+          });
         }
       }
     } catch (err: unknown) {
@@ -358,7 +368,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </View>
             <TextInput
               style={styles.textInput}
-              placeholder="Minimum 6 characters"
+              placeholder="Minimum 8 characters"
               placeholderTextColor="#64748B"
               value={password}
               onChangeText={setPassword}
@@ -423,7 +433,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             ]}
             onPress={async () => {
               await enterAsGuest();
-              navigation.navigate('MainTabs');
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'MainTabs' }],
+              });
             }}
             activeOpacity={0.8}
           >
@@ -552,6 +565,7 @@ const styles = StyleSheet.create({
     color: '#FCA5A5',
     fontSize: 12,
     fontWeight: '600',
+    flex: 1,
   },
   formCard: {
     backgroundColor: '#0E1526',

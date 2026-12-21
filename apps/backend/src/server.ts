@@ -1,11 +1,12 @@
 import http from "http";
 import { Server as SocketIOServer } from "socket.io";
 import { app } from "./app";
-import { initDatabase } from "./config/database";
+import { initDatabase, pool } from "./config/database";
 import { runSystemDiagnostics } from "./config/diagnostics";
 import { SystemLogService } from "./services/systemLogService";
 import { setupJourneySockets } from "./sockets/journeySocket";
 import { WatchdogService } from "./services/watchdogService";
+import { AudioStitcherService } from "./services/audioStitcherService";
 
 const PORT = process.env.PORT || 5000;
 
@@ -41,6 +42,24 @@ setupJourneySockets(io);
 
 // Server startup and database bootstrap
 async function startServer(): Promise<void> {
+  // Initialize PostGIS schema, geography columns, and GiST indexes before listening
+  try {
+    await initDatabase();
+  } catch (dbErr) {
+    console.warn(
+      "[WARN] Database initialization deferred (will retry on incoming requests):",
+      dbErr,
+    );
+  }
+
+  // Initialize server-side deviation watchdog before accepting traffic
+  try {
+    await WatchdogService.initialize();
+    WatchdogService.startTick();
+  } catch (watchdogErr) {
+    console.warn("[WARN] Watchdog initialization deferred:", watchdogErr);
+  }
+
   server.listen(PORT, async () => {
     console.log(`[INFO] SAFORA Server running on port ${PORT}`);
     console.log(`[INFO] Health check: http://localhost:${PORT}/api/health`);
@@ -52,40 +71,41 @@ async function startServer(): Promise<void> {
     console.log(`[INFO] Journeys API: http://localhost:${PORT}/api/journeys`);
     console.log(`[INFO] SOS API:      http://localhost:${PORT}/api/sos`);
 
-    // Initialize PostGIS schema, geography columns, and GiST indexes
-    try {
-      await initDatabase();
-    } catch (dbErr) {
-      console.warn(
-        "[WARN] Background database initialization deferred:",
-        dbErr,
-      );
-    }
-
-    // Run startup system diagnostics
+    // Run startup system diagnostics asynchronously after server is listening
     try {
       await runSystemDiagnostics();
     } catch (diagErr) {
       console.warn("[WARN] Background system diagnostics deferred:", diagErr);
     }
-
-    // Initialize server-side deviation watchdog
-    try {
-      await WatchdogService.initialize();
-      WatchdogService.startTick();
-    } catch (watchdogErr) {
-      console.warn("[WARN] Watchdog initialization deferred:", watchdogErr);
-    }
   });
 }
 
 // Graceful Shutdown
+let isShuttingDown = false;
 function handleShutdown(signal: string): void {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   console.log(`[INFO] Received ${signal}. Gracefully closing server...`);
   WatchdogService.stopTick();
-  server.close(() => {
-    console.log("[INFO] HTTP server closed.");
-    process.exit(0);
+  AudioStitcherService.clearAllSessions();
+
+  const forceExitTimer = setTimeout(() => {
+    console.error("[ERROR] Forced shutdown after timeout.");
+    process.exit(1);
+  }, 10000);
+  forceExitTimer.unref();
+
+  io.close(() => {
+    server.close(async () => {
+      try {
+        await pool.end();
+      } catch (poolErr) {
+        console.warn("[WARN] Error closing database pool:", poolErr);
+      }
+      clearTimeout(forceExitTimer);
+      console.log("[INFO] HTTP server and database pool closed.");
+      process.exit(0);
+    });
   });
 }
 
@@ -107,6 +127,8 @@ process.on("uncaughtException", (error: Error) => {
     error.message,
     error.stack,
   );
+  // Exit non-zero so container orchestrator restarts cleanly
+  process.exit(1);
 });
 
 startServer().catch((err) => {

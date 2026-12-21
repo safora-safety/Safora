@@ -4,6 +4,7 @@ export interface ReportRow {
   id: number;
   user_id?: number | null;
   reporter_name?: string | null;
+  reporter_email?: string | null;
   category: HazardCategory;
   title: string;
   description?: string | null;
@@ -23,6 +24,7 @@ export interface ReportEntity {
   id: string | number;
   userId?: number | string | null;
   reporterName?: string;
+  reporterEmail?: string;
   category: HazardCategory;
   title: string;
   description?: string;
@@ -67,6 +69,7 @@ export class ReportModel {
       id: row.id,
       userId: row.user_id,
       reporterName: row.reporter_name || undefined,
+      reporterEmail: row.reporter_email || undefined,
       category: row.category,
       title: row.title,
       description: row.description || undefined,

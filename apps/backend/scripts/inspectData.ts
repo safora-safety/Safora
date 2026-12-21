@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import path from "path";
-dotenv.config({ path: path.resolve(__dirname, "../../.env") });
-import { db } from "../config/database";
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
+import { db } from "../src/config/database";
 
 async function check() {
   const users = await db.query(

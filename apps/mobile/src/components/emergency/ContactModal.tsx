@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -35,7 +35,7 @@ interface ContactModalProps {
     email?: string;
     relationship: string;
     id?: string;
-  }) => void;
+  }) => void | Promise<void>;
   initialData?: EditableContact | null;
 }
 
@@ -68,7 +68,10 @@ export const ContactModal: React.FC<ContactModalProps> = ({
   // Real-time guardian account verification state
   const [isCheckingEmail, setIsCheckingEmail] = useState(false);
   const [hasAccount, setHasAccount] = useState<boolean | null>(null);
+  const [checkError, setCheckError] = useState(false);
   const [guardianName, setGuardianName] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const checkSeqRef = useRef(0);
 
   useEffect(() => {
     if (initialData) {
@@ -89,32 +92,58 @@ export const ContactModal: React.FC<ContactModalProps> = ({
       setRelationship('Guardian');
       setCustomRel('');
     }
+    checkSeqRef.current++;
+    setIsCheckingEmail(false);
     setFormError(null);
     setHasAccount(null);
+    setCheckError(false);
     setGuardianName(null);
   }, [initialData, visible]);
 
   // Debounced email check against Safora DB
   useEffect(() => {
     const trimmed = email.trim().toLowerCase();
-    if (!trimmed || !trimmed.includes('@') || !trimmed.includes('.')) {
+    if (
+      !visible ||
+      !trimmed ||
+      !trimmed.includes('@') ||
+      !trimmed.includes('.')
+    ) {
+      checkSeqRef.current++;
+      setIsCheckingEmail(false);
       setHasAccount(null);
+      setCheckError(false);
       setGuardianName(null);
       return;
     }
 
     const timer = setTimeout(async () => {
+      const mySeq = ++checkSeqRef.current;
       setIsCheckingEmail(true);
-      const res = await SosService.checkGuardian(trimmed);
-      setHasAccount(res.exists);
-      setGuardianName(res.name || null);
-      setIsCheckingEmail(false);
+      try {
+        const res = await SosService.checkGuardian(trimmed);
+        if (mySeq === checkSeqRef.current) {
+          if (res.error) {
+            setCheckError(true);
+            setHasAccount(null);
+            setGuardianName(null);
+          } else {
+            setCheckError(false);
+            setHasAccount(res.exists);
+            setGuardianName(res.name || null);
+          }
+        }
+      } finally {
+        if (mySeq === checkSeqRef.current) {
+          setIsCheckingEmail(false);
+        }
+      }
     }, 450);
 
     return () => clearTimeout(timer);
-  }, [email]);
+  }, [email, visible]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const trimmedName = name.trim();
     const trimmedPhone = phone.trim().replace(/[^0-9+]/g, '');
     const trimmedEmail = email.trim().toLowerCase();
@@ -144,17 +173,28 @@ export const ContactModal: React.FC<ContactModalProps> = ({
         ? customRel.trim() || 'Trusted Contact'
         : relationship;
 
-    onSave({
-      id: initialData?.id,
-      name: trimmedName,
-      phone: trimmedPhone.startsWith('+')
-        ? trimmedPhone
-        : `+91 ${trimmedPhone}`,
-      email: trimmedEmail || undefined,
-      relationship: finalRel,
-    });
+    const normalizedPhone = trimmedPhone.startsWith('+')
+      ? trimmedPhone
+      : digitsOnly.length === 10
+        ? `+91 ${digitsOnly}`
+        : trimmedPhone;
 
-    onClose();
+    setFormError(null);
+    setIsSaving(true);
+    try {
+      await onSave({
+        id: initialData?.id,
+        name: trimmedName,
+        phone: normalizedPhone,
+        email: trimmedEmail || undefined,
+        relationship: finalRel,
+      });
+      onClose();
+    } catch (err: any) {
+      setFormError(err?.message || 'Failed to save contact. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -311,7 +351,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                   </Text>
                 </View>
               )}
-              {hasAccount === false && (
+              {hasAccount === false && !checkError && (
                 <View
                   style={[
                     styles.badgeWarning,
@@ -327,6 +367,24 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                   <Text style={[styles.badgeWarningText, { flex: 1 }]}>
                     Direct SMS Only • Guardian is not registered on Safora yet.
                     They will receive cellular SMS text alerts.
+                  </Text>
+                </View>
+              )}
+              {checkError && (
+                <View
+                  style={[
+                    styles.badgeNeutral,
+                    { flexDirection: 'row', alignItems: 'center' },
+                  ]}
+                >
+                  <Feather
+                    name="info"
+                    size={13}
+                    color="#94A3B8"
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={[styles.badgeNeutralText, { flex: 1 }]}>
+                    Unable to verify right now
                   </Text>
                 </View>
               )}
@@ -447,13 +505,24 @@ export const ContactModal: React.FC<ContactModalProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.saveBtn, { backgroundColor: colors.primary }]}
+              style={[
+                styles.saveBtn,
+                {
+                  backgroundColor: colors.primary,
+                  opacity: isSaving ? 0.7 : 1,
+                },
+              ]}
               onPress={handleSave}
+              disabled={isSaving}
               activeOpacity={0.85}
             >
-              <Text style={styles.saveBtnText}>
-                {initialData ? 'Update Contact' : 'Save Contact'}
-              </Text>
+              {isSaving ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.saveBtnText}>
+                  {initialData ? 'Update Contact' : 'Save Contact'}
+                </Text>
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -496,7 +565,7 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: 10,
   },
-  errorText: { color: '#EF4444', fontSize: 12, fontWeight: '600' },
+  errorText: { color: '#EF4444', fontSize: 12, fontWeight: '600', flex: 1 },
   group: { gap: 8 },
   labelWithBadge: {
     flexDirection: 'row',
@@ -537,6 +606,20 @@ const styles = StyleSheet.create({
   },
   badgeWarningText: {
     color: '#F59E0B',
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 15,
+  },
+  badgeNeutral: {
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  badgeNeutralText: {
+    color: '#94A3B8',
     fontSize: 11,
     fontWeight: '600',
     lineHeight: 15,

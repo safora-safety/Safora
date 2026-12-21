@@ -13,6 +13,7 @@ import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { notificationService } from './src/services/notificationService';
 import { ensureSocketConnected } from './src/services/socketService';
 import { GuardianSosLiveModal } from './src/components/guardian/GuardianSosLiveModal';
+import { useAuthStore } from './src/store/authStore';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -68,8 +69,15 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
 
 function AppContent(): React.JSX.Element {
   const { colors, isDark } = useTheme();
+  const isAuthenticated = useAuthStore(state => state.isAuthenticated);
+  const isGuest = useAuthStore(state => state.isGuest);
+  const canReceiveAlerts = isAuthenticated && !isGuest;
 
   useEffect(() => {
+    if (!canReceiveAlerts) {
+      return;
+    }
+
     notificationService.initialize();
     ensureSocketConnected().catch(() => {});
 
@@ -82,13 +90,13 @@ function AppContent(): React.JSX.Element {
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [canReceiveAlerts]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <RootNavigator />
-      <GuardianSosLiveModal />
+      {canReceiveAlerts && <GuardianSosLiveModal />}
     </View>
   );
 }

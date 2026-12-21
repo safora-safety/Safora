@@ -9,12 +9,12 @@ export interface AuthResponse {
 }
 
 export const authService = {
-  async login(email: string, password: string): Promise<AuthResponse> {
+  async login(email: string, password: string, persist = true): Promise<AuthResponse> {
     const response = await apiClient.post<AuthResponse>('/auth/login', {
       email,
       password,
     });
-    if (response.data.token) {
+    if (persist && response.data.token) {
       localStorage.setItem('safora_admin_token', response.data.token);
       localStorage.setItem('safora_admin_user', JSON.stringify(response.data.user));
     }

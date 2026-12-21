@@ -34,9 +34,8 @@ export class TrustedContactModel {
       name: row.name,
       phone: row.phone,
       email: row.email || undefined,
-      hasSaforaAccount:
-        hasSaforaAccount ?? Boolean(row.guardian_user_id || row.email),
-      status: (row.status as any) || "accepted",
+      hasSaforaAccount: hasSaforaAccount ?? Boolean(row.guardian_user_id),
+      status: (row.status as any) || "pending",
       guardianUserId: row.guardian_user_id || undefined,
       relationship: row.relationship || undefined,
       createdAt:

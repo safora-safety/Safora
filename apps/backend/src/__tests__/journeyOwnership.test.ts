@@ -168,7 +168,9 @@ describe("Journey Corridor Deviation & Ownership Authorization", () => {
       jest
         .spyOn(JourneyRepository, "updateLastLocation")
         .mockResolvedValueOnce();
-      jest.spyOn(JourneyRepository, "setDeviatedAt").mockResolvedValueOnce();
+      jest
+        .spyOn(JourneyRepository, "setDeviatedAt")
+        .mockResolvedValueOnce(true);
       jest
         .spyOn(UserRepository, "findById")
         .mockResolvedValueOnce({ id: 10, name: "Test Walker" } as any);

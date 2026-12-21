@@ -24,14 +24,32 @@
 # React Native Maps
 -keep class com.rnmaps.** { *; }
 
-# AsyncStorage
+# AsyncStorage (v3 Room DB & legacy)
+-keep class org.asyncstorage.** { *; }
 -keep class com.reactnativecommunity.asyncstorage.** { *; }
+
+# Nitro Modules
+-keep class com.margelo.nitro.** { *; }
+
+# Firebase
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.firebase.**
+
+# Keychain, Device Info, Google Sign-In, Geolocation, WebView, Image Picker, Config
+-keep class com.oblador.keychain.** { *; }
+-keep class com.learnium.RNDeviceInfo.** { *; }
+-keep class com.reactnativegooglesignin.** { *; }
+-keep class com.reactnativecommunity.geolocation.** { *; }
+-keep class com.reactnativecommunity.webview.** { *; }
+-keep class com.imagepicker.** { *; }
+-keep class com.lugg.RNCConfig.** { *; }
 
 # Google Play Services & OAuth
 -keep class com.google.android.gms.** { *; }
 -dontwarn com.google.android.gms.**
 
 # Custom Foreground Service & Bridge
+-keep class com.mobile.SafeWalkService* { *; }
 -keep class com.mobile.SafeWalkService** { *; }
 -keep class com.mobile.SafeWalkServiceModule** { *; }
 -keep class com.mobile.SafeWalkServicePackage** { *; }

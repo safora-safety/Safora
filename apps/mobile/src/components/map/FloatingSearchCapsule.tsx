@@ -16,24 +16,28 @@ interface FloatingSearchCapsuleProps {
   searchQuery: string;
   onSearchChange: (text: string) => void;
   onClear: () => void;
+  onSubmitEditing?: () => void;
   isLoading?: boolean;
   placeholder?: string;
   safetyScore?: number | null;
   onScorePress?: () => void;
   onFocus?: () => void;
   autoFocus?: boolean;
+  hasActiveDestination?: boolean;
 }
 
 export const FloatingSearchCapsule: React.FC<FloatingSearchCapsuleProps> = ({
   searchQuery,
   onSearchChange,
   onClear,
+  onSubmitEditing,
   isLoading = false,
   placeholder = 'Where are you walking to?',
   safetyScore = null,
   onScorePress,
   onFocus,
   autoFocus = false,
+  hasActiveDestination = false,
 }) => {
   const { colors, isDark } = useTheme();
 
@@ -74,6 +78,7 @@ export const FloatingSearchCapsule: React.FC<FloatingSearchCapsuleProps> = ({
         onFocus={onFocus}
         autoFocus={autoFocus}
         returnKeyType="search"
+        onSubmitEditing={onSubmitEditing}
         accessibilityLabel="Destination search bar"
       />
 
@@ -84,7 +89,7 @@ export const FloatingSearchCapsule: React.FC<FloatingSearchCapsuleProps> = ({
           color={colors.primary}
           style={styles.trailingAction}
         />
-      ) : searchQuery.length > 0 ? (
+      ) : searchQuery.length > 0 || hasActiveDestination ? (
         <TouchableOpacity
           onPress={onClear}
           style={styles.clearButton}

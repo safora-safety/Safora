@@ -208,8 +208,23 @@ const generateHtml = (
     var tileLayer = null;
     var markersMap = {};
     var polylineLayer = null;
-    var currentIsDark = ${isDark};
-    var currentLayer = '${initialLayer}';
+    var currentIsDark = ${JSON.stringify(Boolean(isDark))};
+    var currentLayer = ${JSON.stringify(initialLayer)};
+    var leafletInitRetries = 0;
+    var MAX_LEAFLET_RETRIES = 15;
+    var lastPrefetchLat = null;
+    var lastPrefetchLng = null;
+
+    function sanitizeColor(value, fallback) {
+      if (typeof value !== 'string') return fallback;
+      return /^#[0-9a-fA-F]{3,8}$|^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(\s*,\s*(0|1|0?\.\d+))?\s*\)$/.test(value.trim())
+        ? value.trim()
+        : fallback;
+    }
+
+    function isValidCoord(lat, lng) {
+      return typeof lat === 'number' && typeof lng === 'number' && isFinite(lat) && isFinite(lng);
+    }
 
     function getTileConfig(layerType, isDark) {
       if (layerType === 'satellite') {
@@ -248,7 +263,15 @@ const generateHtml = (
     function initMap() {
       if (map) return;
       if (typeof L === 'undefined') {
-        setTimeout(initMap, 80);
+        if (leafletInitRetries < MAX_LEAFLET_RETRIES) {
+          leafletInitRetries++;
+          setTimeout(initMap, 200);
+        } else if (window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'error',
+            message: 'Map library failed to load offline'
+          }));
+        }
         return;
       }
 
@@ -369,6 +392,14 @@ const generateHtml = (
             map.zoomOut(1);
           }
         });
+
+        mapContainer.addEventListener('touchcancel', function() {
+          if (isDoubleTapDragging) {
+            isDoubleTapDragging = false;
+            map.dragging.enable();
+          }
+          twoFingerTapCandidate = false;
+        });
       }
 
       setTimeout(function() {
@@ -382,27 +413,42 @@ const generateHtml = (
       }
     }
 
-    // Pre-cache surrounding 10km radius tiles into WebView disk cache
+    // Pre-cache surrounding tiles centered around user into WebView disk cache (~once per 2km move)
     window.cacheSurrounding10km = function(lat, lng) {
       try {
-        var deltaLat = 0.09;
-        var deltaLng = 0.10;
+        if (!isValidCoord(lat, lng)) return;
+        if (
+          lastPrefetchLat !== null &&
+          lastPrefetchLng !== null &&
+          Math.abs(lat - lastPrefetchLat) < 0.018 &&
+          Math.abs(lng - lastPrefetchLng) < 0.018
+        ) {
+          return;
+        }
+        lastPrefetchLat = lat;
+        lastPrefetchLng = lng;
+
         var z = 15;
-        var minX = Math.floor((lng - deltaLng + 180) / 360 * Math.pow(2, z));
-        var maxX = Math.floor((lng + deltaLng + 180) / 360 * Math.pow(2, z));
-        var minY = Math.floor((1 - Math.log(Math.tan((lat + deltaLat) * Math.PI / 180) + 1 / Math.cos((lat + deltaLat) * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, z));
-        var maxY = Math.floor((1 - Math.log(Math.tan((lat - deltaLat) * Math.PI / 180) + 1 / Math.cos((lat - deltaLat) * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, z));
-        
+        var n = Math.pow(2, z);
+        var centerX = Math.floor((lng + 180) / 360 * n);
+        var latRad = lat * Math.PI / 180;
+        var centerY = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+
         var cfg = getTileConfig(currentLayer, currentIsDark);
         var count = 0;
-        for (var x = minX; x <= maxX && count < 25; x++) {
-          for (var y = minY; y <= maxY && count < 25; y++) {
+        var radius = 2; // 5x5 grid centered on user
+        for (var dx = -radius; dx <= radius; dx++) {
+          for (var dy = -radius; dy <= radius; dy++) {
+            var x = centerX + dx;
+            var y = centerY + dy;
+            if (x < 0 || y < 0 || x >= n || y >= n) continue;
             var tileUrl = cfg.url
-              .replace('{z}', z)
-              .replace('{x}', x)
-              .replace('{y}', y)
+              .replace('{z}', String(z))
+              .replace('{x}', String(x))
+              .replace('{y}', String(y))
               .replace('{s}', 'a');
             var preloader = new Image();
+            preloader.crossOrigin = 'anonymous';
             preloader.src = tileUrl;
             count++;
           }
@@ -457,9 +503,9 @@ const generateHtml = (
     };
 
     window.recenterMap = function(lat, lng, zoom) {
-      if (map) {
+      if (map && isValidCoord(lat, lng)) {
         map.invalidateSize(false);
-        var targetZoom = (typeof zoom === 'number' && zoom > 0) ? zoom : map.getZoom();
+        var targetZoom = (typeof zoom === 'number' && isFinite(zoom) && zoom > 0) ? zoom : map.getZoom();
         map.setView([lat, lng], targetZoom, { animate: false });
         if (window.cacheSurrounding10km) {
           window.cacheSurrounding10km(lat, lng);
@@ -483,24 +529,29 @@ const generateHtml = (
       markersMap = {};
 
       markersList.forEach(function(m) {
+        if (!m || !isValidCoord(Number(m.latitude), Number(m.longitude))) return;
+        var lat = Number(m.latitude);
+        var lng = Number(m.longitude);
         var htmlIcon = '';
         var iconSize = [34, 34];
         var iconAnchor = [17, 17];
 
-        if (m.isUser) {
+        if (m.icon === 'walk' || m.icon === 'walking') {
+          var walkBg = sanitizeColor(m.color, '#4F46E5');
+          htmlIcon = '<div class="walker-marker" style="background:' + walkBg + ';"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"></path><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"></path></svg></div>';
+          iconSize = [36, 36];
+          iconAnchor = [18, 18];
+        } else if (m.isUser) {
           htmlIcon = '<div class="user-pulse"><div class="user-dot"></div></div>';
           iconSize = [32, 32];
           iconAnchor = [16, 16];
-        } else if (m.icon === 'walk' || m.icon === 'walking') {
-          htmlIcon = '<div class="walker-marker"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"></path><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"></path></svg></div>';
-          iconSize = [36, 36];
-          iconAnchor = [18, 18];
         } else if (m.icon === 'pin' || m.icon === 'dest') {
-          htmlIcon = '<div class="dest-marker"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg></div>';
+          var pinBg = sanitizeColor(m.color, '#EF4444');
+          htmlIcon = '<div class="dest-marker" style="background:' + pinBg + ';"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg></div>';
           iconSize = [36, 36];
           iconAnchor = [18, 18];
         } else {
-          var bg = m.color || '#F59E0B';
+          var bg = sanitizeColor(m.color, '#F59E0B');
           htmlIcon = '<div class="hazard-pin" style="background:' + bg + ';"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>';
         }
 
@@ -511,7 +562,11 @@ const generateHtml = (
           iconAnchor: iconAnchor
         });
 
-        var marker = L.marker([m.latitude, m.longitude], { icon: customIcon }).addTo(map);
+        if (markersMap[m.id]) {
+          map.removeLayer(markersMap[m.id]);
+        }
+
+        var marker = L.marker([lat, lng], { icon: customIcon }).addTo(map);
 
         marker.on('click', function(e) {
           L.DomEvent.stopPropagation(e);
@@ -540,12 +595,15 @@ const generateHtml = (
       }
       if (!points || points.length < 2) return;
 
-      var latlngs = points.map(function(p) { return [p.latitude, p.longitude]; });
+      var latlngs = points
+        .filter(function(p) { return p && isValidCoord(Number(p.latitude), Number(p.longitude)); })
+        .map(function(p) { return [Number(p.latitude), Number(p.longitude)]; });
+      if (latlngs.length < 2) return;
 
       // 150m Corridor Halo Buffer
       if (showHalo) {
         corridorHaloLayer = L.polyline(latlngs, {
-          color: haloColor || '#10B981',
+          color: sanitizeColor(haloColor, '#10B981'),
           weight: 42,
           opacity: 0.22,
           lineCap: 'round',
@@ -554,7 +612,7 @@ const generateHtml = (
       }
 
       polylineLayer = L.polyline(latlngs, {
-        color: color || '#4F46E5',
+        color: sanitizeColor(color, '#4F46E5'),
         weight: 5,
         opacity: 0.95,
         dashArray: isDashed ? '8, 8' : undefined
@@ -580,11 +638,12 @@ const generateHtml = (
 
       clustersLayer = L.layerGroup();
       clustersList.forEach(function(c) {
+        if (!c || !isValidCoord(Number(c.centerLatitude), Number(c.centerLongitude))) return;
         var radius = Math.min(600, 150 + ((c.pointCount || 2) - 2) * 50);
         var sev = Number(c.avgSeverity || 3);
         var color = sev >= 3.5 ? '#EF4444' : (sev >= 2.5 ? '#F59E0B' : '#10B981');
 
-        var circle = L.circle([c.centerLatitude, c.centerLongitude], {
+        var circle = L.circle([Number(c.centerLatitude), Number(c.centerLongitude)], {
           radius: radius,
           color: color,
           fillColor: color,
@@ -646,10 +705,12 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
     const [isMapLoaded, setIsMapLoaded] = useState(false);
     const [activeLayer, setActiveLayer] = useState<MapLayerType>(mapLayer);
     const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
+    const [webViewKey, setWebViewKey] = useState(0);
 
     useImperativeHandle(ref, () => ({
       recenter: (latitude: number, longitude: number, newZoom?: number) => {
-        const script = `if (window.recenterMap) { window.recenterMap(${latitude}, ${longitude}, ${newZoom || zoom}); }; true;`;
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+        const script = `if (window.recenterMap) { window.recenterMap(${JSON.stringify(latitude)}, ${JSON.stringify(longitude)}, ${JSON.stringify(newZoom || zoom)}); }; true;`;
         webViewRef.current?.injectJavaScript(script);
       },
       zoomIn: () => {
@@ -661,14 +722,15 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
         webViewRef.current?.injectJavaScript(script);
       },
       cache10km: (latitude: number, longitude: number) => {
-        const script = `if (window.cacheSurrounding10km) { window.cacheSurrounding10km(${latitude}, ${longitude}); }; true;`;
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+        const script = `if (window.cacheSurrounding10km) { window.cacheSurrounding10km(${JSON.stringify(latitude)}, ${JSON.stringify(longitude)}); }; true;`;
         webViewRef.current?.injectJavaScript(script);
       },
       setMapLayer: (layer: MapLayerType) => {
         switchLayer(layer);
       },
       set3DTilt: (enabled: boolean) => {
-        const script = `if (window.set3DTilt) { window.set3DTilt(${Boolean(enabled)}); }; true;`;
+        const script = `if (window.set3DTilt) { window.set3DTilt(${JSON.stringify(Boolean(enabled))}); }; true;`;
         webViewRef.current?.injectJavaScript(script);
       },
     }));
@@ -676,7 +738,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
     const switchLayer = (layer: MapLayerType) => {
       setActiveLayer(layer);
       onLayerChange?.(layer);
-      const script = `if (window.setMapLayer) { window.setMapLayer('${layer}'); }; true;`;
+      const script = `if (window.setMapLayer) { window.setMapLayer(${JSON.stringify(layer)}); }; true;`;
       webViewRef.current?.injectJavaScript(script);
     };
 
@@ -704,7 +766,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
     // Send polyline update whenever polyline changes
     useEffect(() => {
       if (!isMapLoaded) return;
-      const script = `if (window.renderPolyline) { window.renderPolyline(${JSON.stringify(polyline || [])}, "${polylineColor}", ${polylineDash}, ${Boolean(showCorridorHalo)}, "${corridorHaloColor}"); }; true;`;
+      const script = `if (window.renderPolyline) { window.renderPolyline(${JSON.stringify(polyline || [])}, ${JSON.stringify(polylineColor)}, ${JSON.stringify(Boolean(polylineDash))}, ${JSON.stringify(Boolean(showCorridorHalo))}, ${JSON.stringify(corridorHaloColor)}); }; true;`;
       webViewRef.current?.injectJavaScript(script);
     }, [
       polyline,
@@ -761,12 +823,12 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
           prevCenterRef.current = { lat: c.latitude, lng: c.longitude };
           const initScript = `
             if (window.invalidateMapSize) { window.invalidateMapSize(); }
-            if (window.recenterMap) { window.recenterMap(${c.latitude}, ${c.longitude}, ${zoom}); }
+            if (window.recenterMap) { window.recenterMap(${JSON.stringify(c.latitude)}, ${JSON.stringify(c.longitude)}, ${JSON.stringify(zoom)}); }
             if (window.renderMarkers) { window.renderMarkers(${JSON.stringify(markers)}); }
             if (window.renderClusters) { window.renderClusters(${JSON.stringify(clusters || [])}); }
-            if (window.renderPolyline) { window.renderPolyline(${JSON.stringify(polyline || [])}, "${polylineColor}", ${polylineDash}, ${Boolean(showCorridorHalo)}, "${corridorHaloColor}"); }
-            if (window.set3DTilt) { window.set3DTilt(${Boolean(tilt3D)}); }
-            if (window.setMapLayer) { window.setMapLayer('${activeLayer}'); }
+            if (window.renderPolyline) { window.renderPolyline(${JSON.stringify(polyline || [])}, ${JSON.stringify(polylineColor)}, ${JSON.stringify(Boolean(polylineDash))}, ${JSON.stringify(Boolean(showCorridorHalo))}, ${JSON.stringify(corridorHaloColor)}); }
+            if (window.set3DTilt) { window.set3DTilt(${JSON.stringify(Boolean(tilt3D))}); }
+            if (window.setMapLayer) { window.setMapLayer(${JSON.stringify(activeLayer)}); }
             true;
           `;
           webViewRef.current?.injectJavaScript(initScript);
@@ -795,6 +857,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
     return (
       <View style={[styles.container, style]} onLayout={handleLayout}>
         <WebView
+          key={webViewKey}
           ref={webViewRef}
           originWhitelist={['*']}
           source={{
@@ -817,6 +880,13 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
             webViewRef.current?.injectJavaScript(
               'if (window.invalidateMapSize) { window.invalidateMapSize(); }; true;',
             );
+          }}
+          onRenderProcessGone={() => {
+            setIsMapLoaded(false);
+            setWebViewKey(k => k + 1);
+          }}
+          onError={() => {
+            setIsMapLoaded(false);
           }}
           onMessage={handleMessage}
         />

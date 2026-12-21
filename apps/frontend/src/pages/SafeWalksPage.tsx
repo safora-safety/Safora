@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { journeyService, ActiveJourney } from '../services/journeyService';
 import { useSocket } from '../context/SocketContext';
 import { Badge } from '../components/common/Badge';
@@ -40,11 +40,49 @@ export const SafeWalksPage: React.FC = () => {
   const [selectedJourney, setSelectedJourney] = useState<ActiveJourney | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | number | null>(null);
+  const [corridorThresholdMeters, setCorridorThresholdMeters] = useState<number>(150);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hashHandledRef = useRef(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3500);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const formatCoords = (loc?: { latitude?: number | null; longitude?: number | null } | null, digits = 4): string => {
+    if (!loc) return 'N/A';
+    const lat = Number(loc.latitude);
+    const lng = Number(loc.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return 'N/A';
+    return `${lat.toFixed(digits)}, ${lng.toFixed(digits)}`;
+  };
+
+  useEffect(() => {
+    journeyService
+      .getCorridorConfig()
+      .then((threshold) => {
+        if (Number.isFinite(threshold) && threshold > 0) {
+          setCorridorThresholdMeters(threshold);
+        }
+      })
+      .catch(() => {
+        // Keep documented default of 150m if config fetch fails
+      });
+  }, []);
 
   const loadJourneys = async (silent = false) => {
     if (!silent) setIsLoading(true);
@@ -54,6 +92,14 @@ export const SafeWalksPage: React.FC = () => {
       const result = await journeyService.getAllJourneys();
       setJourneys(result);
       setLastRefreshed(new Date().toLocaleTimeString());
+      if (!hashHandledRef.current && window.location.hash.startsWith('#journey-')) {
+        const targetId = window.location.hash.replace('#journey-', '').trim();
+        const matched = result.find((j) => String(j.id) === targetId);
+        if (matched) {
+          setSelectedJourney(matched);
+          hashHandledRef.current = true;
+        }
+      }
     } catch (err) {
       console.error('Failed to load journeys:', err);
       if (!silent) setLoadError("Couldn't load Safe Walks from backend. Please verify your connection.");
@@ -86,6 +132,11 @@ export const SafeWalksPage: React.FC = () => {
         if (soundEnabled) {
           try {
             const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+            const closeTimer = setTimeout(() => {
+              if (audioCtx.state !== 'closed') {
+                audioCtx.close().catch(() => {});
+              }
+            }, 3000);
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
             osc.type = 'sawtooth';
@@ -95,27 +146,34 @@ export const SafeWalksPage: React.FC = () => {
             gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
             osc.connect(gain);
             gain.connect(audioCtx.destination);
+            osc.onended = () => {
+              clearTimeout(closeTimer);
+              try {
+                osc.disconnect();
+                gain.disconnect();
+              } catch {}
+              audioCtx.close().catch(() => {});
+            };
             osc.start();
             osc.stop(audioCtx.currentTime + 0.4);
           } catch { }
         }
       }
 
-      setJourneys((prev) =>
-        prev.map((j) => {
-          if (String(j.id) === String(data.journeyId)) {
-            return {
-              ...j,
-              currentLocation: { latitude: data.latitude, longitude: data.longitude },
-              lastLocation: { latitude: data.latitude, longitude: data.longitude },
-              status: data.deviated ? 'deviated' : j.status === 'deviated' ? 'active' : j.status,
-              battery: data.battery ?? j.battery,
-              speed: data.speed ?? j.speed,
-            };
-          }
-          return j;
-        })
-      );
+      const patchJourney = (j: ActiveJourney): ActiveJourney => {
+        if (String(j.id) !== String(data.journeyId)) return j;
+        return {
+          ...j,
+          currentLocation: { latitude: Number(data.latitude), longitude: Number(data.longitude) },
+          lastLocation: { latitude: Number(data.latitude), longitude: Number(data.longitude) },
+          status: data.deviated ? 'deviated' : j.status === 'deviated' ? 'active' : j.status,
+          battery: data.battery ?? j.battery,
+          speed: data.speed ?? j.speed,
+        };
+      };
+
+      setJourneys((prev) => prev.map(patchJourney));
+      setSelectedJourney((prev) => (prev ? patchJourney(prev) : null));
     };
 
     const handleStart = () => {
@@ -123,11 +181,20 @@ export const SafeWalksPage: React.FC = () => {
     };
 
     const handleEnded = (data: any) => {
-      setJourneys((prev) =>
-        prev.map((j) =>
-          String(j.id) === String(data.journeyId) ? { ...j, status: data.status } : j
-        )
-      );
+      if (data.status === 'deleted') {
+        setJourneys((prev) => prev.filter((j) => String(j.id) !== String(data.journeyId)));
+        setSelectedJourney((prev) =>
+          prev && String(prev.id) === String(data.journeyId) ? null : prev
+        );
+        return;
+      }
+      const endedAtValue = data.endedAt || data.ended_at || new Date().toISOString();
+      const applyEnded = (j: ActiveJourney): ActiveJourney =>
+        String(j.id) === String(data.journeyId)
+          ? { ...j, status: data.status, endedAt: endedAtValue }
+          : j;
+      setJourneys((prev) => prev.map(applyEnded));
+      setSelectedJourney((prev) => (prev ? applyEnded(prev) : null));
     };
 
     socket.on('journey:location', handleLocation);
@@ -145,6 +212,7 @@ export const SafeWalksPage: React.FC = () => {
     try {
       const startTime = new Date(startedAt).getTime();
       const endTime = endedAt ? new Date(endedAt).getTime() : Date.now();
+      if (isNaN(startTime) || isNaN(endTime)) return 'N/A';
       const diffMs = Math.max(0, endTime - startTime);
       const mins = Math.floor(diffMs / 60000);
       if (mins >= 60) {
@@ -202,10 +270,14 @@ export const SafeWalksPage: React.FC = () => {
   const completedCount = journeys.filter((j) => j.status === 'completed').length;
   const cancelledCount = journeys.filter((j) => j.status === 'cancelled').length;
 
-  const copyTrackingLink = (journeyId: string | number) => {
+  const copyTrackingLink = async (journeyId: string | number) => {
     const url = `${window.location.origin}/safewalks#journey-${journeyId}`;
-    navigator.clipboard.writeText(url);
-    showToast(`Tracking link for Session #${journeyId} copied to clipboard!`);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(`Tracking link for Session #${journeyId} copied to clipboard!`);
+    } catch {
+      showToast('Could not copy link — clipboard access denied by browser.');
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -334,13 +406,13 @@ export const SafeWalksPage: React.FC = () => {
           />
         </div>
 
-        <div className={statusFilter === 'completed' ? 'ring-2 ring-blue-500 rounded-2xl' : ''}>
+        <div className={statusFilter === 'completed' ? 'ring-2 ring-cyan-500 rounded-2xl' : ''}>
           <StatCard
             title="Completed"
             value={completedCount}
             subtitle={statusFilter === 'completed' ? '● Active filter' : 'Safely arrived'}
-            icon={<CheckCircle className="w-5 h-5 text-blue-400" />}
-            color="blue"
+            icon={<CheckCircle className="w-5 h-5 text-cyan-400" />}
+            variant="info"
             onClick={() => setStatusFilter('completed')}
           />
         </div>
@@ -510,8 +582,7 @@ export const SafeWalksPage: React.FC = () => {
                       <div className="min-w-0">
                         <span className="text-[10px] uppercase font-mono text-gray-400 block">Origin</span>
                         <span className="text-white font-medium truncate block">
-                          {journey.origin?.name ||
-                            `Lat ${journey.origin?.latitude?.toFixed(4)}, Lng ${journey.origin?.longitude?.toFixed(4)}`}
+                          {journey.origin?.name || formatCoords(journey.origin, 4)}
                         </span>
                       </div>
                     </div>
@@ -523,8 +594,7 @@ export const SafeWalksPage: React.FC = () => {
                       <div className="min-w-0">
                         <span className="text-[10px] uppercase font-mono text-gray-400 block">Destination</span>
                         <span className="text-white font-medium truncate block">
-                          {journey.destination?.name ||
-                            `Lat ${journey.destination?.latitude?.toFixed(4)}, Lng ${journey.destination?.longitude?.toFixed(4)}`}
+                          {journey.destination?.name || formatCoords(journey.destination, 4)}
                         </span>
                       </div>
                     </div>
@@ -538,10 +608,10 @@ export const SafeWalksPage: React.FC = () => {
                         {journey.battery}%
                       </span>
                     )}
-                    {journey.speed != null && (
+                    {journey.speed != null && Number.isFinite(Number(journey.speed)) && (
                       <span className="flex items-center gap-1 text-indigo-400">
                         <Gauge className="w-3.5 h-3.5" />
-                        {journey.speed.toFixed(1)} km/h
+                        {(Number(journey.speed) * 3.6).toFixed(1)} km/h
                       </span>
                     )}
                     <span className="flex items-center gap-1">
@@ -556,7 +626,7 @@ export const SafeWalksPage: React.FC = () => {
                     <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center gap-2.5">
                       <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
                       <span>
-                        Walker deviated &gt; 150m from safe walking corridor. Emergency alert sent.
+                        Walker deviated &gt; {corridorThresholdMeters}m from safe walking corridor. Emergency alert sent.
                       </span>
                     </div>
                   )}
@@ -679,7 +749,7 @@ export const SafeWalksPage: React.FC = () => {
                   {selectedJourney.origin?.name || 'Initial Departure Point'}
                 </div>
                 <div className="font-mono text-gray-400 text-[11px]">
-                  {selectedJourney.origin?.latitude?.toFixed(5)}, {selectedJourney.origin?.longitude?.toFixed(5)}
+                  {formatCoords(selectedJourney.origin, 5)}
                 </div>
               </div>
 
@@ -692,7 +762,7 @@ export const SafeWalksPage: React.FC = () => {
                   {selectedJourney.destination?.name || 'Arrival Destination'}
                 </div>
                 <div className="font-mono text-gray-400 text-[11px]">
-                  {selectedJourney.destination?.latitude?.toFixed(5)}, {selectedJourney.destination?.longitude?.toFixed(5)}
+                  {formatCoords(selectedJourney.destination, 5)}
                 </div>
               </div>
             </div>
@@ -703,7 +773,7 @@ export const SafeWalksPage: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <MapPin className="w-4 h-4 text-emerald-400" />
                   <span className="text-gray-300">
-                    Last Live GPS: {(selectedJourney.currentLocation || selectedJourney.lastLocation)?.latitude.toFixed(5)}, {(selectedJourney.currentLocation || selectedJourney.lastLocation)?.longitude.toFixed(5)}
+                    Last Live GPS: {formatCoords(selectedJourney.currentLocation || selectedJourney.lastLocation, 5)}
                   </span>
                 </div>
                 {selectedJourney.battery != null && (

@@ -9,6 +9,21 @@ interface CacheEntry<T> {
  */
 export class MemoryCache {
   private static store = new Map<string, CacheEntry<any>>();
+  private static readonly MAX_ENTRIES = 500;
+  private static sweepTimer: NodeJS.Timeout | null = null;
+
+  private static ensureSweepTimer(): void {
+    if (this.sweepTimer) return;
+    this.sweepTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [key, entry] of this.store.entries()) {
+        if (now > entry.expiresAt) {
+          this.store.delete(key);
+        }
+      }
+    }, 60 * 1000);
+    this.sweepTimer.unref();
+  }
 
   static get<T>(key: string): T | null {
     const entry = this.store.get(key);
@@ -21,6 +36,22 @@ export class MemoryCache {
   }
 
   static set<T>(key: string, data: T, ttlSeconds = 15): void {
+    this.ensureSweepTimer();
+    if (!this.store.has(key) && this.store.size >= this.MAX_ENTRIES) {
+      const now = Date.now();
+      for (const [k, entry] of this.store.entries()) {
+        if (now > entry.expiresAt) {
+          this.store.delete(k);
+        }
+      }
+      // If still full, evict oldest inserted key
+      if (this.store.size >= this.MAX_ENTRIES) {
+        const oldestKey = this.store.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.store.delete(oldestKey);
+        }
+      }
+    }
     this.store.set(key, {
       data,
       expiresAt: Date.now() + ttlSeconds * 1000,

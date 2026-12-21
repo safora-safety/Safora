@@ -117,11 +117,16 @@ export async function changePassword(
       );
     }
 
-    await AuthService.changePassword(req.user.id, oldPassword, newPassword);
+    const { token } = await AuthService.changePassword(
+      req.user.id,
+      oldPassword,
+      newPassword,
+    );
 
     res.status(200).json({
       success: true,
       message: "Password changed successfully",
+      token,
     });
   } catch (err) {
     next(err);

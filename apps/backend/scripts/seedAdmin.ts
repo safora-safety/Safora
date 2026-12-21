@@ -3,9 +3,9 @@ import dotenv from "dotenv";
 import path from "path";
 
 // Ensure environment variables are loaded
-dotenv.config({ path: path.resolve(__dirname, "../../.env") });
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
 
-import { db, initDatabase } from "../config/database";
+import { db, initDatabase } from "../src/config/database";
 
 async function seedAdmin(): Promise<void> {
   const adminEmail = (process.env.ADMIN_EMAIL || "").toLowerCase().trim();
@@ -43,7 +43,7 @@ async function seedAdmin(): Promise<void> {
     const user = existingRes.rows[0];
     await db.query(
       `UPDATE users 
-       SET password = $1, role = 'admin', name = $2 
+       SET password = $1, password_changed_at = CURRENT_TIMESTAMP, role = 'admin', name = $2 
        WHERE id = $3;`,
       [hashedPassword, adminName, user.id],
     );

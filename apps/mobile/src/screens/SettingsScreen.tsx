@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -53,6 +53,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [isBatteryUnrestricted, setIsBatteryUnrestricted] = useState(false);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
   const [showBatteryGuideModal, setShowBatteryGuideModal] = useState(false);
+  const batteryTimersRef = useRef<any[]>([]);
+
+  useEffect(() => {
+    return () => {
+      batteryTimersRef.current.forEach(t => clearTimeout(t));
+      batteryTimersRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     AudioRecorderService.isPermissionGranted().then(setMicGranted);
@@ -66,11 +74,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     const success =
       await BatteryOptimizationService.requestIgnoreBatteryOptimizations();
     if (success) {
-      setTimeout(async () => {
+      const t = setTimeout(async () => {
         const unrestricted =
           await BatteryOptimizationService.isIgnoringBatteryOptimizations();
         setIsBatteryUnrestricted(unrestricted);
       }, 1500);
+      batteryTimersRef.current.push(t);
     } else {
       setShowBatteryGuideModal(true);
     }
@@ -78,11 +87,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleOpenManufacturerSettings = async () => {
     await BatteryOptimizationService.openManufacturerPowerSettings();
-    setTimeout(async () => {
+    const t = setTimeout(async () => {
       const unrestricted =
         await BatteryOptimizationService.isIgnoringBatteryOptimizations();
       setIsBatteryUnrestricted(unrestricted);
     }, 2000);
+    batteryTimersRef.current.push(t);
   };
 
   const handleManageMic = async () => {
@@ -111,14 +121,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       AsyncStorage.getItem('@safora_pref_high_accuracy_gps'),
       AsyncStorage.getItem('@safora_pref_hazard_alerts'),
       AsyncStorage.getItem('@safora_pref_reached_notification'),
-    ]).then(([sos, haptic, siren, gps, hazards, reached]) => {
-      if (sos !== null) setSosCountdown(sos === 'true');
-      if (haptic !== null) setHapticSos(haptic === 'true');
-      if (siren !== null) setLoudSiren(siren === 'true');
-      if (gps !== null) setHighAccuracyGps(gps === 'true');
-      if (hazards !== null) setHazardAlerts(hazards === 'true');
-      if (reached !== null) setReachedNotification(reached === 'true');
-    });
+    ])
+      .then(([sos, haptic, siren, gps, hazards, reached]) => {
+        if (sos !== null) setSosCountdown(sos === 'true');
+        if (haptic !== null) setHapticSos(haptic === 'true');
+        if (siren !== null) setLoudSiren(siren === 'true');
+        if (gps !== null) setHighAccuracyGps(gps === 'true');
+        if (hazards !== null) setHazardAlerts(hazards === 'true');
+        if (reached !== null) setReachedNotification(reached === 'true');
+      })
+      .catch(() => {});
   }, []);
 
   const toggleSosCountdown = (val: boolean) => {
@@ -149,10 +161,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const handleClearCache = async () => {
     try {
       await AsyncStorage.removeItem('@safora_cached_nearby_hazards');
-      Alert.alert(
-        'Cache Cleared',
-        'Local map tiles and cached radar hazards have been cleared successfully.',
-      );
+      Alert.alert('Cache Cleared', 'Cached nearby hazards cleared.');
     } catch {
       Alert.alert('Notice', 'Cache reset completed.');
     }
@@ -183,10 +192,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             try {
               const res = await AuthService.deleteAccount();
               if (res.success) {
+                await logout();
                 Alert.alert(
                   'Account Deleted',
                   'Your account and all associated personal data have been completely purged from SAFORA servers.',
-                  [{ text: 'OK', onPress: logout }],
+                  [{ text: 'OK' }],
                 );
               } else {
                 Alert.alert(
@@ -487,7 +497,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 High-Accuracy GPS Buffer
               </Text>
               <Text style={[styles.settingSub, { color: colors.textMuted }]}>
-                Sub-meter GPS precision for Safe Walk corridors
+                Prefer high-accuracy GPS locks for location lookups
               </Text>
             </View>
             <Switch
@@ -520,7 +530,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Proximity Hazard Alerts
               </Text>
               <Text style={[styles.settingSub, { color: colors.textMuted }]}>
-                Warn when approaching unlit areas or hazards within 1km
+                Saved preference (coming soon — alerts not yet active)
               </Text>
             </View>
             <Switch
@@ -541,7 +551,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Safe Walk Arrival Confirmations
               </Text>
               <Text style={[styles.settingSub, { color: colors.textMuted }]}>
-                Prompt "I Reached Safely" broadcast upon arrival
+                Saved preference (coming soon)
               </Text>
             </View>
             <Switch

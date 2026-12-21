@@ -18,9 +18,9 @@ export interface ProcessAudioChunkInput {
 
 export async function processSosAudioChunk(
   data: ProcessAudioChunkInput,
-): Promise<{ success: boolean; seq: number; alertId: string | number }> {
+): Promise<{ success: boolean; seq: number; alertId: number }> {
   const alertIdNum = Number(data.alertId);
-  if (isNaN(alertIdNum)) {
+  if (!Number.isSafeInteger(alertIdNum) || alertIdNum <= 0) {
     throw new AppError("Invalid alert ID", 400);
   }
 
@@ -50,36 +50,39 @@ export async function processSosAudioChunk(
   }
 
   console.log(
-    `[AudioStream] Ingested live audio slice #${data.seq} for alert ${data.alertId} (${data.durationSec || 5}s, isLast=${Boolean(data.isLast)})`,
+    `[AudioStream] Ingested live audio slice #${data.seq} for alert ${alertIdNum} (${data.durationSec || 5}s, isLast=${Boolean(data.isLast)})`,
   );
 
-  const guardianUserIds = await SosRepository.findGuardianUserIds(
-    alert.user_id,
-  );
+  // Never leak test drill audio to real guardians (staff only)
+  const isTest = Boolean(alert.is_test);
+  const guardianUserIds = isTest
+    ? []
+    : await SosRepository.findGuardianUserIds(alert.user_id);
 
-  // 1. Instantly forward live audio slice to alert room, staff, and guardians
+  // 1. Instantly forward live audio slice to alert room, staff, and (for real SOS) accepted guardians
   broadcastSosLiveAudioChunk({
-    alertId: data.alertId,
+    alertId: alertIdNum,
     seq: data.seq,
     totalChunksExpected: data.totalChunksExpected,
     durationSec: data.durationSec,
     mimeType: data.mimeType,
     data: data.data,
     isLast: data.isLast,
+    isTest,
     guardianUserIds,
   });
 
   // 2. Disk staging & server watchdog management (auto-stitch fallback if client dies)
   AudioStitcherService.handleIncomingChunk({
-    alertId: data.alertId,
-    userId: data.userId,
+    alertId: alertIdNum,
+    userId: alert.user_id,
     seq: data.seq,
     dataBase64: data.data,
     isLast: Boolean(data.isLast),
     sampleRate: data.sampleRate,
   }).catch((err) => {
     console.warn(
-      `[AudioStream] Error staging audio chunk for alert ${data.alertId}:`,
+      `[AudioStream] Error staging audio chunk for alert ${alertIdNum}:`,
       err,
     );
   });
@@ -87,6 +90,6 @@ export async function processSosAudioChunk(
   return {
     success: true,
     seq: data.seq,
-    alertId: data.alertId,
+    alertId: alertIdNum,
   };
 }

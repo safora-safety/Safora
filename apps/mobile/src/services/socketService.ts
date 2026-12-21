@@ -4,6 +4,7 @@ import { API_BASE_URL } from './apiClient';
 
 let socket: Socket | null = null;
 const pendingAudioChunks: any[] = [];
+const MAX_PENDING_AUDIO_CHUNKS = 50;
 
 // Socket host is origin of API_BASE_URL (stripping trailing /api)
 const SOCKET_URL = API_BASE_URL.replace(/\/api\/?$/, '');
@@ -48,9 +49,17 @@ export async function ensureSocketConnected(
       }
       return new Promise<Socket | null>(resolve => {
         let finished = false;
+        const onConnect = () => {
+          if (!finished) {
+            finished = true;
+            clearTimeout(timer);
+            resolve(s);
+          }
+        };
         const timer = setTimeout(() => {
           if (!finished) {
             finished = true;
+            s.off('connect', onConnect);
             console.warn(
               '[Socket.IO Mobile] ensureSocketConnected timed out waiting for connect event (will continue background reconnect)',
             );
@@ -58,13 +67,7 @@ export async function ensureSocketConnected(
           }
         }, timeoutMs);
 
-        s.once('connect', () => {
-          if (!finished) {
-            finished = true;
-            clearTimeout(timer);
-            resolve(s);
-          }
-        });
+        s.once('connect', onConnect);
 
         if (!s.connected) {
           s.connect();
@@ -79,8 +82,12 @@ export async function ensureSocketConnected(
 
 export function connectSocket(jwt: string): Socket {
   if (socket) {
+    const prevToken = (socket.auth as any)?.token;
     (socket.auth as any) = { token: jwt };
-    if (!socket.connected) {
+    if (prevToken !== jwt) {
+      socket.disconnect();
+      socket.connect();
+    } else if (!socket.connected) {
       socket.connect();
     }
     return socket;
@@ -179,6 +186,9 @@ export function emitSosAudioChunk(data: {
   if (socket?.connected) {
     socket.emit('sos:audio_chunk', data);
   } else {
+    if (pendingAudioChunks.length >= MAX_PENDING_AUDIO_CHUNKS) {
+      pendingAudioChunks.shift();
+    }
     pendingAudioChunks.push(data);
     ensureSocketConnected(4000).catch(() => {});
   }
@@ -212,25 +222,19 @@ export function leaveSosAlertRoom(alertId: string | number): void {
 }
 
 export function onSosLiveAudioChunk(cb: (payload: any) => void): () => void {
-  if (!socket) return () => {};
-  socket.on('sos:live_audio_chunk', cb);
-  return () => {
-    socket?.off('sos:live_audio_chunk', cb);
-  };
+  return registerListener('sos:live_audio_chunk', cb);
 }
 
 export function onSosAudio(cb: (payload: any) => void): () => void {
-  if (!socket) return () => {};
-  socket.on('sos:audio', cb);
-  return () => {
-    socket?.off('sos:audio', cb);
-  };
+  return registerListener('sos:audio', cb);
 }
 
-export function disconnectSocket(): void {
-  activeRooms.clear();
-  activeSosRooms.clear();
-  pendingAudioChunks.length = 0;
+export function disconnectSocket(options?: { clearRooms?: boolean }): void {
+  if (options?.clearRooms !== false) {
+    activeRooms.clear();
+    activeSosRooms.clear();
+    pendingAudioChunks.length = 0;
+  }
   if (socket) {
     socket.disconnect();
     socket = null;

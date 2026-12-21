@@ -112,28 +112,6 @@ export const MainTabNavigator: React.FC = () => {
     return () => backSubscription.remove();
   }, [tabHistory, activeTab]);
 
-  const renderActiveScreen = () => {
-    switch (activeTab) {
-      case 'Home':
-        return (
-          <HomeScreen
-            onNavigateTab={(tab, params) => handleNavigateTab(tab, params)}
-          />
-        );
-      case 'Map':
-        return (
-          <MapScreen
-            onNavigateTab={handleNavigateTab}
-            route={mapParams ? { params: mapParams } : undefined}
-          />
-        );
-      case 'SafeWalk':
-        return <SafeWalkScreen initialDestination={safeWalkDestination} />;
-      case 'Profile':
-        return <ProfileScreen />;
-    }
-  };
-
   return (
     <View style={styles.container}>
       {/* Screen Container with preserved screen state */}
@@ -158,6 +136,7 @@ export const MainTabNavigator: React.FC = () => {
           <MapScreen
             onNavigateTab={handleNavigateTab}
             route={mapParams ? { params: mapParams } : undefined}
+            isFocused={activeTab === 'Map'}
           />
         </View>
 
@@ -167,7 +146,10 @@ export const MainTabNavigator: React.FC = () => {
             activeTab === 'SafeWalk' ? styles.visible : styles.hidden,
           ]}
         >
-          <SafeWalkScreen initialDestination={safeWalkDestination} />
+          <SafeWalkScreen
+            initialDestination={safeWalkDestination}
+            isFocused={activeTab === 'SafeWalk'}
+          />
         </View>
 
         <View

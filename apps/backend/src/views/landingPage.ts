@@ -1,5 +1,14 @@
 import { Request, Response } from "express";
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function renderLandingPage(req: Request, res: Response) {
   // If client prefers JSON (e.g. mobile app, curl, server-to-server)
   if (req.accepts(["json", "html"]) === "json") {
@@ -538,7 +547,7 @@ export function renderLandingPage(req: Request, res: Response) {
         <div class="stat-card">
           <span class="stat-label">Process Uptime</span>
           <span class="stat-value font-mono">${uptimeStr}</span>
-          <span class="stat-sub">Environment: ${(process.env.NODE_ENV || "development").toUpperCase()}</span>
+          <span class="stat-sub">Environment: ${escapeHtml((process.env.NODE_ENV || "development").toUpperCase())}</span>
         </div>
         <div class="stat-card">
           <span class="stat-label">Spatial Buffer</span>
@@ -561,7 +570,7 @@ export function renderLandingPage(req: Request, res: Response) {
     <!-- API Routing Matrix with Instant Search -->
     <div>
       <div class="section-header">
-        <div class="section-title">REST API ROUTING MATRIX (52 SPECIFIED ENDPOINTS)</div>
+        <div class="section-title">REST API ROUTING MATRIX (58 API ENDPOINTS)</div>
       </div>
 
       <!-- Search & Category Filters -->
@@ -602,57 +611,57 @@ export function renderLandingPage(req: Request, res: Response) {
               <td><span class="method method-get font-mono">GET</span></td>
               <td class="endpoint font-mono">/api/health</td>
               <td class="auth-scope scope-public">Public</td>
-              <td>Uptime monitor probe, DB connection test &amp; service readiness</td>
+              <td>Liveness probe returning server status, uptime &amp; timestamp</td>
               <td><a href="/api/health" class="table-link">Test JSON &rarr;</a></td>
             </tr>
             <tr data-cat="auth">
               <td><span class="method method-post font-mono">POST</span></td>
               <td class="endpoint font-mono">/api/auth/login</td>
               <td class="auth-scope scope-public">Public</td>
-              <td>Citizen &amp; Admin login with Argon2id hash &amp; 7-day scoped JWT</td>
-              <td><a href="/api/docs#/Auth/post_api_auth_login" class="table-link">Docs &rarr;</a></td>
+              <td>Citizen &amp; Admin login with bcrypt hash &amp; 7-day scoped JWT</td>
+              <td><a href="/api/docs#/Authentication/post_auth_login" class="table-link">Docs &rarr;</a></td>
             </tr>
             <tr data-cat="sos">
               <td><span class="method method-post font-mono">POST</span></td>
               <td class="endpoint font-mono">/api/sos</td>
               <td class="auth-scope scope-citizen">Bearer JWT</td>
-              <td>Emergency SOS trigger, guardian SMS fallback &amp; FCM push broadcast</td>
-              <td><a href="/api/docs#/Emergency%20SOS/post_api_sos" class="table-link">Docs &rarr;</a></td>
+              <td>Emergency SOS trigger with in-app, Socket.IO &amp; FCM push broadcast</td>
+              <td><a href="/api/docs#/Emergency%20SOS/post_sos" class="table-link">Docs &rarr;</a></td>
             </tr>
             <tr data-cat="sos">
               <td><span class="method method-post font-mono">POST</span></td>
               <td class="endpoint font-mono">/api/sos/:id/audio-chunk</td>
               <td class="auth-scope scope-citizen">Bearer JWT</td>
               <td>30-second ambient audio recording stream &amp; Cloudinary rescue</td>
-              <td><a href="/api/docs#/Emergency%20SOS/post_api_sos__id__audio_chunk" class="table-link">Docs &rarr;</a></td>
+              <td><a href="/api/docs#/Emergency%20SOS/post_sos__id__audio_chunk" class="table-link">Docs &rarr;</a></td>
             </tr>
             <tr data-cat="walk">
               <td><span class="method method-post font-mono">POST</span></td>
-              <td class="endpoint font-mono">/api/journeys</td>
+              <td class="endpoint font-mono">/api/journeys/start</td>
               <td class="auth-scope scope-citizen">Bearer JWT</td>
               <td>Safe Walk creation with 150m PostGIS spatial corridor buffering</td>
-              <td><a href="/api/docs#/Safe%20Walk%20Journeys/post_api_journeys" class="table-link">Docs &rarr;</a></td>
+              <td><a href="/api/docs#/Safe%20Walk/post_journeys_start" class="table-link">Docs &rarr;</a></td>
             </tr>
             <tr data-cat="walk">
-              <td><span class="method method-post font-mono">POST</span></td>
-              <td class="endpoint font-mono">/api/journeys/deviation-check</td>
+              <td><span class="method method-get font-mono" style="background: rgba(245, 158, 11, 0.12); color: var(--color-warning); border-color: rgba(245, 158, 11, 0.3);">PATCH</span></td>
+              <td class="endpoint font-mono">/api/journeys/:id/location</td>
               <td class="auth-scope scope-citizen">Bearer JWT</td>
               <td>Real-time GPS telemetry validation against active corridor</td>
-              <td><a href="/api/docs#/Safe%20Walk%20Journeys/post_api_journeys_deviation_check" class="table-link">Docs &rarr;</a></td>
+              <td><a href="/api/docs#/Safe%20Walk/patch_journeys__id__location" class="table-link">Docs &rarr;</a></td>
             </tr>
             <tr data-cat="hazards">
               <td><span class="method method-get font-mono">GET</span></td>
               <td class="endpoint font-mono">/api/reports/nearby</td>
               <td class="auth-scope scope-public">Public / Bearer</td>
-              <td>PostGIS ST_DWithin hazard query with DBSCAN density clustering</td>
-              <td><a href="/api/docs#/Hazard%20Reports/get_api_reports_nearby" class="table-link">Docs &rarr;</a></td>
+              <td>PostGIS ST_DWithin nearby hazard lookup (use /clusters for DBSCAN)</td>
+              <td><a href="/api/docs#/Hazards/get_reports_nearby" class="table-link">Docs &rarr;</a></td>
             </tr>
             <tr data-cat="auth">
               <td><span class="method method-delete font-mono">DELETE</span></td>
               <td class="endpoint font-mono">/api/users/me</td>
               <td class="auth-scope scope-citizen">Bearer JWT</td>
               <td>Self-serve account &amp; personal data purge (anonymizes public reports)</td>
-              <td><a href="/api/docs#/User%20Management/delete_api_users_me" class="table-link">Docs &rarr;</a></td>
+              <td><a href="/api/docs#/Users/delete_users_me" class="table-link">Docs &rarr;</a></td>
             </tr>
             <tr data-cat="system">
               <td><span class="method method-get font-mono">GET</span></td>
@@ -681,10 +690,10 @@ curl -s https://safora-backend.onrender.com/api/health
 curl -s -H "Accept: application/json" https://safora-backend.onrender.com/api/docs
 
 <span class="comment"># 3. Test corridor deviation check with Citizen Token</span>
-curl -X POST https://safora-backend.onrender.com/api/journeys/deviation-check \
+curl -X PATCH https://safora-backend.onrender.com/api/journeys/1/location \
   -H "Authorization: Bearer &lt;CITIZEN_JWT&gt;" \
   -H "Content-Type: application/json" \
-  -d '{"journeyId": 1, "latitude": 28.6139, "longitude": 77.2090}'</code></pre>
+  -d '{"latitude": 28.6139, "longitude": 77.2090}'</code></pre>
     </div>
   </main>
 
@@ -735,10 +744,10 @@ curl -s https://safora-backend.onrender.com/api/health
 curl -s -H "Accept: application/json" https://safora-backend.onrender.com/api/docs
 
 # 3. Test corridor deviation check with Citizen Token
-curl -X POST https://safora-backend.onrender.com/api/journeys/deviation-check \\
+curl -X PATCH https://safora-backend.onrender.com/api/journeys/1/location \\
   -H "Authorization: Bearer <CITIZEN_JWT>" \\
   -H "Content-Type: application/json" \\
-  -d '{"journeyId": 1, "latitude": 28.6139, "longitude": 77.2090}'\`;
+  -d '{"latitude": 28.6139, "longitude": 77.2090}'\`;
 
       navigator.clipboard.writeText(text).then(() => {
         const btn = document.getElementById("copyText");

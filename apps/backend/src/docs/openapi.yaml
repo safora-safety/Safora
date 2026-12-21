@@ -42,6 +42,9 @@ components:
         email:
           type: string
           format: email
+        phone:
+          type: string
+          nullable: true
         role:
           type: string
           enum: [user, moderator, admin]
@@ -69,18 +72,23 @@ components:
           type: integer
         category:
           type: string
-          enum: [lighting, harassment, waterlogging, isolated, infrastructure, other]
+          enum: [lighting, road_hazard, waterlogging, isolated_area, traffic, other]
+        title:
+          type: string
         severity:
           type: integer
           minimum: 1
           maximum: 5
         description:
           type: string
-        location:
-          $ref: '#/components/schemas/Coordinates'
+        latitude:
+          type: number
+        longitude:
+          type: number
         photoUrl:
           type: string
           format: uri
+          nullable: true
         confirmationsCount:
           type: integer
         status:
@@ -106,6 +114,7 @@ paths:
                 properties:
                   status: { type: string, example: online }
                   project: { type: string, example: SAFORA - Community Safety & Safe Walk App }
+                  uptime: { type: integer, example: 3600 }
                   timestamp: { type: string, format: date-time }
 
   /diagnostics:
@@ -121,6 +130,36 @@ paths:
         '403':
           description: Forbidden (Admin role required)
 
+  /diagnostics/logs:
+    get:
+      summary: Retrieve in-memory system logs and crash counters (Admin-only)
+      tags: [System]
+      parameters:
+        - in: query
+          name: level
+          schema: { type: string }
+      responses:
+        '200':
+          description: Log entries returned
+
+  /diagnostics/logs/clear:
+    post:
+      summary: Clear in-memory system logs (Admin-only)
+      tags: [System]
+      responses:
+        '200':
+          description: Logs cleared
+
+  /diagnostics/benchmark:
+    post:
+      summary: Run HTTP & PostGIS loopback capacity benchmark (Admin-only, rate-limited)
+      tags: [System]
+      responses:
+        '200':
+          description: Benchmark metrics returned
+        '409':
+          description: A benchmark is already running
+
   /auth/register:
     post:
       summary: Register a new citizen account
@@ -134,15 +173,17 @@ paths:
               type: object
               required: [name, email, password]
               properties:
-                name: { type: string, example: Jane Doe }
+                name: { type: string, minLength: 2, maxLength: 100, example: Jane Doe }
                 email: { type: string, format: email, example: jane@example.com }
-                password: { type: string, format: password, minLength: 6 }
+                password: { type: string, format: password, minLength: 8, maxLength: 128 }
                 phone: { type: string, example: "+919876543210" }
       responses:
         '201':
           description: User registered successfully
         '400':
-          description: Validation error or email already in use
+          description: Validation error
+        '409':
+          description: An account with this email already exists
 
   /auth/login:
     post:
@@ -167,10 +208,13 @@ paths:
               schema:
                 type: object
                 properties:
+                  success: { type: boolean }
                   token: { type: string }
                   user: { $ref: '#/components/schemas/User' }
         '401':
           description: Invalid email or password
+        '403':
+          description: Account suspended
 
   /auth/google:
     post:
@@ -189,16 +233,24 @@ paths:
       responses:
         '200':
           description: Google account authenticated
+        '401':
+          description: Invalid or unverified Google token
+        '409':
+          description: Email already linked to a different Google account
 
-  /auth/profile:
+  /auth/me:
     get:
       summary: Get currently authenticated user profile
       tags: [Authentication]
       responses:
         '200':
           description: User profile
+        '401':
+          description: Unauthorized
+
+  /auth/profile:
     patch:
-      summary: Update profile details (blood group, emergency contact, age notice)
+      summary: Update profile details (name, email, phone, blood group, emergency notes, age notice)
       tags: [Authentication]
       requestBody:
         content:
@@ -206,14 +258,120 @@ paths:
             schema:
               type: object
               properties:
-                name: { type: string }
-                bloodGroup: { type: string }
-                emergencyContact: { type: string }
-                age: { type: integer }
+                name: { type: string, minLength: 2, maxLength: 100 }
+                email: { type: string, format: email }
+                phone: { type: string, maxLength: 25, nullable: true }
+                blood_group: { type: string, maxLength: 10, nullable: true }
+                emergency_notes: { type: string, maxLength: 500, nullable: true }
+                age: { type: integer, minimum: 1, maximum: 120, nullable: true }
                 ageNoticeAck: { type: boolean }
+                termsAcceptedAt: { type: string, format: date-time }
       responses:
         '200':
           description: Profile updated
+        '409':
+          description: Another account already uses this email address
+
+  /auth/change-password:
+    post:
+      summary: Change current password and revoke prior JWTs & sockets
+      tags: [Authentication]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [oldPassword, newPassword]
+              properties:
+                oldPassword: { type: string, format: password }
+                newPassword: { type: string, format: password, minLength: 8, maxLength: 128 }
+      responses:
+        '200':
+          description: Password changed; returns replacement JWT token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  message: { type: string }
+                  token: { type: string }
+        '401':
+          description: Incorrect current password
+
+  /users:
+    get:
+      summary: List users (Staff-only, paginated)
+      tags: [Users]
+      parameters:
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: role
+          schema: { type: string, enum: [user, moderator, admin, all] }
+        - in: query
+          name: page
+          schema: { type: integer, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 50, maximum: 100 }
+      responses:
+        '200':
+          description: Paginated user directory
+
+  /users/stats:
+    get:
+      summary: User role statistics (Staff-only)
+      tags: [Users]
+      responses:
+        '200':
+          description: Total, admins, moderators, and citizen counts
+
+  /users/{id}/role:
+    patch:
+      summary: Update a user's role (Admin-only)
+      tags: [Users]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [user, moderator, admin] }
+      responses:
+        '200':
+          description: User role updated
+
+  /users/{id}/status:
+    patch:
+      summary: Activate or suspend a user account (Admin-only)
+      tags: [Users]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isActive]
+              properties:
+                isActive: { type: boolean }
+      responses:
+        '200':
+          description: User status updated
 
   /users/me:
     delete:
@@ -221,7 +379,7 @@ paths:
       tags: [Users]
       description: |
         Permanently erases the authenticated user's account, personal details,
-        trusted contacts, and safe walk history. Cascade-deletes all associated records.
+        trusted contacts, and safe walk history. Anonymizes public hazard reports.
       responses:
         '200':
           description: Account permanently deleted
@@ -240,7 +398,7 @@ paths:
               type: object
               required: [token]
               properties:
-                token: { type: string }
+                token: { type: string, maxLength: 4096, nullable: true }
       responses:
         '200':
           description: FCM token updated
@@ -256,10 +414,14 @@ paths:
           schema: { type: integer, default: 1 }
         - in: query
           name: limit
-          schema: { type: integer, default: 50, maximum: 500 }
+          schema: { type: integer, default: 500, maximum: 1000 }
         - in: query
           name: category
-          schema: { type: string }
+          schema: { type: string, enum: [lighting, road_hazard, waterlogging, isolated_area, traffic, other] }
+        - in: query
+          name: status
+          schema: { type: string, enum: [active, resolved, duplicate, fake] }
+          description: Staff-only filter; non-staff callers always receive active reports.
       responses:
         '200':
           description: List of hazards (anonymized for public requests)
@@ -272,47 +434,90 @@ paths:
           application/json:
             schema:
               type: object
-              required: [category, severity, latitude, longitude]
+              required: [category, title, severity, latitude, longitude]
               properties:
-                category: { type: string, enum: [lighting, harassment, waterlogging, isolated, infrastructure, other] }
+                category: { type: string, enum: [lighting, road_hazard, waterlogging, isolated_area, traffic, other] }
+                title: { type: string, minLength: 3, maxLength: 200 }
                 severity: { type: integer, minimum: 1, maximum: 5 }
-                description: { type: string }
+                description: { type: string, maxLength: 1000 }
                 latitude: { type: number }
                 longitude: { type: number }
-                photoUrl: { type: string, format: uri }
+                photo_url: { type: string, format: uri, nullable: true }
       responses:
         '201':
           description: Hazard report submitted
 
   /reports/nearby:
     get:
-      summary: Compute algorithmic safety score (0-100) & fetch nearby risks
+      summary: Fetch nearby active hazard reports via PostGIS ST_DWithin
       tags: [Hazards]
       security: []
       parameters:
         - in: query
           name: lat
-          required: true
-          schema: { type: number }
+          schema: { type: number, default: 30.3165 }
         - in: query
           name: lng
-          required: true
-          schema: { type: number }
+          schema: { type: number, default: 78.0322 }
         - in: query
           name: radius
-          schema: { type: integer, default: 1000 }
+          schema: { type: number, default: 50000, maximum: 500000 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 500, maximum: 1000 }
+        - in: query
+          name: all
+          schema: { type: string }
       responses:
         '200':
-          description: Safety score and nearby hazard list
+          description: Nearby hazard list
+
+  /reports/safety-score:
+    get:
+      summary: Compute algorithmic area safety score (0-100)
+      tags: [Hazards]
+      security: []
+      parameters:
+        - in: query
+          name: lat
+          schema: { type: number, default: 30.3165 }
+        - in: query
+          name: lng
+          schema: { type: number, default: 78.0322 }
+        - in: query
+          name: radius
+          schema: { type: number, default: 1000, maximum: 50000 }
+      responses:
+        '200':
+          description: Safety score, risk level, and contributing factors
 
   /reports/clusters:
     get:
       summary: Fetch DBSCAN spatial density clusters for dynamic heatmap
       tags: [Hazards]
       security: []
+      parameters:
+        - in: query
+          name: eps
+          schema: { type: number, default: 0.003 }
+        - in: query
+          name: min_points
+          schema: { type: integer, default: 2, minimum: 2, maximum: 50 }
       responses:
         '200':
-          description: Cluster centers, count, and radius
+          description: Cluster centers, point counts, and report IDs
+
+  /reports/analytics/summary:
+    get:
+      summary: Retrieve aggregated safety analytics and KPIs (Staff-only)
+      tags: [Hazards]
+      parameters:
+        - in: query
+          name: timeRange
+          schema: { type: string, enum: [24h, 7d, 30d, all], default: all }
+      responses:
+        '200':
+          description: Category breakdown, severity counts, hourly trend, and KPIs
 
   /reports/upload-photo:
     post:
@@ -333,6 +538,99 @@ paths:
         '200':
           description: Photo uploaded, returns secure CDN URL
 
+  /reports/{id}/confirm:
+    patch:
+      summary: Confirm an existing active hazard report
+      tags: [Hazards]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Confirmation count incremented
+
+  /reports/{id}/moderate:
+    patch:
+      summary: Moderate hazard report status and resolution notes (Staff-only)
+      tags: [Hazards]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, resolved, duplicate, fake] }
+                resolutionNotes: { type: string, maxLength: 1000 }
+      responses:
+        '200':
+          description: Report moderation updated
+
+  /journeys/config/corridor:
+    get:
+      summary: Get current Safe Walk corridor deviation threshold (meters)
+      tags: [Safe Walk]
+      responses:
+        '200':
+          description: Current deviationThresholdMeters
+    patch:
+      summary: Update Safe Walk corridor deviation threshold (Staff-only)
+      tags: [Safe Walk]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviationThresholdMeters]
+              properties:
+                deviationThresholdMeters: { type: number, minimum: 20, maximum: 1000 }
+      responses:
+        '200':
+          description: Corridor threshold updated
+
+  /journeys/escorting:
+    get:
+      summary: Get active Safe Walk escort assigned to the authenticated guardian
+      tags: [Safe Walk]
+      responses:
+        '200':
+          description: Active escort details or null
+
+  /journeys/active:
+    get:
+      summary: List all active/deviated journeys for Operations Radar (Staff-only)
+      tags: [Safe Walk]
+      responses:
+        '200':
+          description: Active journeys with latest GPS positions
+
+  /journeys:
+    get:
+      summary: List all journeys with pagination and status filter (Staff-only)
+      tags: [Safe Walk]
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 100, maximum: 200 }
+        - in: query
+          name: status
+          schema: { type: string, enum: [active, deviated, completed, cancelled] }
+      responses:
+        '200':
+          description: Paginated journeys list
+
   /journeys/start:
     post:
       summary: Initiate a Safe Walk session with active 150m corridor
@@ -343,19 +641,32 @@ paths:
           application/json:
             schema:
               type: object
-              required: [origin, destination, route]
+              required: [origin, destination]
               properties:
                 origin: { $ref: '#/components/schemas/Coordinates' }
                 destination: { $ref: '#/components/schemas/Coordinates' }
-                route: { type: string, description: Encoded route geometry polyline }
-                mode: { type: string, enum: [walk, two_wheeler, car], default: walk }
+                planned_route:
+                  type: array
+                  maxItems: 2000
+                  items:
+                    type: array
+                    items: { type: number }
+                    minItems: 2
+                    maxItems: 2
+                expected_duration_minutes: { type: number, default: 30, maximum: 1440 }
+                trusted_contact_ids:
+                  type: array
+                  maxItems: 20
+                  items: { type: integer }
       responses:
         '201':
           description: Safe Walk started
+        '403':
+          description: One or more trusted_contact_ids are not accepted guardians
 
   /journeys/{id}/location:
     patch:
-      summary: Post high-frequency GPS breadcrumb & execute in-memory corridor check
+      summary: Post GPS breadcrumb & execute corridor deviation check
       tags: [Safe Walk]
       parameters:
         - in: path
@@ -372,13 +683,14 @@ paths:
               properties:
                 latitude: { type: number }
                 longitude: { type: number }
-                speed: { type: number }
-                battery: { type: integer }
+                speed: { type: number, nullable: true }
+                battery: { type: number, nullable: true }
+                heading: { type: number }
       responses:
         '200':
           description: Location updated, returns deviation status and distance to corridor
 
-  /journeys/{id}/safe:
+  /journeys/{id}/confirm-safe:
     post:
       summary: Walker confirms "I am safe" during deviation prompt
       tags: [Safe Walk]
@@ -390,10 +702,12 @@ paths:
       responses:
         '200':
           description: Deviation disarmed; 3-minute post-confirmation snooze activated
+        '409':
+          description: Journey is already ended
 
-  /journeys/{id}/end:
-    post:
-      summary: Complete or cancel an active Safe Walk
+  /journeys/{id}/complete:
+    patch:
+      summary: Complete an active Safe Walk safely
       tags: [Safe Walk]
       parameters:
         - in: path
@@ -402,9 +716,61 @@ paths:
           schema: { type: integer }
       responses:
         '200':
-          description: Journey ended
+          description: Journey completed safely
+        '409':
+          description: Journey is already ended
 
-  /sos/trigger:
+  /journeys/{id}/cancel:
+    patch:
+      summary: Cancel an active Safe Walk
+      tags: [Safe Walk]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Journey cancelled
+        '409':
+          description: Journey is already ended
+
+  /journeys/{id}/status:
+    patch:
+      summary: Override journey status and re-sync watchdog (Staff-only)
+      tags: [Safe Walk]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, deviated, completed, cancelled] }
+      responses:
+        '200':
+          description: Journey status updated
+
+  /journeys/{id}:
+    delete:
+      summary: Delete a journey owned by the caller (or Staff)
+      tags: [Safe Walk]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Journey deleted
+
+  /sos:
     post:
       summary: Trigger emergency SOS broadcast
       tags: [Emergency SOS]
@@ -418,16 +784,42 @@ paths:
               properties:
                 latitude: { type: number }
                 longitude: { type: number }
-                batteryLevel: { type: number }
-                stealth: { type: boolean, default: false }
-                isTest: { type: boolean, default: false }
+                accuracy: { type: number }
+                battery_percentage: { type: number, minimum: 0, maximum: 100 }
+                journey_id: { type: integer, nullable: true }
+                audio_url: { type: string, format: uri, nullable: true }
+                is_test:
+                  type: boolean
+                  description: Staff-only drill flag (forced false for standard users)
+                source:
+                  type: string
+                  enum: [user, lockscreen_notification, watchdog, test]
+                  description: Non-staff callers are restricted to user or lockscreen_notification
       responses:
         '201':
-          description: Emergency broadcast dispatched to guardians and dispatchers
+          description: Emergency SOS dispatched to operations staff and accepted guardians
 
-  /sos/{id}/audio-chunk:
-    post:
-      summary: Ingest progressive 5-second PCM audio slice (Pipe 1)
+  /sos/alerts:
+    get:
+      summary: List SOS alerts with pagination and status filter (Staff-only)
+      tags: [Emergency SOS]
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 100, maximum: 200 }
+        - in: query
+          name: status
+          schema: { type: string, enum: [dispatched, acknowledged, resolved] }
+      responses:
+        '200':
+          description: Paginated SOS alert queue
+
+  /sos/{id}/status:
+    patch:
+      summary: Update SOS alert status (Staff-only)
       tags: [Emergency SOS]
       parameters:
         - in: path
@@ -440,17 +832,68 @@ paths:
           application/json:
             schema:
               type: object
-              required: [seq, dataBase64]
+              required: [status]
               properties:
-                seq: { type: integer, example: 1 }
-                dataBase64: { type: string }
+                status: { type: string, enum: [dispatched, acknowledged, resolved] }
+      responses:
+        '200':
+          description: Alert status updated
+
+  /sos/audio-chunk:
+    post:
+      summary: Ingest progressive audio chunk with alertId in request body (Pipe 1)
+      tags: [Emergency SOS]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [alertId, seq, data]
+              properties:
+                alertId: { type: integer }
+                seq: { type: integer, minimum: 0, maximum: 1000, example: 1 }
+                totalChunksExpected: { type: integer, minimum: 1, maximum: 1000 }
+                durationSec: { type: number, maximum: 60 }
+                sampleRate: { type: integer, minimum: 8000, maximum: 48000 }
+                mimeType: { type: string, maxLength: 100 }
+                data: { type: string, description: Base64-encoded audio chunk }
+                isLast: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Chunk processed
+
+  /sos/{id}/audio-chunk:
+    post:
+      summary: Ingest progressive 5-second audio slice (Pipe 1)
+      tags: [Emergency SOS]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seq, data]
+              properties:
+                seq: { type: integer, minimum: 0, maximum: 1000, example: 1 }
+                totalChunksExpected: { type: integer, minimum: 1, maximum: 1000 }
+                durationSec: { type: number, maximum: 60 }
+                sampleRate: { type: integer, minimum: 8000, maximum: 48000 }
+                mimeType: { type: string, maxLength: 100 }
+                data: { type: string, description: Base64-encoded audio chunk }
+                isLast: { type: boolean, default: false }
       responses:
         '200':
           description: Chunk staged; 8-second rescue watchdog timer refreshed
 
   /sos/{id}/audio:
     patch:
-      summary: Upload complete 30-second continuous master WAV file (Pipe 2)
+      summary: Attach complete master audio evidence URL (Pipe 2)
       tags: [Emergency SOS]
       parameters:
         - in: path
@@ -463,12 +906,206 @@ paths:
           application/json:
             schema:
               type: object
-              required: [audioUrl]
+              required: [audio_url]
               properties:
-                audioUrl: { type: string, format: uri }
+                audio_url: { type: string, format: uri }
       responses:
         '200':
           description: Master audio recorded; server watchdog disarmed
+
+  /sos/upload-audio:
+    post:
+      summary: Upload SOS audio evidence file to Cloudinary (authenticated resource)
+      tags: [Emergency SOS]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [audio]
+              properties:
+                audio:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Audio uploaded; returns signed Cloudinary URL and publicId
+
+  /sos/check-guardian:
+    get:
+      summary: Check whether an email or phone is registered on SAFORA (returns boolean only)
+      tags: [Guardians & Contacts]
+      parameters:
+        - in: query
+          name: email
+          schema: { type: string }
+        - in: query
+          name: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Registration existence flag
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  exists: { type: boolean }
+
+  /sos/test-guardian:
+    post:
+      summary: Send a test drill notification to an owned trusted contact
+      tags: [Guardians & Contacts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contactId]
+              properties:
+                contactId: { type: integer }
+      responses:
+        '200':
+          description: Test drill result returned
+
+  /sos/guardians/pending:
+    get:
+      summary: List pending guardian requests sent to the authenticated user
+      tags: [Guardians & Contacts]
+      responses:
+        '200':
+          description: Pending guardian requests
+
+  /sos/guardians/wards:
+    get:
+      summary: List accepted wards monitored by the authenticated guardian
+      tags: [Guardians & Contacts]
+      responses:
+        '200':
+          description: Accepted wards
+
+  /sos/guardians/requests/{id}/respond:
+    post:
+      summary: Accept or decline a guardian request
+      tags: [Guardians & Contacts]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [accept, decline] }
+      responses:
+        '200':
+          description: Guardian request updated
+
+  /sos/contacts:
+    get:
+      summary: List caller's trusted contacts
+      tags: [Guardians & Contacts]
+      responses:
+        '200':
+          description: Trusted contacts returned
+    post:
+      summary: Add a new trusted contact
+      tags: [Guardians & Contacts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, phone]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                phone: { type: string, minLength: 7, maxLength: 20 }
+                email: { type: string, format: email, nullable: true }
+                relationship: { type: string, maxLength: 50 }
+      responses:
+        '201':
+          description: Trusted contact added
+
+  /sos/contacts/{id}:
+    put:
+      summary: Update a trusted contact
+      tags: [Guardians & Contacts]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, phone]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                phone: { type: string, minLength: 7, maxLength: 20 }
+                email: { type: string, format: email, nullable: true }
+                relationship: { type: string, maxLength: 50 }
+      responses:
+        '200':
+          description: Trusted contact updated
+    delete:
+      summary: Delete a trusted contact and remove from active journeys
+      tags: [Guardians & Contacts]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Contact deleted
+
+  /notifications:
+    get:
+      summary: List authenticated user's notifications (Paginated)
+      tags: [Notifications]
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 50, maximum: 100 }
+      responses:
+        '200':
+          description: Paginated notifications list
+
+  /notifications/read-all:
+    patch:
+      summary: Mark all notifications as read
+      tags: [Notifications]
+      responses:
+        '200':
+          description: Count of notifications marked read
+
+  /notifications/{id}/read:
+    patch:
+      summary: Mark a single notification as read
+      tags: [Notifications]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Notification marked as read
 
   /internal/tick:
     post:

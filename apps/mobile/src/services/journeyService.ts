@@ -73,8 +73,21 @@ export class JourneyService {
   static async completeJourney(journeyId: string | number): Promise<void> {
     try {
       await apiClient.patch(`/journeys/${journeyId}/complete`);
-    } catch {
-      // Offline fallback
+    } catch (firstErr) {
+      console.warn(
+        `[JourneyService] completeJourney(${journeyId}) failed, retrying once:`,
+        firstErr,
+      );
+      await new Promise<void>(resolve => setTimeout(resolve, 500));
+      try {
+        await apiClient.patch(`/journeys/${journeyId}/complete`);
+      } catch (retryErr) {
+        console.warn(
+          `[JourneyService] completeJourney(${journeyId}) retry failed:`,
+          retryErr,
+        );
+        throw retryErr;
+      }
     }
   }
 
@@ -84,8 +97,21 @@ export class JourneyService {
   static async cancelJourney(journeyId: string | number): Promise<void> {
     try {
       await apiClient.patch(`/journeys/${journeyId}/cancel`);
-    } catch {
-      // Offline fallback
+    } catch (firstErr) {
+      console.warn(
+        `[JourneyService] cancelJourney(${journeyId}) failed, retrying once:`,
+        firstErr,
+      );
+      await new Promise<void>(resolve => setTimeout(resolve, 500));
+      try {
+        await apiClient.patch(`/journeys/${journeyId}/cancel`);
+      } catch (retryErr) {
+        console.warn(
+          `[JourneyService] cancelJourney(${journeyId}) retry failed:`,
+          retryErr,
+        );
+        throw retryErr;
+      }
     }
   }
 

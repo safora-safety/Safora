@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '../services/api';
 import {
   AlertOctagon,
@@ -36,24 +36,51 @@ export const LogsPage: React.FC = () => {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isForbidden, setIsForbidden] = useState(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3000);
   };
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const fetchLogs = useCallback(async (quiet = false) => {
+    if (isForbidden) return;
     if (!quiet) setIsLoading(true);
     try {
       const res = await apiClient.get<{ logs: SystemLogEntry[] }>('/diagnostics/logs');
       setLogs(res.data.logs || []);
     } catch (err: any) {
+      if (err?.response?.status === 403) {
+        setIsForbidden(true);
+        setAutoRefresh(false);
+        showToast('Administrator privileges required to view system logs.');
+        return;
+      }
       console.warn('Failed to fetch system logs:', err);
       if (!quiet) showToast('Failed to connect to log telemetry stream');
     } finally {
       if (!quiet) setIsLoading(false);
     }
-  }, []);
+  }, [isForbidden]);
 
   useEffect(() => {
     fetchLogs();
@@ -79,20 +106,30 @@ export const LogsPage: React.FC = () => {
   };
 
   const handleExportLogs = () => {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(logs, null, 2));
+    const blob = new Blob([JSON.stringify(logs, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `safora-system-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    downloadAnchor.href = url;
+    downloadAnchor.download = `safora-system-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Logs exported to JSON');
   };
 
-  const handleCopyStack = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleCopyStack = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedId(null);
+        copyTimerRef.current = null;
+      }, 2000);
+    } catch {
+      showToast('Could not copy to clipboard — browser denied permission.');
+    }
   };
 
   const filteredLogs = logs.filter((log) => {
@@ -100,8 +137,8 @@ export const LogsPage: React.FC = () => {
     const query = searchQuery.toLowerCase();
     const matchesSearch =
       !query ||
-      log.message.toLowerCase().includes(query) ||
-      log.source.toLowerCase().includes(query) ||
+      (log.message || '').toLowerCase().includes(query) ||
+      (log.source || '').toLowerCase().includes(query) ||
       (log.metadata && JSON.stringify(log.metadata).toLowerCase().includes(query));
     return matchesFilter && matchesSearch;
   });
@@ -283,8 +320,10 @@ export const LogsPage: React.FC = () => {
               ) : (
                 filteredLogs.map((log) => {
                   const isExpanded = expandedLogId === log.id;
-                  const time = new Date(log.timestamp).toLocaleTimeString();
-                  const date = new Date(log.timestamp).toLocaleDateString();
+                  const parsedDate = log.timestamp ? new Date(log.timestamp) : null;
+                  const hasValidDate = parsedDate !== null && !isNaN(parsedDate.getTime());
+                  const time = hasValidDate ? parsedDate!.toLocaleTimeString() : 'N/A';
+                  const date = hasValidDate ? parsedDate!.toLocaleDateString() : '';
 
                   let badgeBg = 'bg-sky-500/10 text-sky-400 border-sky-500/30';
                   let icon = <Info className="w-3 h-3 text-sky-400" />;

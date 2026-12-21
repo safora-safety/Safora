@@ -73,23 +73,47 @@ export class JourneyService {
     expectedDurationMinutes?: number;
     trustedContactIds?: (string | number)[];
   }): Promise<Journey> {
-    let guardianUserIds = data.trustedContactIds || [];
-    if (guardianUserIds.length === 0) {
-      try {
-        const contacts = await SosRepository.findContactsByUserId(data.userId);
-        const linked = contacts
-          .filter(
-            (c: any) =>
-              (c.status === "accepted" || !c.status) && c.guardian_user_id,
-          )
-          .map((c: any) => Number(c.guardian_user_id));
-        guardianUserIds = linked;
-      } catch (err) {
-        console.warn(
-          "[JourneyService] Error resolving guardian contacts:",
-          err,
-        );
+    // Always resolve caller's accepted guardians to prevent push-bombing strangers
+    const contacts = await SosRepository.findContactsByUserId(data.userId);
+    const acceptedGuardianIdSet = new Set<number>(
+      contacts
+        .filter((c: any) => c.status === "accepted" && c.guardian_user_id)
+        .map((c: any) => Number(c.guardian_user_id))
+        .filter((id: number) => Number.isSafeInteger(id) && id > 0),
+    );
+
+    let guardianUserIds: number[] = [];
+    let trustedContactIdsToStore: number[] | null = [];
+    if (data.trustedContactIds === undefined) {
+      // Legacy / omitted field: notify all accepted guardians, store acceptedIds or null if none
+      guardianUserIds = Array.from(acceptedGuardianIdSet);
+      trustedContactIdsToStore =
+        guardianUserIds.length > 0 ? guardianUserIds : null;
+    } else if (
+      Array.isArray(data.trustedContactIds) &&
+      data.trustedContactIds.length === 0
+    ) {
+      // Explicit empty allowlist: store '{}' (NOT NULL) and notify 0 guardians
+      guardianUserIds = [];
+      trustedContactIdsToStore = [];
+    } else {
+      const requestedIds = Array.from(
+        new Set(data.trustedContactIds.map((id) => Number(id))),
+      );
+      for (const reqId of requestedIds) {
+        if (
+          !Number.isSafeInteger(reqId) ||
+          reqId <= 0 ||
+          !acceptedGuardianIdSet.has(reqId)
+        ) {
+          throw new AppError(
+            "All trusted_contact_ids must belong to your accepted Safora guardians",
+            403,
+          );
+        }
       }
+      guardianUserIds = requestedIds;
+      trustedContactIdsToStore = requestedIds;
     }
 
     const row = await JourneyRepository.create({
@@ -98,7 +122,7 @@ export class JourneyService {
       destination: data.destination,
       plannedRoute: data.plannedRoute,
       expectedDurationMinutes: data.expectedDurationMinutes || 30,
-      trustedContactIds: guardianUserIds,
+      trustedContactIds: trustedContactIdsToStore,
     });
 
     WatchdogService.registerJourney(Number(row.id));
@@ -143,16 +167,23 @@ export class JourneyService {
     return dynamicCorridorThresholdMeters;
   }
 
+  static clearDeviationSnooze(journeyId: string | number): void {
+    journeyDeviationSnooze.delete(Number(journeyId));
+  }
+
   static async resolveGuardianFcmTokens(
     userId: string | number,
-    guardianUserIds?: (string | number)[],
+    guardianUserIds?: (string | number)[] | null,
   ): Promise<string[]> {
     if (process.env.NODE_ENV === "test" || process.env.JEST_WORKER_ID) {
       return [];
     }
     const tokens: string[] = [];
     try {
-      if (guardianUserIds && guardianUserIds.length > 0) {
+      if (Array.isArray(guardianUserIds)) {
+        if (guardianUserIds.length === 0) {
+          return [];
+        }
         const { rows } = await db.query(
           `SELECT id, fcm_token FROM users WHERE id = ANY($1) AND fcm_token IS NOT NULL;`,
           [guardianUserIds.map((id) => Number(id))],
@@ -162,19 +193,19 @@ export class JourneyService {
             tokens.push(r.fcm_token);
           }
         }
+        return tokens;
       }
 
       const contacts = await SosRepository.findContactsByUserId(userId);
-      const normalizedPhones = contacts
-        .map((c: any) =>
-          c.phone ? c.phone.replace(/[^0-9]/g, "").slice(-10) : "",
-        )
-        .filter((p: string) => p.length === 10);
+      const acceptedGuardianIds = contacts
+        .filter((c: any) => c.status === "accepted" && c.guardian_user_id)
+        .map((c: any) => Number(c.guardian_user_id))
+        .filter((id: number) => Number.isSafeInteger(id) && id > 0);
 
-      if (normalizedPhones.length > 0) {
+      if (acceptedGuardianIds.length > 0) {
         const { rows } = await db.query(
-          `SELECT id, fcm_token FROM users WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = ANY($1) AND fcm_token IS NOT NULL;`,
-          [normalizedPhones],
+          `SELECT id, fcm_token FROM users WHERE id = ANY($1) AND fcm_token IS NOT NULL;`,
+          [acceptedGuardianIds],
         );
         for (const r of rows) {
           if (r.fcm_token && !tokens.includes(r.fcm_token)) {
@@ -251,13 +282,15 @@ export class JourneyService {
     const deltaPhi = ((row.dest_lat - coords.latitude) * Math.PI) / 180;
     const deltaLambda = ((row.dest_lng - coords.longitude) * Math.PI) / 180;
 
-    const a =
+    const a = Math.min(
+      1,
       Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-      Math.cos(phi1) *
-        Math.cos(phi2) *
-        Math.sin(deltaLambda / 2) *
-        Math.sin(deltaLambda / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        Math.cos(phi1) *
+          Math.cos(phi2) *
+          Math.sin(deltaLambda / 2) *
+          Math.sin(deltaLambda / 2),
+    );
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
     const distToDest = Math.round(R * c);
 
     // Haversine distance from origin (for departure grace zone)
@@ -269,13 +302,16 @@ export class JourneyService {
         ((Number(row.origin_lat) - coords.latitude) * Math.PI) / 180;
       const origDeltaLambda =
         ((Number(row.origin_lng) - coords.longitude) * Math.PI) / 180;
-      const origA =
+      const origA = Math.min(
+        1,
         Math.sin(origDeltaPhi / 2) * Math.sin(origDeltaPhi / 2) +
-        Math.cos(origPhi1) *
-          Math.cos(origPhi2) *
-          Math.sin(origDeltaLambda / 2) *
-          Math.sin(origDeltaLambda / 2);
-      const origC = 2 * Math.atan2(Math.sqrt(origA), Math.sqrt(1 - origA));
+          Math.cos(origPhi1) *
+            Math.cos(origPhi2) *
+            Math.sin(origDeltaLambda / 2) *
+            Math.sin(origDeltaLambda / 2),
+      );
+      const origC =
+        2 * Math.atan2(Math.sqrt(origA), Math.sqrt(Math.max(0, 1 - origA)));
       distFromOrigin = Math.round(R * origC);
     }
 
@@ -316,7 +352,7 @@ export class JourneyService {
           minDistanceToCorridor = d;
         }
       }
-    } else if (row.dest_lat && row.dest_lng) {
+    } else if (row.dest_lat != null && row.dest_lng != null) {
       // Direct origin-to-destination corridor line
       minDistanceToCorridor = distanceToSegmentMeters(
         coords.latitude,
@@ -358,11 +394,15 @@ export class JourneyService {
       }
       if (!row.deviated_at) {
         const now = new Date();
-        await JourneyRepository.setDeviatedAt(jId, now);
+        const didSetDeviated = await JourneyRepository.setDeviatedAt(jId, now);
         WatchdogService.setDeviated(jId, now);
 
-        // Dispatch background FCM push to all guardian devices (Deviation Warning)
-        if (process.env.NODE_ENV !== "test" && !process.env.JEST_WORKER_ID) {
+        // Dispatch background FCM push only if this update atomically transitioned deviated_at NULL -> timestamp
+        if (
+          didSetDeviated &&
+          process.env.NODE_ENV !== "test" &&
+          !process.env.JEST_WORKER_ID
+        ) {
           JourneyService.resolveGuardianFcmTokens(
             row.user_id,
             row.trusted_contact_ids,
@@ -432,12 +472,15 @@ export class JourneyService {
       throw new AppError("Forbidden: You do not own this journey", 403);
     }
 
-    await JourneyRepository.updateStatus(
+    const updated = await JourneyRepository.updateStatus(
       journeyId,
       row.user_id,
       "completed",
       true,
     );
+    if (!updated) {
+      throw new AppError("Journey is already ended", 409);
+    }
 
     journeyDeviationSnooze.delete(Number(journeyId));
     WatchdogService.unregisterJourney(Number(journeyId));
@@ -490,12 +533,15 @@ export class JourneyService {
       throw new AppError("Forbidden: You do not own this journey", 403);
     }
 
-    await JourneyRepository.updateStatus(
+    const updated = await JourneyRepository.updateStatus(
       journeyId,
       row.user_id,
       "cancelled",
       true,
     );
+    if (!updated) {
+      throw new AppError("Journey is already ended", 409);
+    }
 
     journeyDeviationSnooze.delete(Number(journeyId));
     WatchdogService.unregisterJourney(Number(journeyId));
@@ -548,6 +594,10 @@ export class JourneyService {
       throw new AppError("Forbidden: You do not own this journey", 403);
     }
 
+    if (row.status === "completed" || row.status === "cancelled") {
+      throw new AppError("Journey is already ended", 409);
+    }
+
     const jId = Number(journeyId);
     // Snooze corridor deviation alerts for 3 minutes upon confirming safe
     journeyDeviationSnooze.set(jId, Date.now() + 3 * 60 * 1000);
@@ -556,6 +606,20 @@ export class JourneyService {
       await JourneyRepository.setStatus(jId, "active");
     }
     WatchdogService.clearDeviated(jId);
+
+    // Broadcast cleared deviation flag so guardians and staff clear warnings immediately
+    const lat =
+      row.last_lat != null ? Number(row.last_lat) : Number(row.origin_lat);
+    const lng =
+      row.last_lng != null ? Number(row.last_lng) : Number(row.origin_lng);
+    broadcastJourneyLocation({
+      journeyId: jId,
+      userId: row.user_id,
+      latitude: Number.isFinite(lat) ? lat : 0,
+      longitude: Number.isFinite(lng) ? lng : 0,
+      deviated: false,
+      guardianUserIds: row.trusted_contact_ids,
+    });
 
     return {
       confirmed: true,
@@ -627,6 +691,7 @@ export class JourneyService {
     }
 
     await JourneyRepository.delete(journeyId, row.user_id);
+    journeyDeviationSnooze.delete(Number(journeyId));
     WatchdogService.unregisterJourney(Number(journeyId));
 
     broadcastJourneyEnded({

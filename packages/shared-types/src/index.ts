@@ -109,6 +109,7 @@ export interface SosAlert {
   status: SosAlertStatus;
   audioUrl?: string;
   isTest?: boolean;
+  source?: string;
   createdAt?: string;
 }
 
@@ -118,13 +119,14 @@ export interface SosNotification {
   senderId?: string | number;
   senderName: string;
   senderPhone?: string;
-  type: 'sos_alert' | 'test_drill';
+  type: 'sos_alert' | 'test_drill' | 'guardian_request';
   title: string;
   body: string;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   batteryPercentage?: number;
   audioUrl?: string;
+  sosAlertId?: string | number | null;
   isTest: boolean;
   isRead: boolean;
   createdAt: string;

@@ -30,7 +30,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { StatCard } from '../components/common/StatCard';
-import { reportService, AnalyticsData } from '../services/reportService';
+import { reportService, AnalyticsData, HazardCluster } from '../services/reportService';
 import { LiveCommandMap } from '../components/map/LiveCommandMap';
 import { HazardReport } from '@safora/shared-types';
 
@@ -42,27 +42,53 @@ type TimeRange = '24h' | '7d' | '30d' | 'all';
 export const AnalyticsPage: React.FC = () => {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [hazards, setHazards] = useState<HazardReport[]>([]);
+  const [clusters, setClusters] = useState<HazardCluster[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [timeRange, setTimeRange] = useState<TimeRange>('7d');
 
   const fetchAnalytics = async () => {
     setIsLoading(true);
+    setError(null);
     try {
-      const [analyticsRes, reportsRes] = await Promise.allSettled([
-        reportService.getAnalyticsSummary(),
+      const [analyticsRes, reportsRes, clustersRes] = await Promise.allSettled([
+        reportService.getAnalyticsSummary(timeRange),
         reportService.getReports(100),
+        reportService.getClusters(),
       ]);
+
+      const failures: string[] = [];
 
       if (analyticsRes.status === 'fulfilled') {
         setData(analyticsRes.value);
+      } else {
+        setData(null);
+        failures.push('analytics summary');
       }
+
       if (reportsRes.status === 'fulfilled') {
         setHazards(reportsRes.value || []);
+      } else {
+        setHazards([]);
+        failures.push('hazard reports');
       }
+
+      if (clustersRes.status === 'fulfilled') {
+        setClusters(clustersRes.value || []);
+      } else {
+        setClusters([]);
+        failures.push('spatial clusters');
+      }
+
+      if (failures.length > 0) {
+        setError(`Failed to load ${failures.join(', ')} from the backend API.`);
+      }
+
       setLastUpdated(new Date().toLocaleTimeString());
     } catch (err) {
       console.error('Failed to fetch analytics:', err);
+      setError('Unable to reach the analytics backend. Please retry.');
     } finally {
       setIsLoading(false);
     }
@@ -72,22 +98,15 @@ export const AnalyticsPage: React.FC = () => {
     fetchAnalytics();
   }, [timeRange]);
 
-  const rawCategoryData = data?.categoryData?.length
-    ? data.categoryData
-    : [
-        { name: 'Poor Lighting', count: 14, fill: '#F59E0B' },
-        { name: 'Road Hazard', count: 9, fill: '#EF4444' },
-        { name: 'Waterlogging', count: 6, fill: '#06B6D4' },
-        { name: 'Isolated Area', count: 11, fill: '#8B5CF6' },
-        { name: 'Heavy Traffic', count: 4, fill: '#EC4899' },
-      ];
+  const rawCategoryData = data?.categoryData || [];
 
   const totalCategoryIncidents = useMemo(
-    () => rawCategoryData.reduce((acc, curr) => acc + (curr.count || 0), 0) || 1,
+    () => rawCategoryData.reduce((acc, curr) => acc + (curr.count || 0), 0),
     [rawCategoryData]
   );
 
   const categoryPieData = useMemo(() => {
+    if (totalCategoryIncidents === 0) return [];
     return rawCategoryData.map((item, index) => ({
       ...item,
       percentage: ((item.count / totalCategoryIncidents) * 100).toFixed(1),
@@ -95,86 +114,53 @@ export const AnalyticsPage: React.FC = () => {
     }));
   }, [rawCategoryData, totalCategoryIncidents]);
 
-  const severityData = data?.severityData?.length
-    ? data.severityData
-    : [
-        { level: 'Severity 1 (Minor)', severity: 1, reports: 5 },
-        { level: 'Severity 2 (Moderate)', severity: 2, reports: 12 },
-        { level: 'Severity 3 (Substantial)', severity: 3, reports: 18 },
-        { level: 'Severity 4 (Severe)', severity: 4, reports: 7 },
-        { level: 'Severity 5 (Critical)', severity: 5, reports: 2 },
-      ];
+  const severityData = data?.severityData || [];
+  const hourlyTrend = data?.hourlyTrend || [];
+  const kpis = data?.kpis || null;
 
-  const hourlyTrend = data?.hourlyTrend?.length
-    ? data.hourlyTrend
-    : [
-        { time: '18:00', incidents: 2 },
-        { time: '19:00', incidents: 5 },
-        { time: '20:00', incidents: 9 },
-        { time: '21:00', incidents: 14 },
-        { time: '22:00', incidents: 19 },
-        { time: '23:00', incidents: 12 },
-        { time: '00:00', incidents: 7 },
-        { time: '01:00', incidents: 3 },
-      ];
-
-  const kpis = data?.kpis || {
-    safetyIndex: '92 / 100',
-    totalReports: hazards.length || 44,
-    activeReports: hazards.filter((h) => h.status === 'active').length || 28,
-    resolvedReports: hazards.filter((h) => h.status === 'resolved').length || 16,
-    totalSos: 6,
-    activeJourneys: 12,
-    totalUsers: 840,
-    peakRiskHours: '21:00 - 23:00',
-    averageDispatchSla: '2.4 mins',
-  };
-
-  // Top Risk Corridors data
+  // Real PostGIS DBSCAN spatial clusters from /api/reports/clusters
   const riskCorridors = useMemo(() => {
-    return [
-      {
-        id: 1,
-        name: 'North Perimeter Canal Road',
-        hotspot: 'Hostel Block D to Main Exit',
-        hazardCount: 16,
-        avgSeverity: 4.2,
-        dominantType: 'Poor Lighting & Isolation',
-        riskLevel: 'Critical',
-        riskBadgeClass: 'bg-red-500/20 text-red-400 border-red-500/30',
-      },
-      {
-        id: 2,
-        name: 'Forest Quadrangle Link Walk',
-        hotspot: 'Library back alley to Sports Complex',
-        hazardCount: 11,
-        avgSeverity: 3.8,
-        dominantType: 'Isolated Area',
-        riskLevel: 'High',
-        riskBadgeClass: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
-      },
-      {
-        id: 3,
-        name: 'Clock Tower Station Underpass',
-        hotspot: 'Transit Hub Terminal 2',
-        hazardCount: 9,
-        avgSeverity: 3.1,
-        dominantType: 'Waterlogging & Infrastructure',
-        riskLevel: 'Moderate',
-        riskBadgeClass: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-      },
-      {
-        id: 4,
-        name: 'University Road East Gate Link',
-        hotspot: 'Metro Feeder Junction',
-        hazardCount: 7,
-        avgSeverity: 2.7,
-        dominantType: 'Heavy Traffic Congestion',
-        riskLevel: 'Moderate',
-        riskBadgeClass: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
-      },
-    ];
-  }, []);
+    return clusters.map((cluster) => {
+      const avgSev = Number(cluster.avgSeverity ?? 0);
+      let riskLevel = 'Low';
+      let riskBadgeClass = 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30';
+      if (avgSev >= 4) {
+        riskLevel = 'Critical';
+        riskBadgeClass = 'bg-red-500/20 text-red-400 border-red-500/30';
+      } else if (avgSev >= 3) {
+        riskLevel = 'High';
+        riskBadgeClass = 'bg-orange-500/20 text-orange-400 border-orange-500/30';
+      } else if (avgSev >= 2) {
+        riskLevel = 'Moderate';
+        riskBadgeClass = 'bg-amber-500/20 text-amber-400 border-amber-500/30';
+      }
+
+      const matchingReports = hazards.filter((h) => cluster.reportIds?.includes(Number(h.id)));
+      const categoryFreq: Record<string, number> = {};
+      for (const report of matchingReports) {
+        const key = report.category || 'other';
+        categoryFreq[key] = (categoryFreq[key] || 0) + 1;
+      }
+      const dominantEntry = Object.entries(categoryFreq).sort((a, b) => b[1] - a[1])[0];
+      const dominantType = dominantEntry ? dominantEntry[0].replace(/_/g, ' ') : 'Mixed';
+
+      return {
+        id: cluster.clusterId,
+        name: `Cluster #${cluster.clusterId + 1}`,
+        hotspot:
+          Number.isFinite(cluster.centerLatitude) && Number.isFinite(cluster.centerLongitude)
+            ? `${cluster.centerLatitude.toFixed(4)}, ${cluster.centerLongitude.toFixed(4)}`
+            : 'N/A',
+        hazardCount: cluster.pointCount,
+        avgSeverity: Number.isFinite(avgSev) ? avgSev.toFixed(1) : 'N/A',
+        dominantType,
+        riskLevel,
+        riskBadgeClass,
+        centerLatitude: cluster.centerLatitude,
+        centerLongitude: cluster.centerLongitude,
+      };
+    });
+  }, [clusters, hazards]);
 
   return (
     <div className="p-6 space-y-6">
@@ -225,33 +211,55 @@ export const AnalyticsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Error Banner */}
+      {error && (
+        <div className="p-4 rounded-2xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            onClick={fetchAnalytics}
+            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* KPI Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Overall Campus Safety Index"
-          value={kpis.safetyIndex}
-          subtitle="Calculated live from active risks"
+          value={isLoading && !kpis ? 'Loading...' : kpis?.safetyIndex ?? 'N/A'}
+          subtitle={kpis ? 'Calculated live from active risks' : 'Unavailable'}
           icon={ShieldCheck}
           variant="success"
         />
         <StatCard
           title="Active Field Hazards"
-          value={`${kpis.activeReports} / ${kpis.totalReports} total`}
-          subtitle={`${kpis.resolvedReports} resolved to date`}
+          value={
+            isLoading && !kpis
+              ? 'Loading...'
+              : kpis
+              ? `${kpis.activeReports} / ${kpis.totalReports} total`
+              : 'N/A'
+          }
+          subtitle={kpis ? `${kpis.resolvedReports} resolved to date` : 'Unavailable'}
           icon={FileText}
           variant="warning"
         />
         <StatCard
           title="SOS Emergencies Filed"
-          value={kpis.totalSos}
-          subtitle={`Avg Response SLA: ${kpis.averageDispatchSla}`}
+          value={isLoading && !kpis ? 'Loading...' : kpis?.totalSos ?? 'N/A'}
+          subtitle={kpis ? `Avg Response SLA: ${kpis.averageDispatchSla}` : 'Unavailable'}
           icon={Flame}
           variant="danger"
         />
         <StatCard
           title="Active Walk Escorts"
-          value={kpis.activeJourneys}
-          subtitle={`Peak Corridor: ${kpis.peakRiskHours}`}
+          value={isLoading && !kpis ? 'Loading...' : kpis?.activeJourneys ?? 'N/A'}
+          subtitle={kpis ? `Peak Corridor: ${kpis.peakRiskHours}` : 'Unavailable'}
           icon={Footprints}
           variant="indigo"
         />
@@ -309,61 +317,67 @@ export const AnalyticsPage: React.FC = () => {
             <span className="text-[10px] font-mono text-gray-400">Total: {totalCategoryIncidents} Reports</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 items-center gap-4">
-            <div className="h-64 flex items-center justify-center">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={categoryPieData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={85}
-                    paddingAngle={3}
-                    dataKey="count"
-                  >
-                    {categoryPieData.map((entry, index) => (
-                      <Cell key={`donut-cell-${index}`} fill={entry.fill} stroke="#0B0F19" strokeWidth={2} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#0E1424',
-                      borderColor: '#23304A',
-                      borderRadius: '8px',
-                      color: '#FFF',
-                    }}
-                    formatter={(value: any, name: any, item: any) => [
-                      `${value} incidents (${item.payload.percentage}%)`,
-                      name,
-                    ]}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
+          {categoryPieData.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-xs font-mono text-gray-500">
+              {isLoading ? 'Loading category breakdown...' : 'No category data available from the backend.'}
             </div>
-
-            {/* Category breakdown pills */}
-            <div className="space-y-2.5">
-              {categoryPieData.map((cat, idx) => (
-                <div
-                  key={`cat-legend-${idx}`}
-                  className="flex items-center justify-between p-2 rounded-lg bg-obsidian-900/60 border border-white/5 text-xs"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="w-3 h-3 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: cat.fill }}
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 items-center gap-4">
+              <div className="h-64 flex items-center justify-center">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={categoryPieData}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={55}
+                      outerRadius={85}
+                      paddingAngle={3}
+                      dataKey="count"
+                    >
+                      {categoryPieData.map((entry, index) => (
+                        <Cell key={`donut-cell-${index}`} fill={entry.fill} stroke="#0B0F19" strokeWidth={2} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0E1424',
+                        borderColor: '#23304A',
+                        borderRadius: '8px',
+                        color: '#FFF',
+                      }}
+                      formatter={(value: any, name: any, item: any) => [
+                        `${value} incidents (${item.payload.percentage}%)`,
+                        name,
+                      ]}
                     />
-                    <span className="text-gray-300 font-medium">{cat.name}</span>
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+
+              {/* Category breakdown pills */}
+              <div className="space-y-2.5">
+                {categoryPieData.map((cat, idx) => (
+                  <div
+                    key={`cat-legend-${idx}`}
+                    className="flex items-center justify-between p-2 rounded-lg bg-obsidian-900/60 border border-white/5 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="w-3 h-3 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: cat.fill }}
+                      />
+                      <span className="text-gray-300 font-medium">{cat.name}</span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono">
+                      <span className="text-white font-bold">{cat.count}</span>
+                      <span className="text-gray-400 text-[10px]">({cat.percentage}%)</span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 font-mono">
-                    <span className="text-white font-bold">{cat.count}</span>
-                    <span className="text-gray-400 text-[10px]">({cat.percentage}%)</span>
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Hourly Incident Frequency Trend */}
@@ -374,31 +388,37 @@ export const AnalyticsPage: React.FC = () => {
             </h3>
             <span className="text-[10px] font-mono text-gray-400">Peak Transit Watch</span>
           </div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={hourlyTrend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1F293D" />
-                <XAxis dataKey="time" stroke="#6B7280" fontSize={11} tickLine={false} />
-                <YAxis stroke="#6B7280" fontSize={11} tickLine={false} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0E1424',
-                    borderColor: '#23304A',
-                    borderRadius: '8px',
-                    color: '#FFF',
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="incidents"
-                  stroke="#6366F1"
-                  strokeWidth={3}
-                  dot={{ fill: '#6366F1', r: 4 }}
-                  activeDot={{ r: 6 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          {hourlyTrend.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-xs font-mono text-gray-500">
+              {isLoading ? 'Loading hourly trend...' : 'No hourly incident trend data available.'}
+            </div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={hourlyTrend} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1F293D" />
+                  <XAxis dataKey="time" stroke="#6B7280" fontSize={11} tickLine={false} />
+                  <YAxis stroke="#6B7280" fontSize={11} tickLine={false} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0E1424',
+                      borderColor: '#23304A',
+                      borderRadius: '8px',
+                      color: '#FFF',
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="incidents"
+                    stroke="#6366F1"
+                    strokeWidth={3}
+                    dot={{ fill: '#6366F1', r: 4 }}
+                    activeDot={{ r: 6 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
       </div>
 
@@ -410,46 +430,54 @@ export const AnalyticsPage: React.FC = () => {
               <AlertTriangle className="w-4 h-4" />
             </div>
             <h3 className="text-sm font-bold text-white uppercase font-mono tracking-wider">
-              High-Risk Corridors & Priority Attention Zones
+              High-Risk Spatial Clusters (DBSCAN)
             </h3>
           </div>
-          <span className="text-[10px] font-mono text-gray-400">Sorted by Density & Severity</span>
+          <span className="text-[10px] font-mono text-gray-400">Live PostGIS clusters</span>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead>
-              <tr className="border-b border-white/10 text-gray-400 uppercase tracking-wider text-[11px]">
-                <th className="py-3 px-4">Corridor / Zone</th>
-                <th className="py-3 px-4">Hotspot Anchor</th>
-                <th className="py-3 px-4">Active Reports</th>
-                <th className="py-3 px-4">Avg Severity</th>
-                <th className="py-3 px-4">Dominant Threat</th>
-                <th className="py-3 px-4">Risk Rating</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5 text-gray-300">
-              {riskCorridors.map((corridor) => (
-                <tr key={corridor.id} className="hover:bg-white/[0.02] transition-colors">
-                  <td className="py-3 px-4 font-bold text-white font-sans">{corridor.name}</td>
-                  <td className="py-3 px-4 text-gray-400 font-sans">{corridor.hotspot}</td>
-                  <td className="py-3 px-4 font-bold text-indigo-400">{corridor.hazardCount}</td>
-                  <td className="py-3 px-4">
-                    <span className="text-amber-400 font-bold">{corridor.avgSeverity}</span> / 5.0
-                  </td>
-                  <td className="py-3 px-4 text-gray-300 font-sans">{corridor.dominantType}</td>
-                  <td className="py-3 px-4">
-                    <span
-                      className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${corridor.riskBadgeClass}`}
-                    >
-                      {corridor.riskLevel}
-                    </span>
-                  </td>
+        {riskCorridors.length === 0 ? (
+          <div className="py-10 text-center text-xs font-mono text-gray-500 border border-dashed border-white/10 rounded-xl">
+            {isLoading
+              ? 'Querying PostGIS DBSCAN spatial clusters...'
+              : 'No active spatial hazard clusters detected right now.'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead>
+                <tr className="border-b border-white/10 text-gray-400 uppercase tracking-wider text-[11px]">
+                  <th className="py-3 px-4">Cluster</th>
+                  <th className="py-3 px-4">Centroid (Lat, Lng)</th>
+                  <th className="py-3 px-4">Active Reports</th>
+                  <th className="py-3 px-4">Avg Severity</th>
+                  <th className="py-3 px-4">Dominant Type</th>
+                  <th className="py-3 px-4">Risk Rating</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-white/5 text-gray-300">
+                {riskCorridors.map((corridor) => (
+                  <tr key={corridor.id} className="hover:bg-white/[0.02] transition-colors">
+                    <td className="py-3 px-4 font-bold text-white font-sans">{corridor.name}</td>
+                    <td className="py-3 px-4 text-gray-400">{corridor.hotspot}</td>
+                    <td className="py-3 px-4 font-bold text-indigo-400">{corridor.hazardCount}</td>
+                    <td className="py-3 px-4">
+                      <span className="text-amber-400 font-bold">{corridor.avgSeverity}</span> / 5.0
+                    </td>
+                    <td className="py-3 px-4 text-gray-300 font-sans capitalize">{corridor.dominantType}</td>
+                    <td className="py-3 px-4">
+                      <span
+                        className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${corridor.riskBadgeClass}`}
+                      >
+                        {corridor.riskLevel}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Severity Breakdown Bar & Proportions */}
@@ -461,24 +489,30 @@ export const AnalyticsPage: React.FC = () => {
           <span className="text-[10px] font-mono text-gray-400">Safety Risk Hierarchy</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 pt-2">
-          {severityData.map((item, idx) => (
-            <div
-              key={`severity-metric-${item.severity}`}
-              className="p-4 rounded-xl bg-obsidian-900/80 border border-white/5 space-y-1.5"
-            >
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-mono text-gray-400">Lvl {item.severity}</span>
-                <span
-                  className="w-2.5 h-2.5 rounded-full"
-                  style={{ backgroundColor: SEVERITY_COLORS[idx % SEVERITY_COLORS.length] }}
-                ></span>
+        {severityData.length === 0 ? (
+          <div className="py-8 text-center text-xs font-mono text-gray-500">
+            {isLoading ? 'Loading severity breakdown...' : 'No severity distribution data available.'}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 pt-2">
+            {severityData.map((item, idx) => (
+              <div
+                key={`severity-metric-${item.severity}`}
+                className="p-4 rounded-xl bg-obsidian-900/80 border border-white/5 space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono text-gray-400">Lvl {item.severity}</span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: SEVERITY_COLORS[idx % SEVERITY_COLORS.length] }}
+                  ></span>
+                </div>
+                <div className="text-xl font-black text-white font-mono">{item.reports}</div>
+                <span className="text-[10px] text-gray-400 block truncate">{item.level}</span>
               </div>
-              <div className="text-xl font-black text-white font-mono">{item.reports}</div>
-              <span className="text-[10px] text-gray-400 block truncate">{item.level}</span>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

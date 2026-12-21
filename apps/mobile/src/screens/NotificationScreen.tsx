@@ -19,6 +19,7 @@ import { SosService } from '../services/sosService';
 import { SosNotification } from '@safora/shared-types';
 import { Sound } from 'react-native-nitro-sound';
 import { onSosAlert, onSosAudio } from '../services/socketService';
+import { guardianSosService } from '../services/guardianSosService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 
 export const NotificationScreen: React.FC = () => {
@@ -37,6 +38,7 @@ export const NotificationScreen: React.FC = () => {
   const [playingId, setPlayingId] = useState<string | number | null>(null);
   const [playbackSeconds, setPlaybackSeconds] = useState<number>(0);
   const playbackTimerRef = useRef<any>(null);
+  const playSeqRef = useRef<number>(0);
   const waveAnim = useRef(new Animated.Value(0.4)).current;
 
   useEffect(() => {
@@ -55,8 +57,9 @@ export const NotificationScreen: React.FC = () => {
 
   // Animate audio waveform bars when playing
   useEffect(() => {
+    let loop: Animated.CompositeAnimation | null = null;
     if (playingId !== null) {
-      Animated.loop(
+      loop = Animated.loop(
         Animated.sequence([
           Animated.timing(waveAnim, {
             toValue: 1,
@@ -69,10 +72,14 @@ export const NotificationScreen: React.FC = () => {
             useNativeDriver: true,
           }),
         ]),
-      ).start();
+      );
+      loop.start();
     } else {
       waveAnim.setValue(0.4);
     }
+    return () => {
+      loop?.stop();
+    };
   }, [playingId, waveAnim]);
 
   const loadNotifications = async () => {
@@ -106,28 +113,41 @@ export const NotificationScreen: React.FC = () => {
 
   // Toggle 30s audio evidence playback
   const togglePlayAudio = async (id: string | number, audioUrl?: string) => {
+    const mySeq = ++playSeqRef.current;
     if (playingId === id) {
       clearInterval(playbackTimerRef.current);
+      playbackTimerRef.current = null;
       try {
         await Sound.stopPlayer();
       } catch {}
-      setPlayingId(null);
-      setPlaybackSeconds(0);
+      if (mySeq === playSeqRef.current) {
+        setPlayingId(null);
+        setPlaybackSeconds(0);
+      }
       return;
     }
 
     clearInterval(playbackTimerRef.current);
+    playbackTimerRef.current = null;
     try {
       await Sound.stopPlayer();
     } catch {}
+    if (mySeq !== playSeqRef.current) return;
 
     setPlayingId(id);
     setPlaybackSeconds(0);
 
+    let startedInApp = false;
     if (audioUrl) {
       try {
         await Sound.startPlayer(audioUrl);
+        if (mySeq !== playSeqRef.current) {
+          Sound.stopPlayer().catch(() => {});
+          return;
+        }
+        startedInApp = true;
       } catch (err) {
+        if (mySeq !== playSeqRef.current) return;
         console.warn(
           '[NotificationScreen] Native player failed, opening URL:',
           err,
@@ -136,12 +156,27 @@ export const NotificationScreen: React.FC = () => {
       }
     }
 
+    if (mySeq !== playSeqRef.current) return;
+
+    if (!startedInApp) {
+      setPlayingId(null);
+      return;
+    }
+
     playbackTimerRef.current = setInterval(() => {
+      if (mySeq !== playSeqRef.current) {
+        clearInterval(playbackTimerRef.current);
+        playbackTimerRef.current = null;
+        return;
+      }
       setPlaybackSeconds(prev => {
         if (prev >= 30) {
           clearInterval(playbackTimerRef.current);
+          playbackTimerRef.current = null;
           Sound.stopPlayer().catch(() => {});
-          setPlayingId(null);
+          if (mySeq === playSeqRef.current) {
+            setPlayingId(null);
+          }
           return 0;
         }
         return prev + 1;
@@ -151,8 +186,11 @@ export const NotificationScreen: React.FC = () => {
 
   useEffect(() => {
     return () => {
+      playSeqRef.current++;
       if (playbackTimerRef.current) clearInterval(playbackTimerRef.current);
-      Sound.stopPlayer().catch(() => {});
+      if (!guardianSosService.getState().isMasterPlaying) {
+        Sound.stopPlayer().catch(() => {});
+      }
     };
   }, []);
 
@@ -182,6 +220,22 @@ export const NotificationScreen: React.FC = () => {
   const renderNotificationCard = ({ item }: { item: SosNotification }) => {
     const isPlaying = playingId === item.id;
     const isEmergency = item.type === 'sos_alert' && !item.isTest;
+    const isGuardianRequest = item.type === 'guardian_request';
+    const badgeColor = isEmergency
+      ? '#EF4444'
+      : isGuardianRequest
+        ? '#10B981'
+        : '#38BDF8';
+    const badgeBg = isEmergency
+      ? 'rgba(239, 68, 68, 0.15)'
+      : isGuardianRequest
+        ? 'rgba(16, 185, 129, 0.15)'
+        : 'rgba(56, 189, 248, 0.15)';
+    const badgeLabel = isEmergency
+      ? 'EMERGENCY SOS'
+      : isGuardianRequest
+        ? 'GUARDIAN REQUEST'
+        : 'TEST DRILL';
 
     return (
       <TouchableOpacity
@@ -189,11 +243,7 @@ export const NotificationScreen: React.FC = () => {
           styles.card,
           {
             backgroundColor: colors.backgroundCard,
-            borderColor: !item.isRead
-              ? isEmergency
-                ? '#EF4444'
-                : '#38BDF8'
-              : colors.border,
+            borderColor: !item.isRead ? badgeColor : colors.border,
           },
         ]}
         activeOpacity={0.9}
@@ -206,10 +256,8 @@ export const NotificationScreen: React.FC = () => {
               style={[
                 styles.badgeType,
                 {
-                  backgroundColor: isEmergency
-                    ? 'rgba(239, 68, 68, 0.15)'
-                    : 'rgba(56, 189, 248, 0.15)',
-                  borderColor: isEmergency ? '#EF4444' : '#38BDF8',
+                  backgroundColor: badgeBg,
+                  borderColor: badgeColor,
                 },
               ]}
             >
@@ -218,7 +266,14 @@ export const NotificationScreen: React.FC = () => {
                   <Feather
                     name="alert-octagon"
                     size={12}
-                    color="#EF4444"
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : isGuardianRequest ? (
+                  <Feather
+                    name="user-plus"
+                    size={12}
+                    color={badgeColor}
                     style={{ marginRight: 4 }}
                   />
                 ) : (
@@ -226,17 +281,12 @@ export const NotificationScreen: React.FC = () => {
                     name="bell"
                     regular
                     size={12}
-                    color="#38BDF8"
+                    color={badgeColor}
                     style={{ marginRight: 4 }}
                   />
                 )}
-                <Text
-                  style={[
-                    styles.badgeTypeText,
-                    { color: isEmergency ? '#EF4444' : '#38BDF8' },
-                  ]}
-                >
-                  {isEmergency ? 'EMERGENCY SOS' : 'TEST DRILL'}
+                <Text style={[styles.badgeTypeText, { color: badgeColor }]}>
+                  {badgeLabel}
                 </Text>
               </View>
             </View>
@@ -257,25 +307,34 @@ export const NotificationScreen: React.FC = () => {
 
         {/* Live Metrics Row (Battery + Coordinates) */}
         <View style={styles.metricsRow}>
-          {item.latitude !== 0 && item.longitude !== 0 && (
-            <TouchableOpacity
-              style={[
-                styles.metricPill,
-                { backgroundColor: colors.backgroundInput },
-              ]}
-              onPress={() => openInMap(item.latitude, item.longitude)}
-            >
-              <Feather
-                name="map-pin"
-                size={12}
-                color="#94A3B8"
-                style={{ marginRight: 4 }}
-              />
-              <Text style={[styles.metricText, { color: colors.textPrimary }]}>
-                {item.latitude.toFixed(4)}°N, {item.longitude.toFixed(4)}°E
-              </Text>
-            </TouchableOpacity>
-          )}
+          {item.latitude != null &&
+            item.longitude != null &&
+            Number.isFinite(Number(item.latitude)) &&
+            Number.isFinite(Number(item.longitude)) &&
+            (Number(item.latitude) !== 0 || Number(item.longitude) !== 0) && (
+              <TouchableOpacity
+                style={[
+                  styles.metricPill,
+                  { backgroundColor: colors.backgroundInput },
+                ]}
+                onPress={() =>
+                  openInMap(Number(item.latitude), Number(item.longitude))
+                }
+              >
+                <Feather
+                  name="map-pin"
+                  size={12}
+                  color="#94A3B8"
+                  style={{ marginRight: 4 }}
+                />
+                <Text
+                  style={[styles.metricText, { color: colors.textPrimary }]}
+                >
+                  {Number(item.latitude).toFixed(4)}°N,{' '}
+                  {Number(item.longitude).toFixed(4)}°E
+                </Text>
+              </TouchableOpacity>
+            )}
 
           {item.batteryPercentage !== undefined && (
             <View
@@ -392,30 +451,36 @@ export const NotificationScreen: React.FC = () => {
 
         {/* Action Buttons: Open Map & Direct Call */}
         <View style={styles.actionRow}>
-          {item.latitude !== 0 && item.longitude !== 0 && (
-            <TouchableOpacity
-              style={[
-                styles.actionBtn,
-                {
-                  backgroundColor: 'rgba(56, 189, 248, 0.1)',
-                  borderColor: '#38BDF8',
-                },
-              ]}
-              onPress={() => openInMap(item.latitude, item.longitude)}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Feather
-                  name="map"
-                  size={13}
-                  color="#38BDF8"
-                  style={{ marginRight: 4 }}
-                />
-                <Text style={[styles.actionBtnText, { color: '#38BDF8' }]}>
-                  Live Map
-                </Text>
-              </View>
-            </TouchableOpacity>
-          )}
+          {item.latitude != null &&
+            item.longitude != null &&
+            Number.isFinite(Number(item.latitude)) &&
+            Number.isFinite(Number(item.longitude)) &&
+            (Number(item.latitude) !== 0 || Number(item.longitude) !== 0) && (
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  {
+                    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                    borderColor: '#38BDF8',
+                  },
+                ]}
+                onPress={() =>
+                  openInMap(Number(item.latitude), Number(item.longitude))
+                }
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Feather
+                    name="map"
+                    size={13}
+                    color="#38BDF8"
+                    style={{ marginRight: 4 }}
+                  />
+                  <Text style={[styles.actionBtnText, { color: '#38BDF8' }]}>
+                    Live Map
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
 
           {item.senderPhone && (
             <TouchableOpacity
@@ -436,7 +501,7 @@ export const NotificationScreen: React.FC = () => {
                   style={{ marginRight: 4 }}
                 />
                 <Text style={[styles.actionBtnText, { color: '#10B981' }]}>
-                  Call {item.senderName.split(' ')[0]}
+                  Call {(item.senderName || 'Contact').split(' ')[0]}
                 </Text>
               </View>
             </TouchableOpacity>

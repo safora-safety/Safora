@@ -18,7 +18,11 @@ react {
     debuggableVariants = []
 
     /* Hermes Commands */
-    hermesCommand = "$rootDir/../../../node_modules/hermes-compiler/hermesc/win64-bin/hermesc.exe"
+    def osName = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT)
+    def hermesBinaryPath = osName.contains("win")
+        ? "win64-bin/hermesc.exe"
+        : (osName.contains("mac") ? "osx-bin/hermesc" : "linux64-bin/hermesc")
+    hermesCommand = "$rootDir/../../../node_modules/hermes-compiler/hermesc/$hermesBinaryPath"
     hermesFlags = ["-O", "-output-source-map"]
 
     /* Autolinking */
@@ -56,9 +60,29 @@ android {
         versionCode 1
         versionName "1.0"
         manifestPlaceholders = [
-            MAPS_API_KEY: project.findProperty('MAPS_API_KEY') ?: "AIzaSyDummyKeyForOpenSourceTileLayer000"
+            MAPS_API_KEY: project.findProperty('MAPS_API_KEY') ?: "AIzaSyDummyKeyForOpenSourceTileLayer000",
+            usesCleartextTraffic: "false"
         ]
     }
+    def releaseStoreFilePath = project.findProperty("SAFORA_UPLOAD_STORE_FILE")
+        ?: project.findProperty("MYAPP_UPLOAD_STORE_FILE")
+        ?: System.getenv("SAFORA_UPLOAD_STORE_FILE")
+        ?: System.getenv("MYAPP_UPLOAD_STORE_FILE")
+    def releaseStorePassword = project.findProperty("SAFORA_UPLOAD_STORE_PASSWORD")
+        ?: project.findProperty("MYAPP_UPLOAD_STORE_PASSWORD")
+        ?: System.getenv("SAFORA_UPLOAD_STORE_PASSWORD")
+        ?: System.getenv("MYAPP_UPLOAD_STORE_PASSWORD")
+    def releaseKeyAlias = project.findProperty("SAFORA_UPLOAD_KEY_ALIAS")
+        ?: project.findProperty("MYAPP_UPLOAD_KEY_ALIAS")
+        ?: System.getenv("SAFORA_UPLOAD_KEY_ALIAS")
+        ?: System.getenv("MYAPP_UPLOAD_KEY_ALIAS")
+    def releaseKeyPassword = project.findProperty("SAFORA_UPLOAD_KEY_PASSWORD")
+        ?: project.findProperty("MYAPP_UPLOAD_KEY_PASSWORD")
+        ?: System.getenv("SAFORA_UPLOAD_KEY_PASSWORD")
+        ?: System.getenv("MYAPP_UPLOAD_KEY_PASSWORD")
+    def hasReleaseSigning = releaseStoreFilePath && file(releaseStoreFilePath).exists()
+        && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -66,15 +90,29 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFilePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            manifestPlaceholders = [usesCleartextTraffic: "true"]
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
+            // WARNING: Release builds fall back to signingConfigs.debug for local dev
+            // convenience until SAFORA_UPLOAD_STORE_* / MYAPP_UPLOAD_STORE_* properties
+            // or environment variables are configured with a real upload keystore.
+            if (!hasReleaseSigning) {
+                logger.warn("WARNING: Release build is falling back to debug signing because no release keystore is configured.")
+            }
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
@@ -96,5 +134,8 @@ project.ext.vectoricons = [
     iconFontsDir: "../../../../node_modules/react-native-vector-icons/Fonts"
 ]
 apply from: file("../../../../node_modules/react-native-vector-icons/fonts.gradle")
-apply plugin: "com.google.gms.google-services"
+apply from: project(':react-native-config').projectDir.getPath() + "/dotenv.gradle"
+if (file("google-services.json").exists()) {
+    apply plugin: "com.google.gms.google-services"
+}
 

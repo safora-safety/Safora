@@ -143,3 +143,63 @@ body {
 .leaflet-container {
   z-index: 0 !important;
 }
+
+/* Lightweight entrance animations for modals, banners, and toasts */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideInFromBottom2 {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideInFromBottom4 {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 1rem);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes slideInFromTop4 {
+  from {
+    opacity: 0;
+    transform: translateY(-1rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in,
+.animate-in.fade-in {
+  animation: fadeIn 180ms ease-out both;
+}
+
+.animate-in.slide-in-from-bottom-2 {
+  animation: slideInFromBottom2 200ms ease-out both;
+}
+
+.animate-in.slide-in-from-bottom-4 {
+  animation: slideInFromBottom4 220ms ease-out both;
+}
+
+.animate-in.slide-in-from-top-4 {
+  animation: slideInFromTop4 220ms ease-out both;
+}

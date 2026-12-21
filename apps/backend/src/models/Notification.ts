@@ -13,6 +13,7 @@ export interface NotificationRow {
   longitude?: number | null;
   battery_percentage?: number | null;
   audio_url?: string | null;
+  sos_alert_id?: number | null;
   is_test: boolean;
   is_read: boolean;
   created_at: Date | string;
@@ -29,13 +30,20 @@ export class NotificationModel {
       type: (row.type as any) || "sos_alert",
       title: row.title,
       body: row.body,
-      latitude: Number(row.latitude) || 0,
-      longitude: Number(row.longitude) || 0,
+      latitude:
+        row.latitude !== null && row.latitude !== undefined
+          ? Number(row.latitude)
+          : null,
+      longitude:
+        row.longitude !== null && row.longitude !== undefined
+          ? Number(row.longitude)
+          : null,
       batteryPercentage:
         row.battery_percentage !== null && row.battery_percentage !== undefined
           ? Number(row.battery_percentage)
           : undefined,
       audioUrl: row.audio_url || undefined,
+      sosAlertId: row.sos_alert_id ?? null,
       isTest: Boolean(row.is_test),
       isRead: Boolean(row.is_read),
       createdAt:

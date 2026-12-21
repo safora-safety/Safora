@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import { HazardReport } from '@safora/shared-types';
@@ -22,10 +22,12 @@ export const HazardMarker: React.FC<HazardMarkerProps> = ({ report, onInspectPho
 
   const color = categoryColor[report.category] || '#F59E0B';
 
-  // Custom SVG Leaflet Icon
-  const customIcon = L.divIcon({
-    className: 'custom-hazard-pin',
-    html: `
+  // Custom SVG Leaflet Icon (memoized to prevent marker flicker on re-render)
+  const customIcon = useMemo(
+    () =>
+      L.divIcon({
+        className: 'custom-hazard-pin',
+        html: `
       <div style="
         background-color: ${color};
         width: 24px;
@@ -47,10 +49,12 @@ export const HazardMarker: React.FC<HazardMarkerProps> = ({ report, onInspectPho
         "></div>
       </div>
     `,
-    iconSize: [24, 24],
-    iconAnchor: [12, 24],
-    popupAnchor: [0, -24],
-  });
+        iconSize: [24, 24],
+        iconAnchor: [12, 24],
+        popupAnchor: [0, -24],
+      }),
+    [color]
+  );
 
   return (
     <Marker position={[report.latitude, report.longitude]} icon={customIcon}>
@@ -58,7 +62,7 @@ export const HazardMarker: React.FC<HazardMarkerProps> = ({ report, onInspectPho
         <div className="p-1 max-w-xs space-y-2 text-gray-100">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] uppercase font-mono tracking-wider text-indigo-400 font-bold">
-              {report.category.replace('_', ' ')}
+              {(report.category || 'other').replace(/_/g, ' ')}
             </span>
             <Badge
               variant={

@@ -20,10 +20,17 @@ export const AudioWaveformBars: React.FC<AudioWaveformBarsProps> = ({
   showLabel = true,
   labelText = 'LIVE AUDIO STREAMING',
 }) => {
-  // Array of animated scale values for each bar
-  const animatedValues = useRef<Animated.Value[]>(
+  // Array of animated scale values for each bar (kept synced if barCount changes)
+  const animatedValuesRef = useRef<Animated.Value[]>(
     Array.from({ length: barCount }, () => new Animated.Value(0.3)),
-  ).current;
+  );
+  if (animatedValuesRef.current.length !== barCount) {
+    animatedValuesRef.current = Array.from(
+      { length: barCount },
+      (_, i) => animatedValuesRef.current[i] || new Animated.Value(0.3),
+    );
+  }
+  const animatedValues = animatedValuesRef.current;
 
   useEffect(() => {
     if (!isRecording) {

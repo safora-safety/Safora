@@ -4,6 +4,21 @@ import { ReportRepository } from "../repositories/reportRepository";
 import { AuthenticatedRequest } from "../middleware/auth";
 import { ReportModel } from "../models/Report";
 import { HazardReport } from "@safora/shared-types";
+import { AppError } from "../errors/AppError";
+
+function parseFiniteFloat(raw: unknown, fallback: number): number {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const n = parseFloat(String(raw));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function parsePositiveIntId(raw: unknown, label = "report ID"): number {
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
+  return n;
+}
 
 export async function createReport(
   req: AuthenticatedRequest,
@@ -11,17 +26,18 @@ export async function createReport(
   next: NextFunction,
 ): Promise<void> {
   try {
+    const body = req.body || {};
     const report = await ReportService.createReport({
       userId: req.user?.id || null,
-      category: req.body.category,
-      title: req.body.title,
-      description: req.body.description,
-      severity: req.body.severity,
-      latitude: req.body.latitude,
-      longitude: req.body.longitude,
-      photo_url: req.body.photo_url,
+      category: body.category,
+      title: body.title,
+      description: body.description,
+      severity: body.severity,
+      latitude: body.latitude,
+      longitude: body.longitude,
+      photo_url: body.photo_url,
       source:
-        req.body.source ||
+        body.source ||
         (req.user?.role === "admin"
           ? "admin_dispatch"
           : "community_crowdsource"),
@@ -49,15 +65,20 @@ export async function getReports(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const limit = parseInt(req.query.limit as string, 10) || 500;
-    const page = parseInt(req.query.page as string, 10) || 1;
-    const offset = Math.max(0, (page - 1) * limit);
+    const rawLimit = parseInt(String(req.query.limit ?? "500"), 10);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(1000, Math.max(1, rawLimit))
+      : 500;
+    const rawPage = parseInt(String(req.query.page ?? "1"), 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const offset = (page - 1) * limit;
     const authReq = req as AuthenticatedRequest;
     const isStaff =
       authReq.user &&
       (authReq.user.role === "admin" || authReq.user.role === "moderator");
     const statusQuery = req.query.status as string | undefined;
-    const status = statusQuery || (isStaff ? undefined : "active");
+    // Non-staff callers may only read active hazard reports
+    const status = isStaff ? statusQuery : "active";
     const category = req.query.category as string | undefined;
 
     const { reports, totalCount } = await ReportService.getReportsPaginated(
@@ -94,10 +115,14 @@ export async function getNearbyReports(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const lat = parseFloat(req.query.lat as string) || 30.3165;
-    const lng = parseFloat(req.query.lng as string) || 78.0322;
-    const radiusMeters = parseFloat(req.query.radius as string) || 50000;
-    const limit = parseInt(req.query.limit as string, 10) || 500;
+    const lat = parseFiniteFloat(req.query.lat, 30.3165);
+    const lng = parseFiniteFloat(req.query.lng, 78.0322);
+    const rawRadius = parseFiniteFloat(req.query.radius, 50000);
+    const radiusMeters = Math.min(500000, Math.max(1, rawRadius));
+    const rawLimit = parseInt(String(req.query.limit ?? "500"), 10);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(1000, Math.max(1, rawLimit))
+      : 500;
     const showAll = req.query.all === "true" || radiusMeters >= 500000;
 
     let reports: HazardReport[];
@@ -144,9 +169,10 @@ export async function getSafetyScore(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const lat = parseFloat(req.query.lat as string) || 30.3165;
-    const lng = parseFloat(req.query.lng as string) || 78.0322;
-    const radiusMeters = parseFloat(req.query.radius as string) || 1000;
+    const lat = parseFiniteFloat(req.query.lat, 30.3165);
+    const lng = parseFiniteFloat(req.query.lng, 78.0322);
+    const rawRadius = parseFiniteFloat(req.query.radius, 1000);
+    const radiusMeters = Math.min(50000, Math.max(10, rawRadius));
 
     const scoreData = await ReportService.calculateSafetyScore(
       lat,
@@ -169,7 +195,8 @@ export async function confirmReport(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const count = await ReportService.confirmReport(req.params.id as string);
+    const id = parsePositiveIntId(req.params.id, "report ID");
+    const count = await ReportService.confirmReport(id);
     res.status(200).json({
       success: true,
       message: "Report confirmed",
@@ -187,15 +214,19 @@ export async function moderateReport(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const rawId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const id = parsePositiveIntId(rawId, "report ID");
+    const body = req.body || {};
     await ReportService.moderateReport(
       id,
-      req.body.status,
-      req.body.resolutionNotes || req.body.resolution_notes,
+      body.status,
+      body.resolutionNotes || body.resolution_notes,
     );
     res.status(200).json({
       success: true,
-      message: `Report marked as ${req.body.status}`,
+      message: `Report marked as ${body.status}`,
     });
   } catch (err) {
     next(err);
@@ -212,17 +243,22 @@ const CATEGORY_META: Record<string, { label: string; color: string }> = {
 };
 
 export async function getAnalyticsSummary(
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
   try {
+    const rawRange = String(req.query.timeRange || "all").toLowerCase();
+    const timeRange = ["24h", "7d", "30d", "all"].includes(rawRange)
+      ? rawRange
+      : "all";
+
     const [rawCategories, rawSeverities, rawHourly, summaryStats] =
       await Promise.all([
-        ReportRepository.getCategoryCounts(),
-        ReportRepository.getSeverityCounts(),
-        ReportRepository.getHourlyDistribution(),
-        ReportRepository.getAnalyticsSummary(),
+        ReportRepository.getCategoryCounts(timeRange),
+        ReportRepository.getSeverityCounts(timeRange),
+        ReportRepository.getHourlyDistribution(timeRange),
+        ReportRepository.getAnalyticsSummary(timeRange),
       ]);
 
     // Format categories
@@ -263,7 +299,7 @@ export async function getAnalyticsSummary(
       reports: severityMap.get(level) || 0,
     }));
 
-    // Format hourly trend (fill 24 hours or peak corridor hours 18:00 - 02:00)
+    // Format hourly trend (fill peak corridor hours 18:00 - 02:00)
     const hourlyMap = new Map(
       rawHourly.map((h: { hour: number; count: number }) => [h.hour, h.count]),
     );
@@ -272,6 +308,25 @@ export async function getAnalyticsSummary(
       time: `${String(hour).padStart(2, "0")}:00`,
       incidents: hourlyMap.get(hour) || 0,
     }));
+
+    // Compute peak 2-hour risk window directly from the hourly distribution
+    let peakRiskHours = "N/A";
+    if (rawHourly.length > 0) {
+      let bestStartHour = 0;
+      let bestWindowCount = -1;
+      for (let hour = 0; hour < 24; hour++) {
+        const count =
+          (hourlyMap.get(hour) || 0) + (hourlyMap.get((hour + 1) % 24) || 0);
+        if (count > bestWindowCount) {
+          bestWindowCount = count;
+          bestStartHour = hour;
+        }
+      }
+      if (bestWindowCount > 0) {
+        const endHour = (bestStartHour + 2) % 24;
+        peakRiskHours = `${String(bestStartHour).padStart(2, "0")}:00 - ${String(endHour).padStart(2, "0")}:00`;
+      }
+    }
 
     // Compute campus safety score (base 100 minus weighted active hazards)
     const safetyIndex = Math.max(
@@ -284,6 +339,7 @@ export async function getAnalyticsSummary(
 
     res.status(200).json({
       success: true,
+      timeRange,
       data: {
         categoryData,
         severityData,
@@ -296,8 +352,8 @@ export async function getAnalyticsSummary(
           totalSos: summaryStats.totalSos,
           activeJourneys: summaryStats.activeJourneys,
           totalUsers: summaryStats.totalUsers,
-          peakRiskHours: "21:00 - 23:00",
-          averageDispatchSla: "2.4 mins",
+          peakRiskHours,
+          averageDispatchSla: "N/A",
         },
       },
     });
@@ -312,8 +368,12 @@ export async function getDbscanClusters(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const eps = parseFloat(String(req.query.eps || "0.003")) || 0.003;
-    const minPoints = parseInt(String(req.query.min_points || "2"), 10) || 2;
+    const rawEps = parseFiniteFloat(req.query.eps, 0.003);
+    const eps = Math.min(0.1, Math.max(0.0001, rawEps));
+    const rawMinPoints = parseInt(String(req.query.min_points ?? "2"), 10);
+    const minPoints = Number.isFinite(rawMinPoints)
+      ? Math.min(50, Math.max(2, rawMinPoints))
+      : 2;
     const clusters = await ReportService.getDbscanClusters(eps, minPoints);
     res.status(200).json({
       success: true,

@@ -4,6 +4,20 @@ import { SosService } from "../services/sosService";
 import { processSosAudioChunk } from "../services/sosAudioService";
 import { AppError } from "../errors/AppError";
 
+function parsePositiveIntId(raw: unknown, label = "ID"): number {
+  if (typeof raw !== "string" && typeof raw !== "number") {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
+  if (typeof raw === "string" && !/^\d+$/.test(raw.trim())) {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
+  return n;
+}
+
 export async function triggerSOS(
   req: AuthenticatedRequest,
   res: Response,
@@ -12,19 +26,30 @@ export async function triggerSOS(
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
 
-    const requestedIsTest = Boolean(req.body.is_test ?? req.body.isTest);
+    const body = req.body || {};
+    const requestedIsTest = Boolean(body.is_test ?? body.isTest);
     const isStaff = req.user.role === "admin" || req.user.role === "moderator";
     const isTest = isStaff ? requestedIsTest : false;
+    const requestedSource = body.source;
+    const allowedCitizenSources = new Set(["user", "lockscreen_notification"]);
+    const source = isTest
+      ? "test"
+      : isStaff
+        ? requestedSource || "user"
+        : allowedCitizenSources.has(requestedSource)
+          ? requestedSource
+          : "user";
 
     const result = await SosService.triggerSOS({
       userId: req.user.id,
-      latitude: req.body.latitude,
-      longitude: req.body.longitude,
-      accuracy: req.body.accuracy,
-      batteryPercentage: req.body.battery_percentage,
-      journeyId: req.body.journey_id ?? req.body.journeyId,
-      audioUrl: req.body.audio_url || req.body.audioUrl,
+      latitude: body.latitude,
+      longitude: body.longitude,
+      accuracy: body.accuracy,
+      batteryPercentage: body.battery_percentage,
+      journeyId: body.journey_id ?? body.journeyId,
+      audioUrl: body.audio_url || body.audioUrl,
       isTest,
+      source,
     });
 
     res.status(201).json({
@@ -83,9 +108,10 @@ export async function updateContact(
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
 
+    const contactId = parsePositiveIntId(req.params.id, "contact ID");
     const contact = await SosService.updateContact(
       req.user.id,
-      req.params.id as string,
+      contactId,
       req.body,
     );
     res.status(200).json({
@@ -106,7 +132,8 @@ export async function deleteContact(
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
 
-    await SosService.deleteContact(req.user.id, req.params.id as string);
+    const contactId = parsePositiveIntId(req.params.id, "contact ID");
+    await SosService.deleteContact(req.user.id, contactId);
     res.status(200).json({
       success: true,
       message: "Contact deleted",
@@ -128,7 +155,6 @@ export async function checkGuardian(
     res.status(200).json({
       success: true,
       exists: result.exists,
-      name: result.name,
     });
   } catch (err) {
     next(err);
@@ -160,9 +186,13 @@ export async function getNotifications(
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
 
-    const limit = Math.min(100, parseInt(String(req.query.limit || "50"), 10));
-    const page = parseInt(String(req.query.page || "1"), 10);
-    const offset = Math.max(0, (page - 1) * limit);
+    const rawLimit = parseInt(String(req.query.limit || "50"), 10);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(100, Math.max(1, rawLimit))
+      : 50;
+    const rawPage = parseInt(String(req.query.page || "1"), 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const offset = (page - 1) * limit;
 
     const { notifications, totalCount } =
       await SosService.getNotificationsPaginated(req.user.id, limit, offset);
@@ -193,7 +223,8 @@ export async function markNotificationRead(
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
 
-    await SosService.markNotificationRead(req.user.id, req.params.id as string);
+    const notificationId = parsePositiveIntId(req.params.id, "notification ID");
+    await SosService.markNotificationRead(req.user.id, notificationId);
     res.status(200).json({
       success: true,
       message: "Notification marked as read",
@@ -234,11 +265,8 @@ export async function attachAudio(
       throw new AppError("Audio URL is required", 400);
     }
 
-    const alert = await SosService.attachAudio(
-      req.params.id as string,
-      req.user.id,
-      audioUrl,
-    );
+    const alertId = parsePositiveIntId(req.params.id, "SOS alert ID");
+    const alert = await SosService.attachAudio(alertId, req.user.id, audioUrl);
 
     res.status(200).json({
       success: true,
@@ -258,10 +286,11 @@ export async function streamAudioChunk(
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
 
-    const alertId = req.params.id || req.body.alertId || req.body.alert_id;
-    if (!alertId) {
+    const rawAlertId = req.params.id ?? req.body.alertId ?? req.body.alert_id;
+    if (!rawAlertId) {
       throw new AppError("Alert ID is required", 400);
     }
+    const alertId = parsePositiveIntId(rawAlertId, "SOS alert ID");
 
     const result = await processSosAudioChunk({
       alertId,
@@ -295,9 +324,13 @@ export async function getAlerts(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const limit = Math.min(200, parseInt(String(req.query.limit || "100"), 10));
-    const page = parseInt(String(req.query.page || "1"), 10);
-    const offset = Math.max(0, (page - 1) * limit);
+    const rawLimit = parseInt(String(req.query.limit || "100"), 10);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(200, Math.max(1, rawLimit))
+      : 100;
+    const rawPage = parseInt(String(req.query.page || "1"), 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const offset = (page - 1) * limit;
     const status = req.query.status as string | undefined;
 
     const { alerts, totalCount } = await SosService.getAllAlertsPaginated(
@@ -329,10 +362,8 @@ export async function updateStatus(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const updated = await SosService.updateStatus(
-      req.params.id as string,
-      req.body.status,
-    );
+    const alertId = parsePositiveIntId(req.params.id, "SOS alert ID");
+    const updated = await SosService.updateStatus(alertId, req.body.status);
     res.status(200).json({
       success: true,
       message: `SOS alert status updated to ${req.body.status}`,
@@ -388,8 +419,9 @@ export async function respondToGuardianRequest(
     if (action !== "accept" && action !== "decline") {
       throw new AppError("Action must be 'accept' or 'decline'", 400);
     }
+    const contactId = parsePositiveIntId(req.params.id, "guardian request ID");
     const updated = await SosService.respondToGuardianRequest(
-      req.params.id as string,
+      contactId,
       req.user.id,
       action,
     );

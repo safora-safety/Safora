@@ -1,5 +1,55 @@
 import { initializeApp, cert, getApps } from "firebase-admin/app";
-import { getMessaging } from "firebase-admin/messaging";
+import { getMessaging, MulticastMessage } from "firebase-admin/messaging";
+import { db } from "../config/database";
+
+const FCM_BATCH_SIZE = 500;
+const INVALID_TOKEN_CODES = new Set([
+  "messaging/invalid-registration-token",
+  "messaging/registration-token-not-registered",
+]);
+
+function chunkTokens(tokens: string[], size = FCM_BATCH_SIZE): string[][] {
+  const unique = Array.from(new Set(tokens.filter(Boolean)));
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += size) {
+    batches.push(unique.slice(i, i + size));
+  }
+  return batches;
+}
+
+async function sendChunkedMulticast(
+  tokens: string[],
+  messageBuilder: (batch: string[]) => MulticastMessage,
+): Promise<{ successCount: number; failureCount: number }> {
+  let successCount = 0;
+  let failureCount = 0;
+  const deadTokens: string[] = [];
+
+  for (const batch of chunkTokens(tokens)) {
+    const response = await getMessaging().sendEachForMulticast(
+      messageBuilder(batch),
+    );
+    successCount += response.successCount;
+    failureCount += response.failureCount;
+    response.responses.forEach((resp, idx) => {
+      const code = resp.error?.code;
+      if (!resp.success && code && INVALID_TOKEN_CODES.has(code)) {
+        deadTokens.push(batch[idx]);
+      }
+    });
+  }
+
+  if (deadTokens.length > 0) {
+    console.warn(
+      `[WARN] Pruning ${deadTokens.length} invalid/unregistered FCM token(s)`,
+    );
+    db.query(`UPDATE users SET fcm_token = NULL WHERE fcm_token = ANY($1);`, [
+      deadTokens,
+    ]).catch(() => {});
+  }
+
+  return { successCount, failureCount };
+}
 
 let isFirebaseInitialized = false;
 
@@ -43,8 +93,8 @@ export class FirebaseService {
     data: {
       alertId: string | number;
       userName: string;
-      latitude: number;
-      longitude: number;
+      latitude?: number;
+      longitude?: number;
       batteryPercentage?: number;
     },
   ): Promise<{ successCount: number; failureCount: number }> {
@@ -58,18 +108,27 @@ export class FirebaseService {
       return { successCount: 0, failureCount: 0 };
     }
 
+    const hasCoords = data.latitude != null && data.longitude != null;
+    const bodyText = hasCoords
+      ? `Emergency triggered at live coordinates (${data.latitude!.toFixed(4)}, ${data.longitude!.toFixed(4)}). Open SAFORA immediately.`
+      : `Safety connection alert from ${data.userName}. Open SAFORA for details.`;
+
     try {
-      const response = await getMessaging().sendEachForMulticast({
-        tokens: fcmTokens,
+      return await sendChunkedMulticast(fcmTokens, (batch) => ({
+        tokens: batch,
         notification: {
           title: `EMERGENCY SOS: ${data.userName}`,
-          body: `Emergency triggered at live coordinates (${data.latitude.toFixed(4)}, ${data.longitude.toFixed(4)}). Open SAFORA immediately.`,
+          body: bodyText,
         },
         data: {
           type: "SOS_ALERT",
           alertId: String(data.alertId),
-          latitude: String(data.latitude),
-          longitude: String(data.longitude),
+          ...(hasCoords
+            ? {
+                latitude: String(data.latitude),
+                longitude: String(data.longitude),
+              }
+            : {}),
           battery:
             data.batteryPercentage != null
               ? String(data.batteryPercentage)
@@ -84,12 +143,7 @@ export class FirebaseService {
             color: "#EF4444",
           },
         },
-      });
-
-      return {
-        successCount: response.successCount,
-        failureCount: response.failureCount,
-      };
+      }));
     } catch (err) {
       console.error("[ERROR] Failed to send Firebase SOS multicast:", err);
       return { successCount: 0, failureCount: fcmTokens.length };
@@ -118,8 +172,8 @@ export class FirebaseService {
     if (fcmTokens.length === 0) return;
 
     try {
-      await getMessaging().sendEachForMulticast({
-        tokens: fcmTokens,
+      await sendChunkedMulticast(fcmTokens, (batch) => ({
+        tokens: batch,
         notification: {
           title: `Safe Walk Deviation Warning`,
           body: `${data.userName} has deviated ${Math.round(data.deviationMeters)}m from their planned route and timed out.`,
@@ -138,7 +192,7 @@ export class FirebaseService {
             color: "#F59E0B",
           },
         },
-      });
+      }));
     } catch (err) {
       console.error(
         "[ERROR] Failed to dispatch Firebase Safe Walk alert:",
@@ -161,8 +215,8 @@ export class FirebaseService {
     if (!isFirebaseInitialized || fcmTokens.length === 0) return;
 
     try {
-      await getMessaging().sendEachForMulticast({
-        tokens: fcmTokens,
+      await sendChunkedMulticast(fcmTokens, (batch) => ({
+        tokens: batch,
         notification: {
           title: `Safe Walk Started`,
           body: `${data.userName} has started a Safe Walk${data.destinationName ? ` to ${data.destinationName}` : ""}. Open SAFORA to track live.`,
@@ -180,7 +234,7 @@ export class FirebaseService {
             color: "#10B981",
           },
         },
-      });
+      }));
     } catch (err) {
       console.error(
         "[ERROR] Failed to dispatch Firebase Safe Walk started alert:",
@@ -203,8 +257,8 @@ export class FirebaseService {
     if (!isFirebaseInitialized || fcmTokens.length === 0) return;
 
     try {
-      await getMessaging().sendEachForMulticast({
-        tokens: fcmTokens,
+      await sendChunkedMulticast(fcmTokens, (batch) => ({
+        tokens: batch,
         notification: {
           title: `Safe Arrival Confirmed`,
           body: `${data.userName} has arrived safely${data.destinationName ? ` at ${data.destinationName}` : ""}! Safe Walk session completed.`,
@@ -222,7 +276,7 @@ export class FirebaseService {
             color: "#10B981",
           },
         },
-      });
+      }));
     } catch (err) {
       console.error(
         "[ERROR] Failed to dispatch Firebase Safe Walk arrival alert:",
@@ -244,8 +298,8 @@ export class FirebaseService {
     if (!isFirebaseInitialized || fcmTokens.length === 0) return;
 
     try {
-      await getMessaging().sendEachForMulticast({
-        tokens: fcmTokens,
+      await sendChunkedMulticast(fcmTokens, (batch) => ({
+        tokens: batch,
         notification: {
           title: `Safe Walk Ended`,
           body: `${data.userName} has ended their Safe Walk session.`,
@@ -262,7 +316,7 @@ export class FirebaseService {
             sound: "default",
           },
         },
-      });
+      }));
     } catch (err) {
       console.error(
         "[ERROR] Failed to dispatch Firebase Safe Walk cancelled alert:",

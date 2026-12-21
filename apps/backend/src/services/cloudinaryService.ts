@@ -15,6 +15,27 @@ cloudinary.config({
 // Configure Multer for in-memory image streaming
 const storage = multer.memoryStorage();
 
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+]);
+
+const ALLOWED_AUDIO_EXTRA_MIME_TYPES = new Set(["video/mp4", "video/webm"]);
+
+function sanitizePublicId(raw: string): string {
+  const cleaned = raw
+    .replace(/\.\./g, "")
+    .replace(/[\\/]/g, "-")
+    .replace(/[^a-zA-Z0-9_-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60);
+  return cleaned || "hazard-evidence";
+}
+
 export const uploadMiddleware = multer({
   storage,
   limits: {
@@ -25,10 +46,16 @@ export const uploadMiddleware = multer({
     file: { mimetype: string },
     cb: (error: Error | null, acceptFile?: boolean) => void,
   ) => {
-    if (file.mimetype && file.mimetype.startsWith("image/")) {
+    const mime = file.mimetype?.toLowerCase();
+    if (mime && ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
       cb(null, true);
     } else {
-      cb(new AppError("Only image files (JPEG, PNG, WEBP) are allowed", 400));
+      cb(
+        new AppError(
+          "Only image files (JPEG, PNG, WEBP, HEIC, HEIF) are allowed",
+          400,
+        ),
+      );
     }
   },
 });
@@ -43,16 +70,18 @@ export const audioUploadMiddleware = multer({
     file: { mimetype: string },
     cb: (error: Error | null, acceptFile?: boolean) => void,
   ) => {
+    const mime = file.mimetype?.toLowerCase();
     if (
-      file.mimetype &&
-      (file.mimetype.startsWith("audio/") ||
-        file.mimetype.startsWith("video/") ||
-        file.mimetype === "application/octet-stream")
+      mime &&
+      (mime.startsWith("audio/") || ALLOWED_AUDIO_EXTRA_MIME_TYPES.has(mime))
     ) {
       cb(null, true);
     } else {
       cb(
-        new AppError("Only audio files (MP3, WAV, AAC, M4A) are allowed", 400),
+        new AppError(
+          "Only audio files (MP3, WAV, AAC, M4A, OGG, WEBM) are allowed",
+          400,
+        ),
       );
     }
   },
@@ -66,11 +95,13 @@ export class CloudinaryService {
     buffer: Buffer,
     filename = "hazard-evidence",
   ): Promise<{ url: string; publicId: string }> {
+    const safeBase = sanitizePublicId(filename);
+    const uniqueSuffix = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
         {
           folder: "safora/hazards",
-          public_id: `${filename}-${Date.now()}`,
+          public_id: `${safeBase}-${uniqueSuffix}`,
           transformation: [
             { width: 1200, height: 1200, crop: "limit" },
             { quality: "auto:good", fetch_format: "auto" },

@@ -23,7 +23,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState('00:00');
-  const [duration, setDuration] = useState('00:30');
+  const [duration, setDuration] = useState('--:--');
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
@@ -120,7 +120,38 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       localStorage.setItem('safora_voice_clarity', String(nextVal));
     } catch {}
     applyDspFilterParams(nextVal);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('safora:voice-clarity-toggle', { detail: { enabled: nextVal } })
+      );
+    }
   };
+
+  // Sync Voice Clarity state when toggled from CommandPalette / SocketContext
+  useEffect(() => {
+    const handleClarityEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
+      const enabled =
+        typeof detail?.enabled === 'boolean'
+          ? detail.enabled
+          : (() => {
+              try {
+                return localStorage.getItem('safora_voice_clarity') !== 'false';
+              } catch {
+                return true;
+              }
+            })();
+      setIsVoiceClarityEnabled(enabled);
+      applyDspFilterParams(enabled);
+    };
+
+    window.addEventListener('safora:voice-clarity-toggle', handleClarityEvent);
+    window.addEventListener('storage', handleClarityEvent);
+    return () => {
+      window.removeEventListener('safora:voice-clarity-toggle', handleClarityEvent);
+      window.removeEventListener('storage', handleClarityEvent);
+    };
+  }, [applyDspFilterParams]);
 
   // Hover preview timestamp
   const [hoverTime, setHoverTime] = useState<string | null>(null);
@@ -129,6 +160,35 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const isSeekingRef = useRef(false);
+  const seekTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cleanupDragListenersRef = useRef<(() => void) | null>(null);
+  const playbackSpeedRef = useRef(playbackSpeed);
+
+  useEffect(() => {
+    playbackSpeedRef.current = playbackSpeed;
+  }, [playbackSpeed]);
+
+  // Clean up AudioContext, active drag listeners, and pending timers on unmount
+  useEffect(() => {
+    return () => {
+      if (seekTimeoutRef.current) {
+        clearTimeout(seekTimeoutRef.current);
+        seekTimeoutRef.current = null;
+      }
+      if (cleanupDragListenersRef.current) {
+        cleanupDragListenersRef.current();
+        cleanupDragListenersRef.current = null;
+      }
+      if (playerAudioCtxRef.current) {
+        playerAudioCtxRef.current.close().catch(() => {});
+        playerAudioCtxRef.current = null;
+      }
+      mediaElementSourceRef.current = null;
+      highPassNodeRef.current = null;
+      peakingNodeRef.current = null;
+      compressorNodeRef.current = null;
+    };
+  }, []);
 
   const formatSeconds = (sec: number): string => {
     if (!sec || isNaN(sec) || !isFinite(sec)) return '00:00';
@@ -142,7 +202,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     if (audio && audio.duration && isFinite(audio.duration) && audio.duration > 0) {
       return audio.duration;
     }
-    return 30; // fallback standard SOS recording length
+    return 0;
   }, []);
 
   // Reset state when audioUrl changes
@@ -150,12 +210,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     setIsPlaying(false);
     setProgress(0);
     setCurrentTime('00:00');
+    setDuration('--:--');
     setLoadError(false);
     isSeekingRef.current = false;
 
     if (audioRef.current) {
       audioRef.current.pause();
-      audioRef.current.currentTime = 0;
+      if (audioRef.current.readyState > 0) {
+        audioRef.current.currentTime = 0;
+      }
+      audioRef.current.playbackRate = playbackSpeedRef.current;
       audioRef.current.load();
     }
   }, [audioUrl]);
@@ -178,10 +242,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     };
 
     const handleLoadedMetadata = () => {
+      audio.playbackRate = playbackSpeedRef.current;
       if (audio.duration && isFinite(audio.duration)) {
         setDuration(formatSeconds(audio.duration));
       } else {
-        setDuration('00:30');
+        setDuration('--:--');
       }
     };
 
@@ -192,11 +257,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       isSeekingRef.current = false;
     };
 
+    const handlePlay = () => setIsPlaying(true);
+    const handlePause = () => setIsPlaying(false);
+
     audio.addEventListener('timeupdate', handleTimeUpdate);
     audio.addEventListener('loadedmetadata', handleLoadedMetadata);
     audio.addEventListener('durationchange', handleLoadedMetadata);
     audio.addEventListener('canplay', handleLoadedMetadata);
     audio.addEventListener('ended', handleEnded);
+    audio.addEventListener('play', handlePlay);
+    audio.addEventListener('pause', handlePause);
 
     return () => {
       audio.removeEventListener('timeupdate', handleTimeUpdate);
@@ -204,6 +274,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audio.removeEventListener('durationchange', handleLoadedMetadata);
       audio.removeEventListener('canplay', handleLoadedMetadata);
       audio.removeEventListener('ended', handleEnded);
+      audio.removeEventListener('play', handlePlay);
+      audio.removeEventListener('pause', handlePause);
     };
   }, [getAudioDuration]);
 
@@ -225,6 +297,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     const audio = audioRef.current;
     if (!audio) return;
     const dur = getAudioDuration();
+    if (dur <= 0) return;
     const target = Math.max(0, Math.min(dur, audio.currentTime + deltaSec));
     audio.currentTime = target;
     setProgress((target / dur) * 100);
@@ -247,6 +320,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     const audio = audioRef.current;
     if (!audio) return;
     const dur = getAudioDuration();
+    if (dur <= 0) return;
     const targetTime = (pct / 100) * dur;
     audio.currentTime = targetTime;
     setProgress(pct);
@@ -255,6 +329,10 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   const handleTrackMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if (cleanupDragListenersRef.current) {
+      cleanupDragListenersRef.current();
+      cleanupDragListenersRef.current = null;
+    }
     isSeekingRef.current = true;
     const initialPct = calculatePercentageFromClientX(e.clientX);
     seekToPercentage(initialPct);
@@ -264,22 +342,34 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       seekToPercentage(pct);
     };
 
-    const onMouseUp = (upEvent: MouseEvent) => {
-      const finalPct = calculatePercentageFromClientX(upEvent.clientX);
-      seekToPercentage(finalPct);
-      setTimeout(() => {
-        isSeekingRef.current = false;
-      }, 50);
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
 
+    const onMouseUp = (upEvent: MouseEvent) => {
+      const finalPct = calculatePercentageFromClientX(upEvent.clientX);
+      seekToPercentage(finalPct);
+      if (seekTimeoutRef.current) clearTimeout(seekTimeoutRef.current);
+      seekTimeoutRef.current = setTimeout(() => {
+        isSeekingRef.current = false;
+        seekTimeoutRef.current = null;
+      }, 50);
+      cleanup();
+      cleanupDragListenersRef.current = null;
+    };
+
+    cleanupDragListenersRef.current = cleanup;
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
   };
 
   const handleTrackTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 0) return;
+    if (cleanupDragListenersRef.current) {
+      cleanupDragListenersRef.current();
+      cleanupDragListenersRef.current = null;
+    }
     isSeekingRef.current = true;
     const initialPct = calculatePercentageFromClientX(e.touches[0].clientX);
     seekToPercentage(initialPct);
@@ -290,26 +380,39 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       seekToPercentage(pct);
     };
 
+    const cleanup = () => {
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+    };
+
     const onTouchEnd = (endEvent: TouchEvent) => {
       const touch = endEvent.changedTouches[0];
       if (touch) {
         const finalPct = calculatePercentageFromClientX(touch.clientX);
         seekToPercentage(finalPct);
       }
-      setTimeout(() => {
+      if (seekTimeoutRef.current) clearTimeout(seekTimeoutRef.current);
+      seekTimeoutRef.current = setTimeout(() => {
         isSeekingRef.current = false;
+        seekTimeoutRef.current = null;
       }, 50);
-      window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('touchend', onTouchEnd);
+      cleanup();
+      cleanupDragListenersRef.current = null;
     };
 
+    cleanupDragListenersRef.current = cleanup;
     window.addEventListener('touchmove', onTouchMove);
     window.addEventListener('touchend', onTouchEnd);
   };
 
   const handleTrackMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const pct = calculatePercentageFromClientX(e.clientX);
     const dur = getAudioDuration();
+    if (dur <= 0) {
+      setHoverTime(null);
+      setHoverPosition(null);
+      return;
+    }
+    const pct = calculatePercentageFromClientX(e.clientX);
     setHoverPosition(pct);
     setHoverTime(formatSeconds((pct / 100) * dur));
   };

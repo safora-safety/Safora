@@ -36,7 +36,7 @@ export class ReportRepository {
     offset = 0,
     category?: string,
   ): Promise<ReportRow[]> {
-    let query = `SELECT r.*, u.name as reporter_name
+    let query = `SELECT r.*, u.name as reporter_name, u.email as reporter_email
          FROM reports r
          LEFT JOIN users u ON r.user_id = u.id
          WHERE 1=1`;
@@ -67,6 +67,7 @@ export class ReportRepository {
       `SELECT
          r.*,
          u.name as reporter_name,
+         u.email as reporter_email,
          ST_Distance(r.location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography) as distance_meters
        FROM reports r
        LEFT JOIN users u ON r.user_id = u.id
@@ -109,7 +110,7 @@ export class ReportRepository {
 
   static async findById(id: string | number): Promise<ReportRow | null> {
     const result = await db.query(
-      `SELECT r.*, u.name as reporter_name
+      `SELECT r.*, u.name as reporter_name, u.email as reporter_email
        FROM reports r
        LEFT JOIN users u ON r.user_id = u.id
        WHERE r.id = $1;`,
@@ -124,7 +125,7 @@ export class ReportRepository {
     const result = await db.query(
       `UPDATE reports
        SET confirmations_count = COALESCE(confirmations_count, 0) + 1
-       WHERE id = $1
+       WHERE id = $1 AND status = 'active'
        RETURNING confirmations_count;`,
       [id],
     );
@@ -225,43 +226,86 @@ export class ReportRepository {
     }));
   }
 
-  static async getCategoryCounts(): Promise<
-    Array<{ category: string; count: number }>
-  > {
-    const result = await db.query(`
-      SELECT category, COUNT(*)::int as count
-      FROM reports
-      GROUP BY category
-      ORDER BY count DESC;
-    `);
+  private static getTimeRangeInterval(timeRange?: string): string | null {
+    switch (timeRange) {
+      case "24h":
+        return "24 hours";
+      case "7d":
+        return "7 days";
+      case "30d":
+        return "30 days";
+      default:
+        return null;
+    }
+  }
+
+  static async getCategoryCounts(
+    timeRange?: string,
+  ): Promise<Array<{ category: string; count: number }>> {
+    const interval = this.getTimeRangeInterval(timeRange);
+    const result = interval
+      ? await db.query(
+          `SELECT category, COUNT(*)::int as count
+           FROM reports
+           WHERE created_at >= NOW() - $1::interval
+           GROUP BY category
+           ORDER BY count DESC;`,
+          [interval],
+        )
+      : await db.query(`
+          SELECT category, COUNT(*)::int as count
+          FROM reports
+          GROUP BY category
+          ORDER BY count DESC;
+        `);
     return result.rows;
   }
 
-  static async getSeverityCounts(): Promise<
-    Array<{ severity: number; count: number }>
-  > {
-    const result = await db.query(`
-      SELECT severity, COUNT(*)::int as count
-      FROM reports
-      GROUP BY severity
-      ORDER BY severity ASC;
-    `);
+  static async getSeverityCounts(
+    timeRange?: string,
+  ): Promise<Array<{ severity: number; count: number }>> {
+    const interval = this.getTimeRangeInterval(timeRange);
+    const result = interval
+      ? await db.query(
+          `SELECT severity, COUNT(*)::int as count
+           FROM reports
+           WHERE created_at >= NOW() - $1::interval
+           GROUP BY severity
+           ORDER BY severity ASC;`,
+          [interval],
+        )
+      : await db.query(`
+          SELECT severity, COUNT(*)::int as count
+          FROM reports
+          GROUP BY severity
+          ORDER BY severity ASC;
+        `);
     return result.rows;
   }
 
-  static async getHourlyDistribution(): Promise<
-    Array<{ hour: number; count: number }>
-  > {
-    const result = await db.query(`
-      SELECT EXTRACT(HOUR FROM created_at)::int as hour, COUNT(*)::int as count
-      FROM reports
-      GROUP BY hour
-      ORDER BY hour ASC;
-    `);
+  static async getHourlyDistribution(
+    timeRange?: string,
+  ): Promise<Array<{ hour: number; count: number }>> {
+    const interval = this.getTimeRangeInterval(timeRange);
+    const result = interval
+      ? await db.query(
+          `SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'Asia/Kolkata')::int as hour, COUNT(*)::int as count
+           FROM reports
+           WHERE created_at >= NOW() - $1::interval
+           GROUP BY hour
+           ORDER BY hour ASC;`,
+          [interval],
+        )
+      : await db.query(`
+          SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'Asia/Kolkata')::int as hour, COUNT(*)::int as count
+          FROM reports
+          GROUP BY hour
+          ORDER BY hour ASC;
+        `);
     return result.rows;
   }
 
-  static async getAnalyticsSummary(): Promise<{
+  static async getAnalyticsSummary(timeRange?: string): Promise<{
     totalReports: number;
     activeReports: number;
     resolvedReports: number;
@@ -269,17 +313,33 @@ export class ReportRepository {
     activeJourneys: number;
     totalUsers: number;
   }> {
+    const interval = this.getTimeRangeInterval(timeRange);
     const [reportsRes, sosRes, journeyRes, usersRes] = await Promise.all([
-      db.query(`
-        SELECT 
-          COUNT(*)::int as total,
-          COUNT(CASE WHEN status = 'active' THEN 1 END)::int as active,
-          COUNT(CASE WHEN status = 'resolved' THEN 1 END)::int as resolved
-        FROM reports;
-      `),
-      db.query(
-        `SELECT COUNT(*)::int as total FROM sos_alerts WHERE is_test IS NOT TRUE;`,
-      ),
+      interval
+        ? db.query(
+            `SELECT 
+               COUNT(*)::int as total,
+               COUNT(CASE WHEN status = 'active' THEN 1 END)::int as active,
+               COUNT(CASE WHEN status = 'resolved' THEN 1 END)::int as resolved
+             FROM reports
+             WHERE created_at >= NOW() - $1::interval;`,
+            [interval],
+          )
+        : db.query(`
+            SELECT 
+              COUNT(*)::int as total,
+              COUNT(CASE WHEN status = 'active' THEN 1 END)::int as active,
+              COUNT(CASE WHEN status = 'resolved' THEN 1 END)::int as resolved
+            FROM reports;
+          `),
+      interval
+        ? db.query(
+            `SELECT COUNT(*)::int as total FROM sos_alerts WHERE is_test IS NOT TRUE AND created_at >= NOW() - $1::interval;`,
+            [interval],
+          )
+        : db.query(
+            `SELECT COUNT(*)::int as total FROM sos_alerts WHERE is_test IS NOT TRUE;`,
+          ),
       db.query(
         `SELECT COUNT(*)::int as active FROM journeys WHERE status = 'active' OR status = 'deviated';`,
       ),

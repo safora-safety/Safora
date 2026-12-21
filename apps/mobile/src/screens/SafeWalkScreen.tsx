@@ -55,7 +55,7 @@ import { SosService } from '../services/sosService';
 import { AudioRecorderService } from '../services/audioRecorderService';
 import { SirenService } from '../services/sirenService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { joinJourneyRoom } from '../services/socketService';
+import { joinJourneyRoom, leaveJourneyRoom } from '../services/socketService';
 import { useAuthStore } from '../store/authStore';
 import { useJourneyStore } from '../store/journeyStore';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
@@ -72,6 +72,7 @@ export interface SafeWalkScreenProps {
     longitude: number;
     name: string;
   };
+  isFocused?: boolean;
 }
 
 function downsampleRouteCoords(
@@ -97,6 +98,7 @@ function downsampleRouteCoords(
 
 export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   initialDestination,
+  isFocused = true,
 }) => {
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
@@ -162,6 +164,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   };
 
   const handleClearRoute = () => {
+    routeSeqRef.current++;
+    searchSeqRef.current++;
+    setIsCalculatingRoute(false);
+    setIsSearching(false);
     setDestPos(null);
     setDualRoutes(null);
     setRouteCoords([]);
@@ -175,6 +181,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const {
     isActive,
     journeyId,
+    destination: storedDestination,
+    routeCoords: storedRouteCoords,
+    routeDistanceMeters: storedRouteDistanceMeters,
+    routeDurationSeconds: storedRouteDurationSeconds,
     secondsRemaining,
     isDeviated,
     deviationCountdown,
@@ -196,6 +206,17 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const [dismissedBatteryBanner, setDismissedBatteryBanner] = useState(false);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
   const deviationSnoozedUntilRef = useRef<number>(0);
+  const userPosRef = useRef<LocationCoordinates>(userPos);
+  userPosRef.current = userPos;
+  const isDeviatedRef = useRef<boolean>(isDeviated);
+  isDeviatedRef.current = isDeviated;
+  const journeyIdRef = useRef<string | number | null>(journeyId);
+  journeyIdRef.current = journeyId;
+  const deviationEscalatingRef = useRef<boolean>(false);
+  const isFocusedRef = useRef<boolean>(isFocused);
+  isFocusedRef.current = isFocused;
+  const routeSeqRef = useRef<number>(0);
+  const searchSeqRef = useRef<number>(0);
 
   useEffect(() => {
     BatteryOptimizationService.isIgnoringBatteryOptimizations().then(
@@ -239,6 +260,29 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     hydrateSession();
   }, []);
 
+  // Restore destination, polyline, and HUD metrics when an active walk is hydrated after restart
+  useEffect(() => {
+    if (!isActive) return;
+    if (storedDestination && !destPos) {
+      setDestPos(storedDestination);
+    }
+    if (storedRouteCoords.length > 0 && routeCoords.length === 0) {
+      setRouteCoords(storedRouteCoords);
+    }
+    if (storedRouteDistanceMeters > 0 && routeDistanceMeters === 0) {
+      setRouteDistanceMeters(storedRouteDistanceMeters);
+    }
+    if (storedRouteDurationSeconds > 0 && routeDurationSeconds === 0) {
+      setRouteDurationSeconds(storedRouteDurationSeconds);
+    }
+  }, [
+    isActive,
+    storedDestination,
+    storedRouteCoords,
+    storedRouteDistanceMeters,
+    storedRouteDurationSeconds,
+  ]);
+
   // Initialize live position
   useEffect(() => {
     getCurrentCoordinates().then(c => {
@@ -258,11 +302,22 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         latitude: updatedCoords.latitude,
         longitude: updatedCoords.longitude,
         accuracy: updatedCoords.accuracy,
+        speed: updatedCoords.speed,
         isLive: true,
       }));
 
+      if (
+        typeof updatedCoords.speed === 'number' &&
+        Number.isFinite(updatedCoords.speed) &&
+        updatedCoords.speed >= 0.3 &&
+        updatedCoords.speed <= 4.5
+      ) {
+        setWalkingSpeedMs(updatedCoords.speed);
+      }
+
       // Stream live coordinates to backend during active walk
-      if (journeyId) {
+      const activeJourneyId = journeyIdRef.current;
+      if (activeJourneyId) {
         if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
           NativeModules.SafeWalkService.updateLocation(
             updatedCoords.latitude,
@@ -270,7 +325,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           ).catch(() => {});
         }
 
-        JourneyService.updateLocation(journeyId, {
+        JourneyService.updateLocation(activeJourneyId, {
           latitude: updatedCoords.latitude,
           longitude: updatedCoords.longitude,
         })
@@ -278,7 +333,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             if (
               res &&
               res.isDeviated &&
-              !isDeviated &&
+              !isDeviatedRef.current &&
               Date.now() > deviationSnoozedUntilRef.current
             ) {
               triggerDeviationPrompt(
@@ -291,12 +346,15 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       }
     });
     return () => unsub();
-  }, [isActive, journeyId, isDeviated]);
+  }, [isActive]);
 
-  // Handle hardware back press inside SafeWalkScreen
+  // Handle hardware back press inside SafeWalkScreen (only when tab is focused)
   useEffect(() => {
+    if (!isFocused) return;
     const onBackPress = () => {
       if (searchResults.length > 0 || searchQuery.length > 0) {
+        searchSeqRef.current++;
+        setIsSearching(false);
         setSearchResults([]);
         setSearchQuery('');
         return true;
@@ -309,7 +367,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       onBackPress,
     );
     return () => backSub.remove();
-  }, [searchResults, searchQuery]);
+  }, [isFocused, searchResults, searchQuery]);
 
   const recenterMap = async () => {
     const c = await getCurrentCoordinates();
@@ -324,6 +382,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     if (userPos && destPos && !isActive) {
       updateStreetRoute();
     } else if (!destPos && !isActive) {
+      routeSeqRef.current++;
+      setIsCalculatingRoute(false);
       setRouteCoords([]);
       setRouteDistanceMeters(0);
       setRouteDurationSeconds(0);
@@ -332,12 +392,15 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
   const updateStreetRoute = async () => {
     if (!destPos) return;
+    const mySeq = ++routeSeqRef.current;
+    const origin = userPosRef.current;
     setIsCalculatingRoute(true);
     try {
       const paths = await fetchWalkingPaths(
-        { latitude: userPos.latitude, longitude: userPos.longitude },
+        { latitude: origin.latitude, longitude: origin.longitude },
         { latitude: destPos.latitude, longitude: destPos.longitude },
       );
+      if (mySeq !== routeSeqRef.current) return;
       setDualRoutes(paths);
       const active =
         selectedStrategy === 'safest' ? paths.mainRoad : paths.shortcut;
@@ -345,74 +408,125 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       setRouteDistanceMeters(active.distanceMeters);
       setRouteDurationSeconds(active.durationSeconds);
     } catch {
-      // Fallback handled in service
+      if (mySeq === routeSeqRef.current) {
+        Alert.alert(
+          'Route Unavailable',
+          'Could not calculate a walking route right now. Please check your internet connection.',
+        );
+      }
     } finally {
-      setIsCalculatingRoute(false);
+      if (mySeq === routeSeqRef.current) {
+        setIsCalculatingRoute(false);
+      }
     }
   };
 
   // Search input debouncer
   useEffect(() => {
     if (!searchQuery.trim() || searchQuery.length < 2) {
+      searchSeqRef.current++;
+      setIsSearching(false);
       setSearchResults([]);
       return;
     }
 
     const timer = setTimeout(async () => {
+      const mySeq = ++searchSeqRef.current;
       setIsSearching(true);
-      const results = await searchPlaces(searchQuery, {
-        latitude: userPos.latitude,
-        longitude: userPos.longitude,
-      });
-      setSearchResults(results);
-      setIsSearching(false);
+      try {
+        const results = await searchPlaces(searchQuery, {
+          latitude: userPos.latitude,
+          longitude: userPos.longitude,
+        });
+        if (mySeq === searchSeqRef.current) {
+          setSearchResults(results);
+        }
+      } finally {
+        if (mySeq === searchSeqRef.current) {
+          setIsSearching(false);
+        }
+      }
     }, 400);
 
     return () => clearTimeout(timer);
   }, [searchQuery, userPos.latitude, userPos.longitude]);
 
-  // Active Countdown Timer
+  // Active Countdown Timer — re-checks expiry every second so snooze/grace-period end always escalates
   useEffect(() => {
-    let timer: any;
-    if (isActive && secondsRemaining > 0) {
-      timer = setInterval(() => {
-        updateSecondsRemaining(prev => prev - 1);
-      }, 1000);
-    } else if (secondsRemaining === 0 && isActive) {
-      triggerDeviationPrompt(
-        'Safe Walk Timer Expired',
-        'You have not arrived within the estimated time window.',
-      );
-    }
-    return () => clearInterval(timer);
-  }, [isActive, secondsRemaining]);
+    if (!isActive) return;
 
-  // 60-second Auto-Escalation Timer on Corridor Deviation
+    const timer = setInterval(() => {
+      const state = useJourneyStore.getState();
+      if (!state.isActive) return;
+
+      if (state.secondsRemaining > 0) {
+        state.updateSecondsRemaining(prev => prev - 1);
+      } else if (
+        !state.isDeviated &&
+        Date.now() > deviationSnoozedUntilRef.current
+      ) {
+        triggerDeviationPrompt(
+          'Safe Walk Timer Expired',
+          'You have not arrived within the estimated time window.',
+        );
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isActive]);
+
+  // 60-second Auto-Escalation Timer on Corridor Deviation (uses refs so live GPS doesn't freeze interval)
   useEffect(() => {
-    let interval: any;
-    if (isDeviated && deviationCountdown !== null && deviationCountdown > 0) {
-      interval = setInterval(() => {
-        setDeviation(true, deviationCountdown - 1);
-      }, 1000);
-    } else if (isDeviated && deviationCountdown === 0) {
-      // 60s expired without confirmation: Automatically escalate to Emergency SOS
-      setDeviation(false, null);
+    if (!isDeviated) {
+      deviationEscalatingRef.current = false;
+      return;
+    }
+
+    const interval = setInterval(() => {
+      const currentState = useJourneyStore.getState();
+      if (
+        !currentState.isDeviated ||
+        currentState.deviationCountdown === null
+      ) {
+        return;
+      }
+
+      if (currentState.deviationCountdown > 1) {
+        currentState.setDeviation(true, currentState.deviationCountdown - 1);
+        return;
+      }
+
+      // Countdown reached 0: guard against double-escalation
+      if (deviationEscalatingRef.current) return;
+      deviationEscalatingRef.current = true;
+      currentState.setDeviation(false, null);
       Vibration.vibrate([0, 1000, 500, 1000]);
+
+      AsyncStorage.getItem('@safora_pref_loud_siren')
+        .then(pref => {
+          if (pref === 'true') {
+            SirenService.startSiren().catch(() => {});
+          }
+        })
+        .catch(() => {});
+
+      const latestPos = userPosRef.current;
+      const latestJourneyId = journeyIdRef.current;
 
       // Start dual-pipeline audio recording
       AudioRecorderService.startRecording().catch(() => {});
 
       SosService.triggerSOS({
-        latitude: userPos.latitude,
-        longitude: userPos.longitude,
-        accuracy: userPos.accuracy || 5,
-        journey_id: journeyId,
-        journeyId: journeyId,
+        latitude: latestPos.latitude,
+        longitude: latestPos.longitude,
+        accuracy: latestPos.accuracy || 5,
+        journey_id: latestJourneyId,
+        journeyId: latestJourneyId,
       })
         .then(res => {
           Alert.alert(
             'Auto-Escalation: Emergency SOS Dispatched',
-            `No response received within 60 seconds of route deviation. Emergency alerts transmitted to ${res.contactsNotified} emergency contacts with live GPS coordinates (${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}).\n\n30s ambient audio evidence is recording.`,
+            `No response received within 60 seconds of route deviation. Emergency alerts transmitted to ${res.contactsNotified} emergency contacts with live GPS coordinates (${latestPos.latitude.toFixed(4)}, ${latestPos.longitude.toFixed(4)}).\n\n30s ambient audio evidence is recording.`,
           );
 
           if (res?.alert?.id) {
@@ -422,7 +536,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         .catch(() => {
           Alert.alert(
             'Emergency Dispatch Offline',
-            `60s deviation window expired. Network unreachable.\n\nCoordinates: ${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}\n\nLaunch emergency dialer or carrier SMS now?`,
+            `60s deviation window expired. Network unreachable.\n\nCoordinates: ${latestPos.latitude.toFixed(4)}, ${latestPos.longitude.toFixed(4)}\n\nLaunch emergency dialer or carrier SMS now?`,
             [
               { text: 'Cancel', style: 'cancel' },
               {
@@ -433,7 +547,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
               {
                 text: 'Send SMS',
                 onPress: () => {
-                  const mapsLink = `https://maps.google.com/?q=${userPos.latitude.toFixed(5)},${userPos.longitude.toFixed(5)}`;
+                  const mapsLink = `https://maps.google.com/?q=${latestPos.latitude.toFixed(5)},${latestPos.longitude.toFixed(5)}`;
                   const body = encodeURIComponent(
                     `EMERGENCY SOS! I need immediate help. My live GPS coordinates: ${mapsLink} - Sent via SAFORA Safe Walk`,
                   );
@@ -443,20 +557,47 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             ],
           );
         });
-    }
+    }, 1000);
+
     return () => clearInterval(interval);
-  }, [isDeviated, deviationCountdown, userPos, journeyId]);
+  }, [isDeviated]);
 
   const handleSelectPlace = (place: PlaceSearchResult) => {
+    searchSeqRef.current++;
+    setIsSearching(false);
     setDestPos({
       latitude: place.latitude,
       longitude: place.longitude,
       name: place.name,
     });
-    setSearchQuery('');
+    setSearchQuery(place.name);
     setSearchResults([]);
     if (mapRef.current) {
       mapRef.current.recenter(place.latitude, place.longitude, 15);
+    }
+  };
+
+  const handleSubmitSearch = async () => {
+    if (searchResults.length > 0) {
+      handleSelectPlace(searchResults[0]);
+    } else if (searchQuery.trim().length >= 2) {
+      const mySeq = ++searchSeqRef.current;
+      setIsSearching(true);
+      try {
+        const results = await searchPlaces(searchQuery.trim(), {
+          latitude: userPos.latitude,
+          longitude: userPos.longitude,
+        });
+        if (mySeq === searchSeqRef.current && results.length > 0) {
+          handleSelectPlace(results[0]);
+        }
+      } catch (err) {
+        console.warn('[SafeWalkScreen] Search submit error:', err);
+      } finally {
+        if (mySeq === searchSeqRef.current) {
+          setIsSearching(false);
+        }
+      }
     }
   };
 
@@ -536,11 +677,18 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           !String(c.id).startsWith('ambulance-'),
       );
       setAvailableGuardians(valid);
-      const initialIds = valid.map(c => c.guardianUserId || c.id);
+      const initialIds = valid
+        .filter(c => {
+          const gid = Number(c.guardianUserId);
+          return (
+            c.status === 'accepted' && Number.isSafeInteger(gid) && gid > 0
+          );
+        })
+        .map(c => Number(c.guardianUserId));
       setSelectedGuardianIds(initialIds);
       setShowPreWalkModal(true);
     } catch {
-      executeStartWalk([]);
+      executeStartWalk(undefined);
     }
   };
 
@@ -550,7 +698,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     );
   };
 
-  const executeStartWalk = async (guardianIds: (string | number)[]) => {
+  const executeStartWalk = async (guardianIds?: (string | number)[]) => {
     if (!destPos) return;
     setIsStartingWalk(true);
     const etaMins = Math.ceil(routeDurationSeconds / 60) || 10;
@@ -568,6 +716,26 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       // 60-second initial departure grace period for satellite lock & building exit
       deviationSnoozedUntilRef.current = Date.now() + 60 * 1000;
 
+      const acceptedGuardianIdSet = new Set(
+        availableGuardians
+          .filter(c => {
+            const gid = Number(c.guardianUserId);
+            return (
+              c.status === 'accepted' && Number.isSafeInteger(gid) && gid > 0
+            );
+          })
+          .map(c => Number(c.guardianUserId)),
+      );
+      const linkedGuardianIds = Array.isArray(guardianIds)
+        ? guardianIds
+            .map(id => Number(id))
+            .filter(
+              id =>
+                Number.isSafeInteger(id) &&
+                id > 0 &&
+                acceptedGuardianIdSet.has(id),
+            )
+        : undefined;
       const plannedRoute = downsampleRouteCoords(routeCoords);
       const journey = await JourneyService.startJourney({
         origin: {
@@ -580,7 +748,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         },
         planned_route: plannedRoute.length >= 2 ? plannedRoute : undefined,
         expected_duration_minutes: etaMins,
-        trusted_contact_ids: guardianIds.length > 0 ? guardianIds : undefined,
+        trusted_contact_ids: linkedGuardianIds,
       });
 
       joinJourneyRoom(journey.id);
@@ -601,6 +769,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             String(journey.id),
             destPos.latitude,
             destPos.longitude,
+            token || '',
           ).catch(() => {});
         }
       }
@@ -631,8 +800,18 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   };
 
   const handleCompleteWalk = async () => {
+    let serverSyncFailed = false;
     if (journeyId) {
-      await JourneyService.completeJourney(journeyId).catch(() => {});
+      leaveJourneyRoom(journeyId);
+      try {
+        await JourneyService.completeJourney(journeyId);
+      } catch (err) {
+        serverSyncFailed = true;
+        console.warn(
+          '[SafeWalkScreen] Failed to complete journey on server:',
+          err,
+        );
+      }
     }
     if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
       NativeModules.SafeWalkService.stop().catch(() => {});
@@ -640,6 +819,12 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     deviationSnoozedUntilRef.current = 0;
     stopSession();
     setShowArrivalModal(true);
+    if (serverSyncFailed) {
+      Alert.alert(
+        'Sync Notice',
+        'Your walk ended locally, but the server could not be reached to close the session. Please notify your guardians if needed.',
+      );
+    }
   };
 
   const handleCancelWalk = () => {
@@ -653,8 +838,18 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           style: 'destructive',
           onPress: async () => {
             const jId = journeyId;
+            let serverSyncFailed = false;
             if (jId) {
-              await JourneyService.cancelJourney(jId).catch(() => {});
+              leaveJourneyRoom(jId);
+              try {
+                await JourneyService.cancelJourney(jId);
+              } catch (err) {
+                serverSyncFailed = true;
+                console.warn(
+                  '[SafeWalkScreen] Failed to cancel journey on server:',
+                  err,
+                );
+              }
             }
             if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
               NativeModules.SafeWalkService.stop().catch(() => {});
@@ -662,6 +857,12 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             deviationSnoozedUntilRef.current = 0;
             stopSession();
             setShowPreWalkModal(false);
+            if (serverSyncFailed) {
+              Alert.alert(
+                'Sync Notice',
+                'Your walk stopped locally, but the server could not be reached to cancel the session. Please notify your guardians if needed.',
+              );
+            }
           },
         },
       ],
@@ -773,7 +974,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const handleManualSosTrigger = () => {
     Alert.alert(
       'Dispatch Emergency SOS?',
-      `Broadcast immediate emergency distress signal with live GPS location (${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}) and stream live ambient audio to all guardians and emergency CAD dashboard?`,
+      `Broadcast immediate emergency distress signal with live GPS location (${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}) and stream live ambient audio to your linked guardians?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -1049,6 +1250,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 }
                 value={searchQuery}
                 onChangeText={setSearchQuery}
+                returnKeyType="search"
+                onSubmitEditing={handleSubmitSearch}
               />
               {isSearching && (
                 <ActivityIndicator size="small" color={colors.primary} />
@@ -1056,12 +1259,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
               {(searchQuery.length > 0 || destPos !== null) && !isSearching && (
                 <TouchableOpacity
                   onPress={() => {
-                    if (searchQuery.length > 0) {
-                      setSearchQuery('');
-                      setSearchResults([]);
-                    } else {
-                      handleClearRoute();
-                    }
+                    handleClearRoute();
                   }}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
@@ -1365,7 +1563,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
               >
                 Virtual companion will monitor your route to{' '}
                 {destPos?.name || 'your destination'} (
-                {Math.ceil(routeDurationSeconds / 60)} mins).
+                {Math.ceil(routeDurationSeconds / 60) || 10} mins).
               </Text>
             </View>
 
@@ -1405,8 +1603,22 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 </View>
               ) : (
                 availableGuardians.map(g => {
-                  const gId = g.guardianUserId || g.id;
-                  const isSelected = selectedGuardianIds.includes(gId);
+                  const gid = Number(g.guardianUserId);
+                  const isAcceptedLinked =
+                    g.status === 'accepted' &&
+                    Number.isSafeInteger(gid) &&
+                    gid > 0;
+                  const gId = isAcceptedLinked ? gid : null;
+                  const isSelected =
+                    gId !== null && selectedGuardianIds.includes(gId);
+                  const statusLabel =
+                    g.status === 'pending'
+                      ? 'Pending invite'
+                      : g.status === 'declined'
+                        ? 'Declined'
+                        : !g.guardianUserId
+                          ? 'SMS only (no app)'
+                          : null;
                   return (
                     <TouchableOpacity
                       key={String(g.id)}
@@ -1417,9 +1629,15 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                             ? 'rgba(16, 185, 129, 0.1)'
                             : colors.backgroundInput,
                           borderColor: isSelected ? '#10B981' : colors.border,
+                          opacity: isAcceptedLinked ? 1 : 0.6,
                         },
                       ]}
-                      onPress={() => toggleGuardianSelection(gId)}
+                      onPress={() => {
+                        if (gId !== null) {
+                          toggleGuardianSelection(gId);
+                        }
+                      }}
+                      disabled={!isAcceptedLinked}
                       activeOpacity={0.8}
                     >
                       <View style={{ flex: 1 }}>
@@ -1438,6 +1656,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                           ]}
                         >
                           {g.phone || g.email}
+                          {statusLabel ? ` • ${statusLabel}` : ''}
                         </Text>
                       </View>
 

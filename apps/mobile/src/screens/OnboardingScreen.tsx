@@ -5,7 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  Dimensions,
+  useWindowDimensions,
   Image,
   StatusBar,
   NativeSyntheticEvent,
@@ -18,8 +18,6 @@ import { useAuthStore } from '../store/authStore';
 import { AudioRecorderService } from '../services/audioRecorderService';
 import { MicrophoneConsentModal } from '../components/emergency/MicrophoneConsentModal';
 import { Icon, IconFamily } from '../components/common/Icon';
-
-const { width } = Dimensions.get('window');
 
 interface Slide {
   id: string;
@@ -47,13 +45,13 @@ const SLIDES: Slide[] = [
   },
   {
     id: '2',
-    badge: 'SAFETY RADAR & 10KM CACHE',
+    badge: 'SAFETY RADAR & OFFLINE CACHE',
     iconName: 'map',
     iconFamily: 'feather',
     title: 'Live Radar & Maps',
     subtitle: 'Satellite, Street & Offline Views',
     description:
-      'Spot poorly lit roads, isolated spots, and hazards. Includes multi-modal routing for Car, 2-Wheeler, and Walk with automatic 10km offline map caching.',
+      'Spot poorly lit roads, isolated spots, and hazards. Includes multi-modal routing for Car, 2-Wheeler, and Walk with offline map area caching (~2.5 km radius).',
     accentColor: '#38BDF8',
   },
   {
@@ -88,6 +86,7 @@ interface OnboardingScreenProps {
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   navigation,
 }) => {
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
     insets.top,
@@ -122,14 +121,22 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     await AudioRecorderService.requestPermission().catch(() => {});
     await AudioRecorderService.markConsentDecided();
     await completeOnboarding();
-    navigation.replace('AccountSelect');
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.replace('AccountSelect');
+    }
   };
 
   const handleConsentDecline = async () => {
     setShowConsentModal(false);
     await AudioRecorderService.markConsentDecided();
     await completeOnboarding();
-    navigation.replace('AccountSelect');
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.replace('AccountSelect');
+    }
   };
 
   const handleSkip = () => {
@@ -180,7 +187,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
         style={styles.slider}
       >
         {SLIDES.map(slide => (
-          <View key={slide.id} style={styles.slide}>
+          <View key={slide.id} style={[styles.slide, { width }]}>
             <View
               style={[styles.visualCircle, { borderColor: slide.accentColor }]}
             >
@@ -291,7 +298,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   slide: {
-    width,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,

@@ -7,15 +7,14 @@ import {
 import { FirebaseService } from "./firebaseService";
 import { SosRepository } from "../repositories/sosRepository";
 import { UserRepository } from "../repositories/userRepository";
+import { JourneyRepository } from "../repositories/journeyRepository";
 import { SosAlertModel } from "../models/SosAlert";
 import { TrustedContactModel } from "../models/TrustedContact";
 import { NotificationModel } from "../models/Notification";
-import { db } from "../config/database";
-import { CloudinaryService } from "./cloudinaryService";
 import {
   broadcastSosAlert,
   broadcastSosAudio,
-  broadcastSosLiveAudioChunk,
+  broadcastSosStatus,
 } from "../sockets/journeySocket";
 import { AudioStitcherService } from "./audioStitcherService";
 
@@ -33,6 +32,21 @@ export class SosService {
   }): Promise<{ alert: SosAlert; contactsNotified: number }> {
     const finalAudioUrl = data.audioUrl || null;
     const isTest = Boolean(data.isTest);
+    const source = data.source || (isTest ? "test" : "user");
+
+    // Verify caller owns journeyId when provided
+    if (data.journeyId != null) {
+      const journey = await JourneyRepository.findById(data.journeyId);
+      if (!journey) {
+        throw new AppError("Journey not found", 404);
+      }
+      if (String(journey.user_id) !== String(data.userId)) {
+        throw new AppError(
+          "Forbidden: You do not own the referenced journey",
+          403,
+        );
+      }
+    }
 
     const row = await SosRepository.createAlert({
       userId: data.userId,
@@ -43,7 +57,7 @@ export class SosService {
       batteryPercentage: data.batteryPercentage,
       audioUrl: finalAudioUrl,
       isTest,
-      source: data.source || "user",
+      source,
     });
 
     // Fetch user details for notification message
@@ -72,85 +86,46 @@ export class SosService {
       };
     }
 
-    const contacts = await this.getContacts(data.userId);
+    const acceptedGuardians = await SosRepository.findAcceptedGuardiansForSos(
+      data.userId,
+    );
     const guardianUserIds: (string | number)[] = [];
-    let fcmTokens: string[] = [];
+    const guardianIdSet = new Set<string>();
+    const fcmTokenSet = new Set<string>();
 
-    // Deliver in-app notification to all trusted guardians registered on Safora
-    for (const c of contacts) {
-      if (c.email) {
+    // Deliver in-app notification strictly to accepted, linked Safora guardians
+    for (const guardianUser of acceptedGuardians) {
+      const gidKey = String(guardianUser.id);
+      if (!guardianIdSet.has(gidKey)) {
+        guardianIdSet.add(gidKey);
+        guardianUserIds.push(guardianUser.id);
         try {
-          const guardianUser = await SosRepository.findUserByEmail(c.email);
-          if (guardianUser) {
-            if (!guardianUserIds.includes(guardianUser.id)) {
-              guardianUserIds.push(guardianUser.id);
-            }
-            // Save in-app notification in guardian's notification inbox
-            await SosRepository.createNotification({
-              userId: guardianUser.id,
-              senderId: data.userId,
-              senderName: userName,
-              senderPhone: userPhone,
-              type: "sos_alert",
-              title: `EMERGENCY SOS from ${userName}`,
-              body: `Immediate distress signal at ${data.latitude.toFixed(4)}°N, ${data.longitude.toFixed(4)}°E.${data.batteryPercentage != null ? ` Battery: ${data.batteryPercentage}%.` : ""}`,
-              latitude: data.latitude,
-              longitude: data.longitude,
-              batteryPercentage: data.batteryPercentage,
-              audioUrl: finalAudioUrl,
-              sosAlertId: row.id,
-              isTest: false,
-            });
-
-            if (guardianUser.fcm_token) {
-              fcmTokens.push(guardianUser.fcm_token);
-            }
-          }
+          await SosRepository.createNotification({
+            userId: guardianUser.id,
+            senderId: data.userId,
+            senderName: userName,
+            senderPhone: userPhone,
+            type: "sos_alert",
+            title: `EMERGENCY SOS from ${userName}`,
+            body: `Immediate distress signal at ${data.latitude.toFixed(4)}°N, ${data.longitude.toFixed(4)}°E.${data.batteryPercentage != null ? ` Battery: ${data.batteryPercentage}%.` : ""}`,
+            latitude: data.latitude,
+            longitude: data.longitude,
+            batteryPercentage: data.batteryPercentage,
+            audioUrl: finalAudioUrl,
+            sosAlertId: row.id,
+            isTest: false,
+          });
         } catch (e) {
-          console.log("[WARN] Error notifying guardian via email:", e);
+          console.log("[WARN] Error notifying accepted guardian:", e);
         }
+      }
+
+      if (guardianUser.fcm_token) {
+        fcmTokenSet.add(guardianUser.fcm_token);
       }
     }
 
-    // Also lookup guardian accounts whose phone matches trusted contact phone numbers
-    try {
-      const normalizedPhones = contacts
-        .map((c) => c.phone?.replace(/[^0-9]/g, "").slice(-10))
-        .filter((p): p is string => Boolean(p && p.length === 10));
-
-      if (normalizedPhones.length > 0) {
-        const queryRes = await db.query(
-          `SELECT id, fcm_token FROM users WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = ANY($1);`,
-          [normalizedPhones],
-        );
-        for (const r of queryRes.rows) {
-          if (!guardianUserIds.includes(r.id)) {
-            guardianUserIds.push(r.id);
-            // Save in-app notification for phone-matched guardian
-            await SosRepository.createNotification({
-              userId: r.id,
-              senderId: data.userId,
-              senderName: userName,
-              senderPhone: userPhone,
-              type: "sos_alert",
-              title: `EMERGENCY SOS from ${userName}`,
-              body: `Immediate distress signal at ${data.latitude.toFixed(4)}°N, ${data.longitude.toFixed(4)}°E.${data.batteryPercentage != null ? ` Battery: ${data.batteryPercentage}%.` : ""}`,
-              latitude: data.latitude,
-              longitude: data.longitude,
-              batteryPercentage: data.batteryPercentage,
-              audioUrl: finalAudioUrl,
-              sosAlertId: row.id,
-              isTest: false,
-            });
-          }
-          if (r.fcm_token && !fcmTokens.includes(r.fcm_token)) {
-            fcmTokens.push(r.fcm_token);
-          }
-        }
-      }
-    } catch (e) {
-      console.log("[WARN] Error resolving guardian phone FCM tokens:", e);
-    }
+    const fcmTokens = Array.from(fcmTokenSet);
 
     // Send high-priority Push Notification via Firebase
     if (fcmTokens.length > 0) {
@@ -173,13 +148,13 @@ export class SosService {
       batteryPercentage: data.batteryPercentage,
       audioUrl: finalAudioUrl,
       isTest: false,
-      source: row.source || data.source || "user",
+      source: row.source || source,
       guardianUserIds,
     });
 
     return {
       alert: SosAlertModel.fromRow(row),
-      contactsNotified: contacts.length,
+      contactsNotified: guardianUserIds.length,
     };
   }
 
@@ -263,22 +238,26 @@ export class SosService {
 
   static async checkGuardianAccount(
     query: string,
-  ): Promise<{ exists: boolean; name?: string }> {
+  ): Promise<{ exists: boolean }> {
     if (!query) {
       return { exists: false };
     }
     const trimmed = query.trim();
     if (trimmed.includes("@")) {
       const user = await SosRepository.findUserByEmail(trimmed);
-      return { exists: Boolean(user), name: user?.name };
+      return { exists: Boolean(user) };
     }
     const user = await SosRepository.findUserByPhone(trimmed);
-    return { exists: Boolean(user), name: user?.name };
+    return { exists: Boolean(user) };
   }
 
   static async testGuardianAlert(
     senderId: string | number,
-    data: { contactId: string | number },
+    data: {
+      contactId: string | number;
+      latitude?: number;
+      longitude?: number;
+    },
   ): Promise<{ success: boolean; deliveredToApp: boolean; message: string }> {
     const sender = await UserRepository.findById(senderId);
     const senderName = sender?.name || "Family Member";
@@ -299,6 +278,13 @@ export class SosService {
       throw new AppError(
         "Contact not found in your trusted contacts list",
         404,
+      );
+    }
+
+    if (contact.status === "declined") {
+      throw new AppError(
+        "Cannot send test drill to a guardian who declined your request",
+        400,
       );
     }
 
@@ -330,6 +316,8 @@ export class SosService {
       type: "test_drill",
       title: `TEST DRILL from ${senderName}`,
       body: `Safety connection test successful! This is a test drill from ${senderName}. Everything is safe.`,
+      latitude: data.latitude ?? null,
+      longitude: data.longitude ?? null,
       isTest: true,
     });
 
@@ -337,8 +325,8 @@ export class SosService {
       FirebaseService.sendSosNotification([guardianUser.fcm_token], {
         alertId: `test-${Date.now()}`,
         userName: `[TEST] ${senderName}`,
-        latitude: 30.3165,
-        longitude: 78.0322,
+        latitude: data.latitude,
+        longitude: data.longitude,
         batteryPercentage: undefined,
       }).catch((e) => console.log("[WARN] Test FCM error:", e));
     }
@@ -396,113 +384,28 @@ export class SosService {
     userId: string | number,
     audioUrl: string,
   ): Promise<SosAlert> {
-    // Disarm server-side chunk stitching watchdog since complete master recording arrived
-    AudioStitcherService.handleMasterUploaded(alertId);
-
+    // Verify ownership & persist master audio BEFORE disarming stitcher watchdog
     const row = await SosRepository.updateAudioUrl(alertId, userId, audioUrl);
     if (!row) {
       throw new AppError("SOS alert not found or unauthorized", 404);
     }
+
+    // Disarm server-side chunk stitching watchdog only after ownership & DB update succeed
+    AudioStitcherService.handleMasterUploaded(alertId);
+
     const alert = SosAlertModel.fromRow(row);
 
-    // Broadcast audio attachment to staff and user channel without re-alerting
+    // Broadcast audio attachment to staff and user channel without re-alerting (skip guardians for test drills)
     if (alert.audioUrl) {
       broadcastSosAudio({
         alertId: alert.id,
         userId: alert.userId,
         audioUrl: alert.audioUrl,
+        isTest: Boolean(alert.isTest),
       });
     }
 
     return alert;
-  }
-
-  /**
-   * Process a 5-second ambient audio chunk from either native REST or WebSocket.
-   * Performs authorization, broadcasts to staff and guardians, and stages chunk for stitcher.
-   */
-  static async processAudioChunk(data: {
-    alertId: string | number;
-    userId: string | number;
-    userRole?: string;
-    seq: number;
-    totalChunksExpected?: number;
-    durationSec?: number;
-    mimeType?: string;
-    data: string;
-    isLast: boolean;
-    sampleRate?: number;
-  }): Promise<{ success: boolean; seq: number; alertId: string | number }> {
-    const alertIdNum = Number(data.alertId);
-    if (isNaN(alertIdNum)) {
-      throw new AppError("Invalid alert ID", 400);
-    }
-
-    let alert = await SosRepository.findById(alertIdNum);
-    if (!alert) {
-      // Rapid DB commit grace retry (protects against sub-second timing differences between HTTP SOS creation and first chunk)
-      for (let i = 0; i < 4 && !alert; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        alert = await SosRepository.findById(alertIdNum);
-      }
-    }
-
-    if (!alert) {
-      throw new AppError("SOS alert not found", 404);
-    }
-
-    const isOwner =
-      String(alert.user_id) === String(data.userId) ||
-      Number(alert.user_id) === Number(data.userId);
-    const isStaff = data.userRole === "admin" || data.userRole === "moderator";
-
-    if (!isOwner && !isStaff) {
-      throw new AppError(
-        "Forbidden: Cannot stream audio for unowned SOS alert",
-        403,
-      );
-    }
-
-    console.log(
-      `[AudioStream] Ingested live audio slice #${data.seq} for alert ${data.alertId} (${data.durationSec || 5}s, isLast=${Boolean(data.isLast)})`,
-    );
-
-    const guardianUserIds = await SosRepository.findGuardianUserIds(
-      alert.user_id,
-    );
-
-    // 1. Instantly forward live audio slice to alert room, staff, and guardians
-    broadcastSosLiveAudioChunk({
-      alertId: data.alertId,
-      seq: data.seq,
-      totalChunksExpected: data.totalChunksExpected,
-      durationSec: data.durationSec,
-      mimeType: data.mimeType,
-      data: data.data,
-      isLast: data.isLast,
-      guardianUserIds,
-    });
-
-    // 2. Disk staging & server watchdog management (auto-stitch fallback if client dies)
-    AudioStitcherService.handleIncomingChunk({
-      alertId: data.alertId,
-      userId: data.userId,
-      seq: data.seq,
-      dataBase64: data.data,
-      isLast: Boolean(data.isLast),
-      sampleRate: data.sampleRate,
-    }).catch((err) => {
-      console.warn(
-        `[AudioStream] Error staging audio chunk for alert ${data.alertId}:`,
-        err,
-      );
-    });
-
-    return {
-      success: true,
-      seq: data.seq,
-      alertId: data.alertId,
-    };
   }
 
   static async getAllAlerts(
@@ -526,6 +429,7 @@ export class SosService {
       status: r.status,
       audioUrl: r.audio_url || undefined,
       isTest: Boolean(r.is_test),
+      source: r.source || "user",
       createdAt: r.created_at,
     }));
   }
@@ -557,6 +461,7 @@ export class SosService {
         status: r.status,
         audioUrl: r.audio_url || undefined,
         isTest: Boolean(r.is_test),
+        source: r.source || "user",
         createdAt: r.created_at,
       })),
       totalCount,
@@ -578,7 +483,14 @@ export class SosService {
     if (!row) {
       throw new AppError("SOS alert not found", 404);
     }
-    return SosAlertModel.fromRow(row);
+    const alert = SosAlertModel.fromRow(row);
+    broadcastSosStatus({
+      alertId: alert.id,
+      userId: alert.userId,
+      status: alert.status,
+      isTest: Boolean(alert.isTest),
+    });
+    return alert;
   }
 
   static async getPendingGuardianRequests(

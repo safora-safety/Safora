@@ -40,6 +40,7 @@ export async function authMiddleware(
       id: number;
       email: string;
       role?: string;
+      iat?: number;
     };
 
     const user = await UserRepository.findById(decoded.id);
@@ -49,6 +50,17 @@ export async function authMiddleware(
         message: "User account is inactive or suspended",
       });
       return;
+    }
+
+    if (decoded.iat && user.password_changed_at) {
+      const changedAtMs = new Date(user.password_changed_at).getTime();
+      if (!isNaN(changedAtMs) && decoded.iat * 1000 < changedAtMs - 1000) {
+        res.status(401).json({
+          success: false,
+          message: "Session expired due to password change",
+        });
+        return;
+      }
     }
 
     req.user = {
@@ -115,15 +127,22 @@ export async function optionalAuth(
       id: number;
       email: string;
       role?: string;
+      iat?: number;
     };
 
     const user = await UserRepository.findById(decoded.id);
     if (user && user.is_active !== false) {
-      req.user = {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-      };
+      const passwordChangedInvalidates =
+        Boolean(decoded.iat && user.password_changed_at) &&
+        decoded.iat! * 1000 <
+          new Date(user.password_changed_at!).getTime() - 1000;
+      if (!passwordChangedInvalidates) {
+        req.user = {
+          id: user.id,
+          email: user.email,
+          role: user.role,
+        };
+      }
     }
   } catch {
     // Non-blocking: unauthenticated / invalid token continues as public visitor

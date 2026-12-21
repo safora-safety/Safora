@@ -12,7 +12,7 @@ export class UserRepository {
 
   static async findById(id: string | number): Promise<UserRow | null> {
     const result = await db.query(
-      "SELECT id, name, email, phone, blood_group, emergency_notes, role, is_active, auth_provider, google_id, avatar_url, age, age_notice_ack, terms_accepted_at, created_at FROM users WHERE id = $1 LIMIT 1;",
+      "SELECT id, name, email, phone, blood_group, emergency_notes, role, is_active, auth_provider, google_id, avatar_url, age, age_notice_ack, terms_accepted_at, password_changed_at, created_at FROM users WHERE id = $1 LIMIT 1;",
       [id],
     );
     return result.rows[0] || null;
@@ -78,6 +78,8 @@ export class UserRepository {
       google_id?: string | null;
       avatar_url?: string | null;
       auth_provider?: string | null;
+      password?: string | null;
+      password_changed_at?: Date | string | "CURRENT_TIMESTAMP" | null;
       age?: number | null;
       age_notice_ack?: boolean | null;
       terms_accepted_at?: Date | string | null;
@@ -122,6 +124,18 @@ export class UserRepository {
     if (data.auth_provider !== undefined) {
       fields.push(`auth_provider = $${idx++}`);
       values.push(data.auth_provider);
+    }
+    if (data.password !== undefined) {
+      fields.push(`password = $${idx++}`);
+      values.push(data.password);
+    }
+    if (data.password_changed_at === "CURRENT_TIMESTAMP") {
+      fields.push(`password_changed_at = CURRENT_TIMESTAMP`);
+    } else if (data.password_changed_at !== undefined) {
+      fields.push(`password_changed_at = $${idx++}`);
+      values.push(
+        data.password_changed_at ? new Date(data.password_changed_at) : null,
+      );
     }
     if (data.age !== undefined) {
       fields.push(`age = $${idx++}`);
@@ -168,10 +182,11 @@ export class UserRepository {
     let idx = 1;
 
     if (search && search.trim()) {
+      const escapedSearch = search.trim().replace(/[\\%_]/g, "\\$&");
       conditions.push(
-        `(name ILIKE $${idx} OR email ILIKE $${idx} OR phone ILIKE $${idx})`,
+        `(name ILIKE $${idx} ESCAPE '\\' OR email ILIKE $${idx} ESCAPE '\\' OR phone ILIKE $${idx} ESCAPE '\\')`,
       );
-      values.push(`%${search.trim()}%`);
+      values.push(`%${escapedSearch}%`);
       idx++;
     }
 
@@ -209,10 +224,11 @@ export class UserRepository {
     let idx = 1;
 
     if (search && search.trim()) {
+      const escapedSearch = search.trim().replace(/[\\%_]/g, "\\$&");
       conditions.push(
-        `(name ILIKE $${idx} OR email ILIKE $${idx} OR phone ILIKE $${idx})`,
+        `(name ILIKE $${idx} ESCAPE '\\' OR email ILIKE $${idx} ESCAPE '\\' OR phone ILIKE $${idx} ESCAPE '\\')`,
       );
-      values.push(`%${search.trim()}%`);
+      values.push(`%${escapedSearch}%`);
       idx++;
     }
 

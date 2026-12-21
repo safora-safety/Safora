@@ -11,9 +11,14 @@ import {
 } from "../controllers/reportController";
 import { authMiddleware, requireStaff, optionalAuth } from "../middleware/auth";
 import { validateBody, validateQuery } from "../middleware/validate";
-import { reportCreateRateLimiter } from "../middleware/rateLimiter";
+import {
+  reportCreateRateLimiter,
+  photoUploadRateLimiter,
+  reportConfirmRateLimiter,
+} from "../middleware/rateLimiter";
 import {
   createReportSchema,
+  moderateReportSchema,
   nearbyReportsQuerySchema,
 } from "../validation/schemas";
 import {
@@ -52,6 +57,7 @@ router.post(
 router.post(
   "/upload-photo",
   authMiddleware as any,
+  photoUploadRateLimiter,
   uploadMiddleware.single("photo"),
   async (req: any, res, next) => {
     try {
@@ -72,11 +78,17 @@ router.post(
     }
   },
 );
-router.patch("/:id/confirm", authMiddleware as any, confirmReport);
+router.patch(
+  "/:id/confirm",
+  authMiddleware as any,
+  reportConfirmRateLimiter,
+  confirmReport,
+);
 router.patch(
   "/:id/moderate",
   authMiddleware as any,
   requireStaff as any,
+  validateBody(moderateReportSchema),
   moderateReport,
 );
 

@@ -130,7 +130,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                       <div className="font-semibold text-white text-sm">{report.title}</div>
                       {report.source && (
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-medium uppercase tracking-wider bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-                          {report.source.replace('_', ' ')}
+                          {(report.source || '').replace(/_/g, ' ')}
                         </span>
                       )}
                     </div>
@@ -178,7 +178,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                   {/* Category */}
                   <td className="py-3 px-4 whitespace-nowrap">
                     <span className="font-mono text-gray-300 capitalize">
-                      {report.category.replace('_', ' ')}
+                      {(report.category || 'other').replace(/_/g, ' ')}
                     </span>
                   </td>
 
@@ -197,7 +197,9 @@ export const HazardTable: React.FC<HazardTableProps> = ({
 
                   {/* Location */}
                   <td className="py-3 px-4 whitespace-nowrap font-mono text-gray-300">
-                    {report.latitude.toFixed(4)}, {report.longitude.toFixed(4)}
+                    {Number.isFinite(Number(report.latitude)) && Number.isFinite(Number(report.longitude))
+                      ? `${Number(report.latitude).toFixed(4)}, ${Number(report.longitude).toFixed(4)}`
+                      : 'N/A'}
                   </td>
 
                   {/* Status Badge */}

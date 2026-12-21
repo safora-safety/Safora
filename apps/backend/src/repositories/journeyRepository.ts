@@ -7,7 +7,7 @@ export interface CreateJourneyData {
   destination: { latitude: number; longitude: number };
   plannedRoute?: [number, number][];
   expectedDurationMinutes: number;
-  trustedContactIds: (string | number)[];
+  trustedContactIds: (string | number)[] | null;
 }
 
 export class JourneyRepository {
@@ -55,7 +55,12 @@ export class JourneyRepository {
     journeyId: string | number,
   ): Promise<JourneyRow | null> {
     const result = await db.query(
-      `SELECT * FROM journeys WHERE id = $1 LIMIT 1;`,
+      `SELECT *,
+              ST_Y(last_location::geometry) AS last_lat,
+              ST_X(last_location::geometry) AS last_lng
+       FROM journeys
+       WHERE id = $1
+       LIMIT 1;`,
       [journeyId],
     );
     return result.rows[0] || null;
@@ -70,7 +75,7 @@ export class JourneyRepository {
     const query = isEnd
       ? `UPDATE journeys
          SET status = $1, ended_at = CURRENT_TIMESTAMP
-         WHERE id = $2 AND user_id = $3
+         WHERE id = $2 AND user_id = $3 AND status IN ('active', 'deviated')
          RETURNING *;`
       : `UPDATE journeys
          SET status = $1
@@ -124,11 +129,12 @@ export class JourneyRepository {
 
   // --- Watchdog state ---
 
-  static async setDeviatedAt(journeyId: number, date: Date): Promise<void> {
-    await db.query(`UPDATE journeys SET deviated_at = $2 WHERE id = $1;`, [
-      journeyId,
-      date,
-    ]);
+  static async setDeviatedAt(journeyId: number, date: Date): Promise<boolean> {
+    const result = await db.query(
+      `UPDATE journeys SET deviated_at = $2 WHERE id = $1 AND deviated_at IS NULL RETURNING id;`,
+      [journeyId, date],
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   static async clearDeviatedAt(journeyId: number): Promise<void> {
@@ -144,15 +150,44 @@ export class JourneyRepository {
     ]);
   }
 
+  static async claimEscalation(journeyId: number): Promise<boolean> {
+    const result = await db.query(
+      `UPDATE journeys
+       SET escalated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+         AND escalated_at IS NULL
+         AND deviated_at IS NOT NULL
+         AND status IN ('active', 'deviated')
+       RETURNING id;`,
+      [journeyId],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  static async releaseEscalation(journeyId: number): Promise<void> {
+    await db.query(`UPDATE journeys SET escalated_at = NULL WHERE id = $1;`, [
+      journeyId,
+    ]);
+  }
+
   /**
    * Lightweight query for watchdog boot — only returns id + deviated_at
    * for active journeys, no joins needed.
    */
   static async findActiveForWatchdog(): Promise<
-    Array<{ id: number; deviated_at: Date | null }>
+    Array<{
+      id: number;
+      deviated_at: Date | null;
+      last_lat: number | null;
+      last_lng: number | null;
+    }>
   > {
     const result = await db.query(
-      `SELECT id, deviated_at FROM journeys WHERE status IN ('active', 'deviated') AND escalated_at IS NULL;`,
+      `SELECT id, deviated_at,
+              ST_Y(last_location::geometry) AS last_lat,
+              ST_X(last_location::geometry) AS last_lng
+       FROM journeys
+       WHERE status IN ('active', 'deviated') AND escalated_at IS NULL;`,
     );
     return result.rows;
   }
@@ -260,12 +295,18 @@ export class JourneyRepository {
        JOIN users u ON j.user_id = u.id
        WHERE j.status IN ('active', 'deviated')
          AND (
-           $1 = ANY(j.trusted_contact_ids)
-           OR EXISTS (
-             SELECT 1 FROM trusted_contacts tc
-             WHERE tc.user_id = j.user_id
-               AND tc.guardian_user_id = $1
-               AND (tc.status = 'accepted' OR tc.status IS NULL)
+           (
+             j.trusted_contact_ids IS NOT NULL
+             AND $1 = ANY(j.trusted_contact_ids)
+           )
+           OR (
+             j.trusted_contact_ids IS NULL
+             AND EXISTS (
+               SELECT 1 FROM trusted_contacts tc
+               WHERE tc.user_id = j.user_id
+                 AND tc.guardian_user_id = $1
+                 AND tc.status = 'accepted'
+             )
            )
          )
        ORDER BY j.started_at DESC

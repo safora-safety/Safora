@@ -4,12 +4,18 @@ export const registerSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
   email: z.string().email("Invalid email address"),
   phone: z.string().optional(),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters")
+    .max(128, "Password must not exceed 128 characters"),
 });
 
 export const loginSchema = z.object({
   email: z.string().email("Invalid email address"),
-  password: z.string().min(1, "Password is required"),
+  password: z
+    .string()
+    .min(1, "Password is required")
+    .max(128, "Password must not exceed 128 characters"),
 });
 
 export const googleAuthSchema = z.object({
@@ -18,22 +24,26 @@ export const googleAuthSchema = z.object({
 
 export const changePasswordSchema = z
   .object({
-    oldPassword: z.string().optional(),
-    old_password: z.string().optional(),
-    newPassword: z.string().optional(),
-    new_password: z.string().optional(),
+    oldPassword: z.string().max(128).optional(),
+    old_password: z.string().max(128).optional(),
+    newPassword: z.string().max(128).optional(),
+    new_password: z.string().max(128).optional(),
   })
   .refine(
     (data) => {
       const current = data.oldPassword || data.old_password;
       const next = data.newPassword || data.new_password;
-      return Boolean(current && next && next.length >= 8);
+      return Boolean(current && next && next.length >= 8 && next.length <= 128);
     },
     {
       message:
-        "Both current password and new password (min 8 characters) are required",
+        "Both current password and new password (8-128 characters) are required",
     },
   );
+
+const isoDateString = z
+  .string()
+  .refine((val) => !isNaN(Date.parse(val)), "Must be a valid ISO date string");
 
 export const updateProfileSchema = z.object({
   name: z
@@ -48,9 +58,21 @@ export const updateProfileSchema = z.object({
   age: z.coerce.number().int().min(1).max(120).optional().nullable(),
   ageNoticeAck: z.boolean().optional(),
   age_notice_ack: z.boolean().optional(),
-  termsAcceptedAt: z.string().optional(),
-  terms_accepted_at: z.string().optional(),
+  termsAcceptedAt: isoDateString.optional(),
+  terms_accepted_at: isoDateString.optional(),
 });
+
+const httpUrl = z
+  .string()
+  .url("Must be a valid URL")
+  .refine((url) => {
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  }, "Only http:// and https:// URLs are allowed");
 
 export const createReportSchema = z.object({
   category: z.enum([
@@ -66,16 +88,31 @@ export const createReportSchema = z.object({
   severity: z.coerce.number().int().min(1).max(5),
   latitude: z.coerce.number().min(-90).max(90),
   longitude: z.coerce.number().min(-180).max(180),
-  photo_url: z.string().url().optional().nullable(),
+  photo_url: httpUrl.optional().nullable(),
+});
+
+export const moderateReportSchema = z.object({
+  status: z.enum(["active", "resolved", "duplicate", "fake"]),
+  resolutionNotes: z.string().max(1000).optional(),
+  resolution_notes: z.string().max(1000).optional(),
 });
 
 export const nearbyReportsQuerySchema = z.object({
   lat: z.coerce.number().min(-90).max(90).default(30.3165),
   lng: z.coerce.number().min(-180).max(180).default(78.0322),
-  radius: z.coerce.number().positive().default(50000),
+  radius: z.coerce.number().positive().max(500000).default(50000),
   limit: z.coerce.number().int().positive().max(1000).default(500),
   all: z.coerce.string().optional(),
 });
+
+const positiveIntId = z.union([
+  z.number().int().positive().safe(),
+  z
+    .string()
+    .regex(/^\d+$/, "Must be a positive integer ID")
+    .transform((v) => Number(v))
+    .refine((n) => Number.isSafeInteger(n) && n > 0, "Invalid ID"),
+]);
 
 export const startJourneySchema = z.object({
   origin: z.object({
@@ -86,39 +123,43 @@ export const startJourneySchema = z.object({
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
   }),
-  planned_route: z.array(z.tuple([z.number(), z.number()])).optional(),
-  expected_duration_minutes: z.number().positive().default(30),
-  trusted_contact_ids: z.array(z.number().or(z.string())).default([]),
+  planned_route: z
+    .array(z.tuple([z.number(), z.number()]))
+    .max(2000)
+    .optional(),
+  expected_duration_minutes: z.number().positive().max(1440).default(30),
+  trusted_contact_ids: z.array(positiveIntId).max(20).optional(),
 });
 
 export const updateLocationSchema = z.object({
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   speed: z.number().optional().nullable(),
-  battery: z.number().optional().nullable(),
+  battery: z.number().min(0).max(100).optional().nullable(),
   heading: z.number().optional(),
 });
-
-const getExpectedCloudinaryPrefix = (): string => {
-  const cloudName = process.env.CLOUDINARY_CLOUD_NAME || "safora";
-  return `https://res.cloudinary.com/${cloudName}/`;
-};
 
 const cloudinaryAudioUrl = z
   .string()
   .url("Audio evidence must be a valid URL")
-  .refine(
-    (url) => {
-      if (!url) return true;
-      const prefix = getExpectedCloudinaryPrefix();
-      if (!url.startsWith(prefix)) return false;
-      if (!url.includes("/safora/sos_audio/")) return false;
-      return (
-        url.includes("/video/upload/") || url.includes("/video/authenticated/")
-      );
-    },
-    `Audio evidence URL must be hosted on SAFORA Cloudinary storage in /safora/sos_audio/ (https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME || "<cloud-name>"}/)`,
-  )
+  .refine((url) => {
+    if (!url) return true;
+    try {
+      const parsed = new URL(url);
+      const cloudName = process.env.CLOUDINARY_CLOUD_NAME || "safora";
+      if (parsed.protocol !== "https:") return false;
+      if (parsed.hostname !== "res.cloudinary.com") return false;
+      const allowedUploadPrefix = `/${cloudName}/video/upload/`;
+      const allowedAuthPrefix = `/${cloudName}/video/authenticated/`;
+      const pathMatches =
+        parsed.pathname.startsWith(allowedUploadPrefix) ||
+        parsed.pathname.startsWith(allowedAuthPrefix);
+      if (!pathMatches) return false;
+      return parsed.pathname.includes("/safora/sos_audio/");
+    } catch {
+      return false;
+    }
+  }, "Audio evidence URL must be hosted on SAFORA Cloudinary storage in /safora/sos_audio/")
   .optional()
   .nullable();
 
@@ -127,11 +168,15 @@ export const sosAlertSchema = z.object({
   longitude: z.number().min(-180).max(180),
   accuracy: z.number().optional(),
   battery_percentage: z.number().min(0).max(100).optional(),
-  journey_id: z.number().or(z.string()).optional().nullable(),
+  journey_id: positiveIntId.optional().nullable(),
   audio_url: cloudinaryAudioUrl,
   audioUrl: cloudinaryAudioUrl,
   is_test: z.boolean().optional(),
   isTest: z.boolean().optional(),
+  source: z
+    .enum(["user", "watchdog", "test", "lockscreen_notification"])
+    .optional()
+    .default("user"),
 });
 
 export const attachAudioSchema = z.object({
@@ -156,13 +201,19 @@ export const testGuardianSchema = z.object({
   contactId: z.union([z.string(), z.number()]),
 });
 
-export const streamAudioChunkSchema = z.object({
-  alertId: z.union([z.string(), z.number()]).optional(),
-  seq: z.number().int().min(1),
-  totalChunksExpected: z.number().int().optional(),
-  durationSec: z.number().optional(),
-  sampleRate: z.number().int().optional(),
-  mimeType: z.string().optional(),
-  data: z.string().min(1, "Base64 audio chunk data is required"),
-  isLast: z.boolean().default(false),
-});
+export const streamAudioChunkSchema = z
+  .object({
+    alertId: positiveIntId.optional(),
+    alert_id: positiveIntId.optional(),
+    seq: z.number().int().min(0).max(1000),
+    totalChunksExpected: z.number().int().min(1).max(1000).optional(),
+    durationSec: z.number().positive().max(60).optional(),
+    sampleRate: z.number().int().min(8000).max(48000).optional(),
+    mimeType: z.string().max(100).optional(),
+    data: z.string().min(1, "Base64 audio chunk data is required"),
+    isLast: z.boolean().default(false),
+  })
+  .transform(({ alert_id, alertId, ...rest }) => ({
+    ...rest,
+    alertId: alertId ?? alert_id,
+  }));

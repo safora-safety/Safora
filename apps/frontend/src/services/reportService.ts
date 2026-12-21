@@ -19,9 +19,24 @@ export interface ReportsResponse {
 
 export interface SafetyScoreResponse {
   success: boolean;
-  score: number;
-  hazardCount: number;
-  breakdown: Record<string, number>;
+  latitude: number;
+  longitude: number;
+  safetyScore: number;
+  riskLevel: 'safe' | 'moderate' | 'high' | string;
+  factors: {
+    totalHazardsNearby: number;
+    highSeverityCount: number;
+    nearestHazardMeters: number | null;
+  };
+}
+
+export interface HazardCluster {
+  clusterId: number;
+  pointCount: number;
+  avgSeverity: number;
+  centerLatitude: number;
+  centerLongitude: number;
+  reportIds: number[];
 }
 
 export interface CreateReportInput {
@@ -86,11 +101,21 @@ export const reportService = {
     return response.data.confirmations_count;
   },
 
-  async getAnalyticsSummary(): Promise<AnalyticsData> {
+  async getAnalyticsSummary(timeRange?: string): Promise<AnalyticsData> {
+    const query = timeRange ? `?timeRange=${encodeURIComponent(timeRange)}` : '';
     const response = await apiClient.get<{ success: boolean; data: AnalyticsData }>(
-      '/reports/analytics/summary'
+      `/reports/analytics/summary${query}`
     );
     return response.data.data;
+  },
+
+  async getClusters(eps: number = 0.003, minPoints: number = 2): Promise<HazardCluster[]> {
+    const response = await apiClient.get<{
+      success: boolean;
+      count: number;
+      clusters: HazardCluster[];
+    }>(`/reports/clusters?eps=${encodeURIComponent(String(eps))}&min_points=${encodeURIComponent(String(minPoints))}`);
+    return response.data.clusters || [];
   },
 };
 

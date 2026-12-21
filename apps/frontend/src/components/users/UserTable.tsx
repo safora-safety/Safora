@@ -2,12 +2,13 @@ import React from 'react';
 import { User, UserRole } from '@safora/shared-types';
 import { Badge, BadgeVariant } from '../common/Badge';
 import { Pagination } from '../common/Pagination';
-import { RefreshCw, Eye, Shield, UserX, Check, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Eye, Shield, UserX, UserCheck, Check, AlertTriangle } from 'lucide-react';
 
 interface UserTableProps {
   users: User[];
   isLoading: boolean;
   actionLoadingId: string | number | null;
+  canManageUsers?: boolean;
   onViewUser: (user: User) => void;
   onOpenRoleModal: (user: User) => void;
   onToggleStatus: (user: User) => void;
@@ -24,6 +25,7 @@ export const UserTable: React.FC<UserTableProps> = ({
   users,
   isLoading,
   actionLoadingId,
+  canManageUsers = false,
   onViewUser,
   onOpenRoleModal,
   onToggleStatus,
@@ -145,29 +147,33 @@ export const UserTable: React.FC<UserTableProps> = ({
                           <Eye className="w-4 h-4" />
                         </button>
 
-                        {/* Change Role */}
-                        <button
-                          onClick={() => onOpenRoleModal(user)}
-                          title="Change Role & Access"
-                          disabled={isBusy}
-                          className="p-1.5 rounded-lg text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/60 transition-colors disabled:opacity-40"
-                        >
-                          <Shield className="w-4 h-4" />
-                        </button>
+                        {canManageUsers && (
+                          <>
+                            {/* Change Role */}
+                            <button
+                              onClick={() => onOpenRoleModal(user)}
+                              title="Change Role & Access"
+                              disabled={isBusy}
+                              className="p-1.5 rounded-lg text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/60 transition-colors disabled:opacity-40"
+                            >
+                              <Shield className="w-4 h-4" />
+                            </button>
 
-                        {/* Toggle Active / Suspend */}
-                        <button
-                          onClick={() => onToggleStatus(user)}
-                          title={isActive ? 'Suspend User' : 'Reactivate User'}
-                          disabled={isBusy}
-                          className={`p-1.5 rounded-lg transition-colors disabled:opacity-40 ${
-                            isActive
-                              ? 'text-red-400 hover:text-red-300 hover:bg-red-950/60'
-                              : 'text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/60'
-                          }`}
-                        >
-                          <UserX className="w-4 h-4" />
-                        </button>
+                            {/* Toggle Active / Suspend */}
+                            <button
+                              onClick={() => onToggleStatus(user)}
+                              title={isActive ? 'Suspend User' : 'Reactivate User'}
+                              disabled={isBusy}
+                              className={`p-1.5 rounded-lg transition-colors disabled:opacity-40 ${
+                                isActive
+                                  ? 'text-red-400 hover:text-red-300 hover:bg-red-950/60'
+                                  : 'text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/60'
+                              }`}
+                            >
+                              {isActive ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>

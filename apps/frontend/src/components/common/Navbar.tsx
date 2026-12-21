@@ -47,30 +47,29 @@ export const Navbar: React.FC<NavbarProps> = ({
     window.dispatchEvent(new CustomEvent('safora:sound-toggle', { detail: { muted: newMuted } }));
   };
 
+  const formatClock = (tz: 'IST' | 'UTC') => {
+    const now = new Date();
+    return tz === 'IST'
+      ? now.toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      : now.toLocaleTimeString('en-GB', {
+          timeZone: 'UTC',
+          hour12: false,
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+  };
+
   useEffect(() => {
+    setCurrentTime(formatClock(timeZone));
     const timer = setInterval(() => {
-      const now = new Date();
-      if (timeZone === 'IST') {
-        setCurrentTime(
-          now.toLocaleTimeString('en-IN', {
-            timeZone: 'Asia/Kolkata',
-            hour12: false,
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          })
-        );
-      } else {
-        setCurrentTime(
-          now.toLocaleTimeString('en-GB', {
-            timeZone: 'UTC',
-            hour12: false,
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          })
-        );
-      }
+      setCurrentTime(formatClock(timeZone));
     }, 1000);
     return () => clearInterval(timer);
   }, [timeZone]);
@@ -111,9 +110,17 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Backend & Socket Health Beacon */}
         <button
           type="button"
-          onClick={() => navigate('/diagnostics')}
-          className="hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-obsidian-700/60 hover:bg-obsidian-700 border border-white/5 text-xs font-mono transition-colors"
-          title="Click to view live server telemetry & diagnostics"
+          onClick={() => {
+            if (user?.role === 'admin') navigate('/diagnostics');
+          }}
+          className={`hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-obsidian-700/60 border border-white/5 text-xs font-mono transition-colors ${
+            user?.role === 'admin' ? 'hover:bg-obsidian-700 cursor-pointer' : 'cursor-default'
+          }`}
+          title={
+            user?.role === 'admin'
+              ? 'Click to view live server telemetry & diagnostics'
+              : 'Live WebSocket Dispatch Connection Status'
+          }
         >
           <span className="relative flex h-2 w-2">
             {isConnected ? (
@@ -206,7 +213,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               {user?.name || 'Command Dispatcher'}
             </div>
             <div className="text-[10px] uppercase font-mono text-indigo-400">
-              {user?.role || 'Admin'}
+              {user?.role || 'Unknown'}
             </div>
           </div>
 

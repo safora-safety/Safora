@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { userService, UserStats } from '../services/userService';
+import { useAuth } from '../context/AuthContext';
 import { User, UserRole } from '@safora/shared-types';
 import { StatCard } from '../components/common/StatCard';
 import { UserTable } from '../components/users/UserTable';
@@ -18,12 +19,17 @@ import {
 } from 'lucide-react';
 
 export const UsersPage: React.FC = () => {
+  const { user: currentUser } = useAuth();
+  const isAdmin = currentUser?.role === 'admin';
+
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<UserStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [actionLoadingId, setActionLoadingId] = useState<string | number | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -48,10 +54,32 @@ export const UsersPage: React.FC = () => {
   });
   const [createLoading, setCreateLoading] = useState(false);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 4000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const handle = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [searchQuery]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +99,14 @@ export const UsersPage: React.FC = () => {
       setCreateForm({ name: '', email: '', phone: '', password: '', role: 'user' });
       loadData();
     } catch (err: any) {
-      showToast(err.response?.data?.message || 'Failed to create user');
+      if (err?.userCreated) {
+        setShowCreateModal(false);
+        setCreateForm({ name: '', email: '', phone: '', password: '', role: 'user' });
+        loadData();
+        showToast(err.message);
+      } else {
+        showToast(err.response?.data?.message || err.message || 'Failed to create user');
+      }
     } finally {
       setCreateLoading(false);
     }
@@ -79,10 +114,11 @@ export const UsersPage: React.FC = () => {
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const [usersRes, statsRes] = await Promise.allSettled([
         userService.getUsers({
-          search: searchQuery.trim() || undefined,
+          search: debouncedSearch || undefined,
           role: roleFilter !== 'all' ? roleFilter : undefined,
           page: currentPage,
           limit: pageSize,
@@ -90,24 +126,33 @@ export const UsersPage: React.FC = () => {
         userService.getUserStats(),
       ]);
 
+      const failures: string[] = [];
       if (usersRes.status === 'fulfilled') {
         const data = usersRes.value;
         const fetchedUsers = Array.isArray(data) ? data : data.users || [];
         setUsers(fetchedUsers);
         setTotalUsers(data.total ?? fetchedUsers.length);
         setTotalPages(data.totalPages ?? (Math.ceil(fetchedUsers.length / pageSize) || 1));
+      } else {
+        failures.push('user directory');
       }
 
       if (statsRes.status === 'fulfilled') {
         setStats(statsRes.value);
+      } else {
+        failures.push('user statistics');
+      }
+
+      if (failures.length > 0) {
+        setLoadError(`Unable to load ${failures.join(' and ')} from the backend API.`);
       }
     } catch (err) {
       console.error('Failed to load user management data:', err);
-      showToast('Failed to retrieve user data');
+      setLoadError('Failed to retrieve user data');
     } finally {
       setIsLoading(false);
     }
-  }, [searchQuery, roleFilter, currentPage, pageSize]);
+  }, [debouncedSearch, roleFilter, currentPage, pageSize]);
 
   useEffect(() => {
     loadData();
@@ -123,6 +168,7 @@ export const UsersPage: React.FC = () => {
       );
       showToast(`User role updated to ${newSelectedRole.toUpperCase()}`);
       setRoleModalUser(null);
+      userService.getUserStats().then(setStats).catch(() => {});
     } catch (err: any) {
       showToast(err.response?.data?.message || 'Failed to update user role');
     } finally {
@@ -180,13 +226,15 @@ export const UsersPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors shadow-lg shadow-indigo-950/40"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>Add Staff / Citizen</span>
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors shadow-lg shadow-indigo-950/40"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Add Staff / Citizen</span>
+            </button>
+          )}
 
           <button
             onClick={loadData}
@@ -199,6 +247,19 @@ export const UsersPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Error Banner */}
+      {loadError && (
+        <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <span>{loadError}</span>
+          <button
+            onClick={loadData}
+            className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* KPI Stats — Click to Filter Table */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
@@ -207,7 +268,10 @@ export const UsersPage: React.FC = () => {
           subtitle={roleFilter === 'all' ? 'Active filter (All users)' : 'Click to show all'}
           icon={<Users className="w-5 h-5 text-indigo-400" />}
           color="indigo"
-          onClick={() => setRoleFilter('all')}
+          onClick={() => {
+            setRoleFilter('all');
+            setCurrentPage(1);
+          }}
         />
         <StatCard
           title="Security Administrators"
@@ -215,7 +279,10 @@ export const UsersPage: React.FC = () => {
           subtitle={roleFilter === 'admin' ? 'Active filter (Admins)' : 'Click to filter admins'}
           icon={<ShieldAlert className="w-5 h-5 text-red-400" />}
           color="red"
-          onClick={() => setRoleFilter('admin')}
+          onClick={() => {
+            setRoleFilter('admin');
+            setCurrentPage(1);
+          }}
         />
         <StatCard
           title="Field Moderators"
@@ -223,7 +290,10 @@ export const UsersPage: React.FC = () => {
           subtitle={roleFilter === 'moderator' ? 'Active filter (Moderators)' : 'Click to filter moderators'}
           icon={<ShieldCheck className="w-5 h-5 text-amber-400" />}
           color="amber"
-          onClick={() => setRoleFilter('moderator')}
+          onClick={() => {
+            setRoleFilter('moderator');
+            setCurrentPage(1);
+          }}
         />
         <StatCard
           title="Standard Users"
@@ -231,7 +301,10 @@ export const UsersPage: React.FC = () => {
           subtitle={roleFilter === 'user' ? 'Active filter (Users)' : 'Click to filter standard users'}
           icon={<UserCheck className="w-5 h-5 text-emerald-400" />}
           color="emerald"
-          onClick={() => setRoleFilter('user')}
+          onClick={() => {
+            setRoleFilter('user');
+            setCurrentPage(1);
+          }}
         />
       </div>
 
@@ -282,6 +355,7 @@ export const UsersPage: React.FC = () => {
         users={users}
         isLoading={isLoading}
         actionLoadingId={actionLoadingId}
+        canManageUsers={isAdmin}
         onViewUser={(user) => setSelectedUser(user)}
         onOpenRoleModal={(user) => {
           setRoleModalUser(user);

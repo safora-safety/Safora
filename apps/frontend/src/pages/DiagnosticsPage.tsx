@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '../services/api';
+import { useSocket } from '../context/SocketContext';
 import { Badge, BadgeVariant } from '../components/common/Badge';
 import { StatCard } from '../components/common/StatCard';
 import {
@@ -106,6 +107,7 @@ interface HealthReport {
 }
 
 export const DiagnosticsPage: React.FC = () => {
+  const { isConnected: isSocketConnected } = useSocket();
   const [diagnostics, setDiagnostics] = useState<DiagnosticReport | null>(null);
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -135,12 +137,40 @@ export const DiagnosticsPage: React.FC = () => {
     }
   };
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isForbidden, setIsForbidden] = useState(false);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const formatUptime = (seconds: number): string => {
+    const s = Math.max(0, Math.floor(seconds));
+    const days = Math.floor(s / 86400);
+    const hours = Math.floor((s % 86400) / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    if (days > 0) return `${days}d ${hours}h ${mins}m`;
+    if (hours > 0) return `${hours}h ${mins}m`;
+    if (mins > 0) return `${mins}m ${s % 60}s`;
+    return `${s}s`;
   };
 
   const runDiagnostics = async () => {
+    if (isForbidden) return;
     setIsLoading(true);
     const start = performance.now();
     try {
@@ -150,11 +180,17 @@ export const DiagnosticsPage: React.FC = () => {
       ]);
 
       const roundtrip = Math.round(performance.now() - start);
-      setServiceLatencies((prev) => ({ ...prev, overall: roundtrip, express: Math.round(roundtrip / 2) }));
+      setServiceLatencies((prev) => ({ ...prev, overall: roundtrip }));
 
       if (diagRes.status === 'fulfilled') {
         setDiagnostics(diagRes.value.data);
       } else {
+        const status = (diagRes.reason as any)?.response?.status;
+        if (status === 403) {
+          setIsForbidden(true);
+          showToast('Administrator privileges required for diagnostics telemetry.');
+          return;
+        }
         setDiagnostics({
           database: { connected: false, postgis: false, message: 'Backend unreachable' },
           cloudinary: { connected: false, message: 'Endpoint unreachable' },
@@ -324,8 +360,16 @@ export const DiagnosticsPage: React.FC = () => {
         />
         <StatCard
           title="Express API Latency"
-          value={serviceLatencies.express ? `${serviceLatencies.express} ms` : serviceLatencies.overall ? `${serviceLatencies.overall} ms` : 'Online'}
-          subtitle={health?.uptime ? `Uptime ${Math.floor(health.uptime / 60)}m` : 'Express Runtime'}
+          value={
+            serviceLatencies.express !== undefined
+              ? `${serviceLatencies.express} ms`
+              : serviceLatencies.overall !== undefined
+              ? `${serviceLatencies.overall} ms`
+              : isLoading
+              ? 'Checking...'
+              : '—'
+          }
+          subtitle={health?.uptime != null ? `Uptime ${formatUptime(health.uptime)}` : health?.status || 'Unknown'}
           icon={<Zap className="w-5 h-5 text-amber-400" />}
           color="amber"
           onClick={() => handleTestService('express')}
@@ -427,7 +471,7 @@ export const DiagnosticsPage: React.FC = () => {
             className="w-full py-2 px-3 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'database' ? 'animate-spin' : ''}`} />
-            <span>{testingService === 'database' ? 'Testing Database...' : 'Test PostGIS Spatial Query'}</span>
+            <span>{testingService === 'database' ? 'Refreshing...' : 'Refresh Diagnostics'}</span>
           </button>
         </div>
 
@@ -489,7 +533,7 @@ export const DiagnosticsPage: React.FC = () => {
             className="w-full py-2 px-3 rounded-xl bg-indigo-600/15 hover:bg-indigo-600/25 border border-indigo-500/30 text-indigo-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'cloudinary' ? 'animate-spin' : ''}`} />
-            <span>{testingService === 'cloudinary' ? 'Testing Cloudinary...' : 'Ping Cloudinary Vault'}</span>
+            <span>{testingService === 'cloudinary' ? 'Refreshing...' : 'Refresh Diagnostics'}</span>
           </button>
         </div>
 
@@ -551,7 +595,7 @@ export const DiagnosticsPage: React.FC = () => {
             className="w-full py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'firebase' ? 'animate-spin' : ''}`} />
-            <span>{testingService === 'firebase' ? 'Testing FCM...' : 'Probe Firebase Admin SDK'}</span>
+            <span>{testingService === 'firebase' ? 'Refreshing...' : 'Refresh Diagnostics'}</span>
           </button>
         </div>
 
@@ -611,7 +655,7 @@ export const DiagnosticsPage: React.FC = () => {
             className="w-full py-2 px-3 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'mapTiler' ? 'animate-spin' : ''}`} />
-            <span>{testingService === 'mapTiler' ? 'Validating Tiles...' : 'Validate MapTiler Streets Style'}</span>
+            <span>{testingService === 'mapTiler' ? 'Refreshing...' : 'Refresh Diagnostics'}</span>
           </button>
         </div>
 
@@ -671,7 +715,7 @@ export const DiagnosticsPage: React.FC = () => {
             className="w-full py-2 px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'nominatim' ? 'animate-spin' : ''}`} />
-            <span>{testingService === 'nominatim' ? 'Pinging Nominatim...' : 'Ping OSM Reverse Geocoder'}</span>
+            <span>{testingService === 'nominatim' ? 'Refreshing...' : 'Refresh Diagnostics'}</span>
           </button>
         </div>
 
@@ -699,19 +743,33 @@ export const DiagnosticsPage: React.FC = () => {
             <div className="p-3.5 rounded-xl bg-obsidian-800/80 border border-white/5 space-y-2 text-xs font-mono">
               <div className="flex justify-between">
                 <span className="text-gray-400">API Health Probe:</span>
-                <span className={health?.status === 'online' ? 'text-emerald-400 font-bold' : 'text-red-400'}>
-                  {health?.status || 'Active'}
+                <span
+                  className={
+                    health?.status === 'online'
+                      ? 'text-emerald-400 font-bold'
+                      : !health
+                      ? 'text-gray-400'
+                      : 'text-red-400'
+                  }
+                >
+                  {health?.status || (isLoading ? 'Checking...' : 'Unknown')}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-400">Uptime:</span>
                 <span className="text-white">
-                  {health?.uptime ? `${Math.floor(health.uptime / 60)} minutes` : 'Active'}
+                  {health?.uptime != null
+                    ? formatUptime(health.uptime)
+                    : isLoading
+                    ? 'Checking...'
+                    : 'Unknown'}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-gray-400">Socket.IO Server:</span>
-                <span className="text-indigo-400">Connected &amp; Listening</span>
+                <span className="text-gray-400">Socket.IO Client:</span>
+                <span className={isSocketConnected ? 'text-emerald-400 font-bold' : 'text-amber-400'}>
+                  {isSocketConnected ? 'Connected' : 'Disconnected'}
+                </span>
               </div>
               {serviceLatencies.express && (
                 <div className="flex justify-between text-blue-400">
@@ -812,51 +870,63 @@ export const DiagnosticsPage: React.FC = () => {
           <div className="space-y-6">
             {/* Top 4 KPI Cards */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
-                <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
-                  <span>Measured Throughput</span>
-                  <span className="text-emerald-400 text-[10px] font-mono">PASS</span>
-                </div>
-                <div className="text-xl font-extrabold text-white font-mono mt-1">
-                  {benchmarkResult.gateway.throughput_rps.toLocaleString()} <span className="text-xs font-sans text-gray-400 font-normal">req/s</span>
-                </div>
-                <span className="text-[10px] text-gray-500 mt-1 block">
-                  Target SLA: &gt; 100 RPS &bull; {benchmarkResult.gateway.error_count} errors
-                </span>
-              </div>
+              {(() => {
+                const throughputPass = benchmarkResult.gateway.throughput_rps >= 100;
+                const p95Pass = benchmarkResult.gateway.latency_p95_ms < 100;
+                return (
+                  <>
+                    <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
+                      <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
+                        <span>Measured Throughput</span>
+                        <span className={`text-[10px] font-mono ${throughputPass ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          {throughputPass ? 'PASS' : 'BELOW TARGET'}
+                        </span>
+                      </div>
+                      <div className="text-xl font-extrabold text-white font-mono mt-1">
+                        {benchmarkResult.gateway.throughput_rps.toLocaleString()} <span className="text-xs font-sans text-gray-400 font-normal">req/s</span>
+                      </div>
+                      <span className="text-[10px] text-gray-500 mt-1 block">
+                        Target SLA: &gt; 100 RPS &bull; {benchmarkResult.gateway.error_count} errors
+                      </span>
+                    </div>
 
-              <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
-                <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
-                  <span>Median Latency (p50)</span>
-                  <span className="text-cyan-400 text-[10px] font-mono">50th %ile</span>
-                </div>
-                <div className="text-xl font-extrabold text-cyan-400 font-mono mt-1">
-                  {benchmarkResult.gateway.latency_p50_ms} <span className="text-xs font-sans text-gray-400 font-normal">ms</span>
-                </div>
-                <span className="text-[10px] text-gray-500 mt-1 block">Typical citizen experience</span>
-              </div>
+                    <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
+                      <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
+                        <span>Median Latency (p50)</span>
+                        <span className="text-cyan-400 text-[10px] font-mono">50th %ile</span>
+                      </div>
+                      <div className="text-xl font-extrabold text-cyan-400 font-mono mt-1">
+                        {benchmarkResult.gateway.latency_p50_ms} <span className="text-xs font-sans text-gray-400 font-normal">ms</span>
+                      </div>
+                      <span className="text-[10px] text-gray-500 mt-1 block">Typical citizen experience</span>
+                    </div>
 
-              <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
-                <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
-                  <span>Tail Latency (p95)</span>
-                  <span className="text-emerald-400 text-[10px] font-mono">PASS</span>
-                </div>
-                <div className="text-xl font-extrabold text-emerald-400 font-mono mt-1">
-                  {benchmarkResult.gateway.latency_p95_ms} <span className="text-xs font-sans text-gray-400 font-normal">ms</span>
-                </div>
-                <span className="text-[10px] text-gray-500 mt-1 block">Target SLA: &lt; 100 ms</span>
-              </div>
+                    <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
+                      <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
+                        <span>Tail Latency (p95)</span>
+                        <span className={`text-[10px] font-mono ${p95Pass ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {p95Pass ? 'PASS' : 'FAIL'}
+                        </span>
+                      </div>
+                      <div className={`text-xl font-extrabold font-mono mt-1 ${p95Pass ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {benchmarkResult.gateway.latency_p95_ms} <span className="text-xs font-sans text-gray-400 font-normal">ms</span>
+                      </div>
+                      <span className="text-[10px] text-gray-500 mt-1 block">Target SLA: &lt; 100 ms</span>
+                    </div>
 
-              <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
-                <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
-                  <span>PostGIS Corridor Math</span>
-                  <span className="text-indigo-400 text-[10px] font-mono">ST_DWithin</span>
-                </div>
-                <div className="text-xl font-extrabold text-indigo-400 font-mono mt-1">
-                  {benchmarkResult.postgis.st_dwithin_avg_ms !== null ? `${benchmarkResult.postgis.st_dwithin_avg_ms} ms` : 'Active'}
-                </div>
-                <span className="text-[10px] text-gray-500 mt-1 block">150m Safe Walk corridor check</span>
-              </div>
+                    <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
+                      <div className="flex items-center justify-between text-[11px] text-gray-400 font-bold uppercase">
+                        <span>PostGIS Corridor Math</span>
+                        <span className="text-indigo-400 text-[10px] font-mono">ST_DWithin</span>
+                      </div>
+                      <div className="text-xl font-extrabold text-indigo-400 font-mono mt-1">
+                        {benchmarkResult.postgis.st_dwithin_avg_ms !== null ? `${benchmarkResult.postgis.st_dwithin_avg_ms} ms` : 'N/A'}
+                      </div>
+                      <span className="text-[10px] text-gray-500 mt-1 block">150m Safe Walk corridor check</span>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             {/* Sub-Tabs Selector */}
@@ -922,7 +992,16 @@ export const DiagnosticsPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between border-b md:border-b-0 md:border-r border-white/5 pb-2 md:pb-0 md:pr-3">
                     <span className="text-gray-400">Errors / Dropped:</span>
-                    <span className="text-emerald-400 font-bold">{benchmarkResult.gateway.error_count} (0.00%)</span>
+                    {(() => {
+                      const total = benchmarkResult.gateway.requests_tested || 1;
+                      const pct = ((benchmarkResult.gateway.error_count / total) * 100).toFixed(2);
+                      const hasErrors = benchmarkResult.gateway.error_count > 0;
+                      return (
+                        <span className={`font-bold ${hasErrors ? 'text-rose-400' : 'text-emerald-400'}`}>
+                          {benchmarkResult.gateway.error_count} ({pct}%)
+                        </span>
+                      );
+                    })()}
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-400">SLA Verdict:</span>
@@ -955,72 +1034,102 @@ export const DiagnosticsPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5 font-mono text-[11px]">
-                      <tr>
-                        <td className="py-3 px-4 font-sans font-bold text-white">Concurrent Active Safe Walks</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold">
-                          ~{benchmarkResult.capacity?.estimated_concurrent_walks ?? Math.floor(benchmarkResult.gateway.throughput_rps * 2.2)} simultaneous walks
-                        </td>
-                        <td className="py-3 px-4 text-gray-400 font-sans">
-                          Derived from {benchmarkResult.gateway.latency_p50_ms}ms p50 @ {benchmarkResult.gateway.concurrency} concurrency
-                        </td>
-                        <td className="py-3 px-4 text-gray-400">&gt; 250 walks</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold font-sans">PASS</td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 px-4 font-sans font-bold text-white">Sustained Gateway Throughput</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold">
-                          {benchmarkResult.gateway.throughput_rps.toLocaleString()} req / sec
-                        </td>
-                        <td className="py-3 px-4 text-gray-400 font-sans">
-                          Direct loopback rate across {benchmarkResult.gateway.requests_tested} requests
-                        </td>
-                        <td className="py-3 px-4 text-gray-400">&gt; 100 RPS</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold font-sans">PASS</td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 px-4 font-sans font-bold text-white">Estimated Saturation Ceiling</td>
-                        <td className="py-3 px-4 text-amber-400 font-bold">
-                          ~{benchmarkResult.capacity?.saturation_throughput_rps ?? Math.floor(benchmarkResult.gateway.throughput_rps * 1.35)} req / sec
-                        </td>
-                        <td className="py-3 px-4 text-gray-400 font-sans">
-                          Peak burst capacity before HTTP 429 rate limiter activates
-                        </td>
-                        <td className="py-3 px-4 text-gray-400">Saturation Limit</td>
-                        <td className="py-3 px-4 text-amber-400 font-bold font-sans">OPTIMAL</td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 px-4 font-sans font-bold text-white">Breaking Point Concurrency Limit</td>
-                        <td className="py-3 px-4 text-indigo-400 font-bold">
-                          ~{benchmarkResult.capacity?.breaking_point_concurrency ?? Math.floor((benchmarkResult.gateway.concurrency * 1000) / Math.max(benchmarkResult.gateway.latency_p50_ms, 1))} concurrent users
-                        </td>
-                        <td className="py-3 px-4 text-gray-400 font-sans">
-                          Event loop lag &lt; 200ms threshold
-                        </td>
-                        <td className="py-3 px-4 text-gray-400">Hard Ceiling</td>
-                        <td className="py-3 px-4 text-indigo-400 font-bold font-sans">PROTECTED</td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 px-4 font-sans font-bold text-white">Emergency Spike Recovery Time</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold">
-                          &lt; {benchmarkResult.capacity?.estimated_spike_recovery_sec ?? 1.5} seconds
-                        </td>
-                        <td className="py-3 px-4 text-gray-400 font-sans">
-                          Derived from {benchmarkResult.gateway.latency_p99_ms}ms p99 worst-case tail drain
-                        </td>
-                        <td className="py-3 px-4 text-gray-400">&lt; 10.0 s</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold font-sans">PASS</td>
-                      </tr>
-                      <tr>
-                        <td className="py-3 px-4 font-sans font-bold text-white">Event Loop Lag Differential</td>
-                        <td className="py-3 px-4 text-cyan-400 font-bold">
-                          {benchmarkResult.capacity?.event_loop_lag_ms ?? '< 1.0'} ms
-                        </td>
-                        <td className="py-3 px-4 text-gray-400 font-sans">
-                          Differential between min latency ({benchmarkResult.gateway.latency_min_ms}ms) and p50
-                        </td>
-                        <td className="py-3 px-4 text-gray-400">&lt; 20.0 ms</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold font-sans">ZERO LAG</td>
-                      </tr>
+                      {(() => {
+                        const estWalks =
+                          benchmarkResult.capacity?.estimated_concurrent_walks ??
+                          Math.floor(benchmarkResult.gateway.throughput_rps * 2.2);
+                        const walksPass = estWalks > 250;
+                        const rpsPass = benchmarkResult.gateway.throughput_rps >= 100;
+                        const recoverySec = benchmarkResult.capacity?.estimated_spike_recovery_sec;
+                        const recoveryPass = recoverySec != null ? recoverySec < 10 : null;
+                        const lagMs = benchmarkResult.capacity?.event_loop_lag_ms;
+                        const lagStatus =
+                          lagMs == null
+                            ? { label: 'N/A', cls: 'text-gray-400' }
+                            : lagMs < 1
+                            ? { label: 'LOW LAG', cls: 'text-emerald-400' }
+                            : lagMs < 20
+                            ? { label: 'PASS', cls: 'text-emerald-400' }
+                            : { label: 'HIGH LAG', cls: 'text-amber-400' };
+                        return (
+                          <>
+                            <tr>
+                              <td className="py-3 px-4 font-sans font-bold text-white">Concurrent Active Safe Walks</td>
+                              <td className="py-3 px-4 text-emerald-400 font-bold">
+                                ~{estWalks} simultaneous walks
+                              </td>
+                              <td className="py-3 px-4 text-gray-400 font-sans">
+                                Derived from {benchmarkResult.gateway.latency_p50_ms}ms p50 @ {benchmarkResult.gateway.concurrency} concurrency
+                              </td>
+                              <td className="py-3 px-4 text-gray-400">&gt; 250 walks</td>
+                              <td className={`py-3 px-4 font-bold font-sans ${walksPass ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                {walksPass ? 'PASS' : 'BELOW TARGET'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-3 px-4 font-sans font-bold text-white">Sustained Gateway Throughput</td>
+                              <td className="py-3 px-4 text-emerald-400 font-bold">
+                                {benchmarkResult.gateway.throughput_rps.toLocaleString()} req / sec
+                              </td>
+                              <td className="py-3 px-4 text-gray-400 font-sans">
+                                Direct loopback rate across {benchmarkResult.gateway.requests_tested} requests
+                              </td>
+                              <td className="py-3 px-4 text-gray-400">&gt; 100 RPS</td>
+                              <td className={`py-3 px-4 font-bold font-sans ${rpsPass ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                {rpsPass ? 'PASS' : 'BELOW TARGET'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-3 px-4 font-sans font-bold text-white">Estimated Saturation Ceiling</td>
+                              <td className="py-3 px-4 text-amber-400 font-bold">
+                                ~{benchmarkResult.capacity?.saturation_throughput_rps ?? Math.floor(benchmarkResult.gateway.throughput_rps * 1.35)} req / sec
+                              </td>
+                              <td className="py-3 px-4 text-gray-400 font-sans">
+                                Peak burst capacity before HTTP 429 rate limiter activates
+                              </td>
+                              <td className="py-3 px-4 text-gray-400">Saturation Limit</td>
+                              <td className="py-3 px-4 text-amber-400 font-bold font-sans">ESTIMATED</td>
+                            </tr>
+                            <tr>
+                              <td className="py-3 px-4 font-sans font-bold text-white">Breaking Point Concurrency Limit</td>
+                              <td className="py-3 px-4 text-indigo-400 font-bold">
+                                ~{benchmarkResult.capacity?.breaking_point_concurrency ?? Math.floor((benchmarkResult.gateway.concurrency * 1000) / Math.max(benchmarkResult.gateway.latency_p50_ms, 1))} concurrent users
+                              </td>
+                              <td className="py-3 px-4 text-gray-400 font-sans">
+                                Event loop lag &lt; 200ms threshold
+                              </td>
+                              <td className="py-3 px-4 text-gray-400">Hard Ceiling</td>
+                              <td className="py-3 px-4 text-indigo-400 font-bold font-sans">ESTIMATED</td>
+                            </tr>
+                            <tr>
+                              <td className="py-3 px-4 font-sans font-bold text-white">Emergency Spike Recovery Time</td>
+                              <td className="py-3 px-4 text-emerald-400 font-bold">
+                                {recoverySec != null ? `< ${recoverySec} seconds` : 'N/A'}
+                              </td>
+                              <td className="py-3 px-4 text-gray-400 font-sans">
+                                Derived from {benchmarkResult.gateway.latency_p99_ms}ms p99 worst-case tail drain
+                              </td>
+                              <td className="py-3 px-4 text-gray-400">&lt; 10.0 s</td>
+                              <td className={`py-3 px-4 font-bold font-sans ${recoveryPass === null ? 'text-gray-400' : recoveryPass ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                {recoveryPass === null ? 'N/A' : recoveryPass ? 'PASS' : 'WARN'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-3 px-4 font-sans font-bold text-white">Event Loop Lag Differential</td>
+                              <td className="py-3 px-4 text-cyan-400 font-bold">
+                                {lagMs != null ? `${lagMs} ms` : 'N/A'}
+                              </td>
+                              <td className="py-3 px-4 text-gray-400 font-sans">
+                                Differential between min latency ({benchmarkResult.gateway.latency_min_ms}ms) and p50
+                              </td>
+                              <td className="py-3 px-4 text-gray-400">&lt; 20.0 ms</td>
+                              <td className={`py-3 px-4 font-bold font-sans ${lagStatus.cls}`}>
+                                {lagStatus.label}
+                              </td>
+                            </tr>
+                          </>
+                        );
+                      })()}
                     </tbody>
                   </table>
                 </div>
@@ -1050,11 +1159,25 @@ export const DiagnosticsPage: React.FC = () => {
                         <td className="py-3 px-4 font-sans font-bold text-white">ST_DWithin Corridor Check</td>
                         <td className="py-3 px-4 text-gray-300">150m Safe Walk boundary</td>
                         <td className="py-3 px-4 text-emerald-400 font-bold">
-                          {benchmarkResult.postgis.st_dwithin_avg_ms !== null ? `${benchmarkResult.postgis.st_dwithin_avg_ms} ms avg` : 'Active'}
+                          {benchmarkResult.postgis.st_dwithin_avg_ms !== null ? `${benchmarkResult.postgis.st_dwithin_avg_ms} ms avg` : 'N/A'}
                           {benchmarkResult.postgis.st_dwithin_p95_ms !== null ? ` (p95: ${benchmarkResult.postgis.st_dwithin_p95_ms}ms)` : ''}
                         </td>
                         <td className="py-3 px-4 text-indigo-400">PostGIS GiST Geometry</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold font-sans">SUB-100MS PASS</td>
+                        <td
+                          className={`py-3 px-4 font-bold font-sans ${
+                            benchmarkResult.postgis.st_dwithin_avg_ms == null
+                              ? 'text-gray-400'
+                              : benchmarkResult.postgis.st_dwithin_avg_ms < 100
+                              ? 'text-emerald-400'
+                              : 'text-amber-400'
+                          }`}
+                        >
+                          {benchmarkResult.postgis.st_dwithin_avg_ms == null
+                            ? 'N/A'
+                            : benchmarkResult.postgis.st_dwithin_avg_ms < 100
+                            ? 'PASS (<100ms)'
+                            : 'SLOW'}
+                        </td>
                       </tr>
                       <tr>
                         <td className="py-3 px-4 font-sans font-bold text-white">ST_Distance Calculation</td>
@@ -1063,7 +1186,13 @@ export const DiagnosticsPage: React.FC = () => {
                           {benchmarkResult.postgis.st_distance_ms} ms
                         </td>
                         <td className="py-3 px-4 text-gray-400">Native PostGIS C Engine</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold font-sans">OPTIMAL</td>
+                        <td
+                          className={`py-3 px-4 font-bold font-sans ${
+                            benchmarkResult.postgis.st_distance_ms < 100 ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        >
+                          {benchmarkResult.postgis.st_distance_ms < 100 ? 'PASS' : 'SLOW'}
+                        </td>
                       </tr>
                       <tr>
                         <td className="py-3 px-4 font-sans font-bold text-white">Incident Radar Spatial Query</td>
@@ -1072,7 +1201,13 @@ export const DiagnosticsPage: React.FC = () => {
                           {benchmarkResult.postgis.reports_query_ms} ms ({benchmarkResult.postgis.reports_scanned} records scanned)
                         </td>
                         <td className="py-3 px-4 text-indigo-400">idx_reports_location GIST</td>
-                        <td className="py-3 px-4 text-emerald-400 font-bold font-sans">FAST SCAN</td>
+                        <td
+                          className={`py-3 px-4 font-bold font-sans ${
+                            benchmarkResult.postgis.reports_query_ms < 250 ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        >
+                          {benchmarkResult.postgis.reports_query_ms < 250 ? 'PASS' : 'SLOW'}
+                        </td>
                       </tr>
                     </tbody>
                   </table>

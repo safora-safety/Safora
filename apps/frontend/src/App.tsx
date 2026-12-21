@@ -165,6 +165,22 @@ const AdminLayout: React.FC = () => {
   );
 };
 
+// Route guard that restricts admin-only telemetry views
+const AdminOnlyRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isLoading } = useAuth();
+  if (isLoading) {
+    return (
+      <div className="min-h-[400px] flex items-center justify-center text-indigo-400 font-mono text-xs">
+        Verifying Operator Clearance...
+      </div>
+    );
+  }
+  if (user?.role !== 'admin') {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+};
+
 // Route controller that enforces authentication
 const AppRoutes: React.FC = () => {
   const { isAuthenticated } = useAuth();
@@ -193,8 +209,22 @@ const AppRoutes: React.FC = () => {
         <Route path="safewalks" element={<SafeWalksPage />} />
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="users" element={<UsersPage />} />
-        <Route path="diagnostics" element={<DiagnosticsPage />} />
-        <Route path="logs" element={<LogsPage />} />
+        <Route
+          path="diagnostics"
+          element={
+            <AdminOnlyRoute>
+              <DiagnosticsPage />
+            </AdminOnlyRoute>
+          }
+        />
+        <Route
+          path="logs"
+          element={
+            <AdminOnlyRoute>
+              <LogsPage />
+            </AdminOnlyRoute>
+          }
+        />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
 

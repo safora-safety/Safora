@@ -5,7 +5,7 @@ import { AppError } from "../errors/AppError";
 import { User } from "@safora/shared-types";
 import { UserRepository } from "../repositories/userRepository";
 import { UserModel } from "../models/User";
-
+import { disconnectUserSockets } from "../sockets/journeySocket";
 import { db } from "../config/database";
 
 const JWT_SECRET: string = process.env.JWT_SECRET || "";
@@ -122,21 +122,46 @@ export class AuthService {
     let row = await UserRepository.findByEmail(email);
 
     if (row) {
+      if (row.is_active === false) {
+        throw new AppError("Account suspended", 403);
+      }
+
+      if (row.google_id && row.google_id !== googleId) {
+        throw new AppError(
+          "This email is already linked to a different Google account",
+          409,
+        );
+      }
+
       // User exists: link Google credentials if not present
       const updates: {
         google_id?: string;
         avatar_url?: string;
         auth_provider?: string;
+        password?: string | null;
+        password_changed_at?: "CURRENT_TIMESTAMP";
       } = {};
+      const isLinkingLocalAccount =
+        !row.google_id &&
+        row.auth_provider !== "google" &&
+        Boolean(row.password);
       if (!row.google_id) updates.google_id = googleId;
       if (!row.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
       if (!row.auth_provider || row.auth_provider === "local") {
         updates.auth_provider = "google";
       }
+      // Mitigate pre-account takeover: invalidate any pre-registered local password upon verified Google link
+      if (isLinkingLocalAccount) {
+        updates.password = null;
+        updates.password_changed_at = "CURRENT_TIMESTAMP";
+      }
 
       if (Object.keys(updates).length > 0) {
         const updatedRow = await UserRepository.updateUser(row.id, updates);
         if (updatedRow) row = updatedRow;
+      }
+      if (isLinkingLocalAccount) {
+        disconnectUserSockets(row.id);
       }
     } else {
       // Create new user via Google Sign-In (Option B: direct login, phone optional)
@@ -175,12 +200,20 @@ export class AuthService {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(userData.password, salt);
 
-    const row = await UserRepository.createUser({
-      name: userData.name,
-      email,
-      phone: userData.phone,
-      passwordHash: hashedPassword,
-    });
+    let row;
+    try {
+      row = await UserRepository.createUser({
+        name: userData.name,
+        email,
+        phone: userData.phone,
+        passwordHash: hashedPassword,
+      });
+    } catch (err: any) {
+      if (err?.code === "23505") {
+        throw new AppError("An account with this email already exists", 409);
+      }
+      throw err;
+    }
 
     const user = UserModel.fromRow(row);
 
@@ -202,6 +235,10 @@ export class AuthService {
     const row = await UserRepository.findByEmail(email);
     if (!row || !row.password) {
       throw new AppError("Invalid email or password", 401);
+    }
+
+    if (row.is_active === false) {
+      throw new AppError("Account suspended", 403);
     }
 
     const isMatch = await bcrypt.compare(passwordInput, row.password);
@@ -243,9 +280,11 @@ export class AuthService {
       termsAcceptedAt?: string | null;
     },
   ): Promise<User> {
-    if (data.email) {
-      const email = data.email.toLowerCase().trim();
-      const existing = await UserRepository.findByEmail(email);
+    const normalizedEmail = data.email
+      ? data.email.toLowerCase().trim()
+      : undefined;
+    if (normalizedEmail) {
+      const existing = await UserRepository.findByEmail(normalizedEmail);
       if (existing && String(existing.id) !== String(userId)) {
         throw new AppError(
           "Another account already uses this email address",
@@ -256,7 +295,7 @@ export class AuthService {
 
     const payload: Parameters<typeof UserRepository.updateUser>[1] = {
       name: data.name,
-      email: data.email,
+      email: normalizedEmail,
       phone: data.phone,
       blood_group: data.blood_group,
       emergency_notes: data.emergency_notes,
@@ -271,7 +310,18 @@ export class AuthService {
           : data.terms_accepted_at,
     };
 
-    const updatedRow = await UserRepository.updateUser(userId, payload);
+    let updatedRow;
+    try {
+      updatedRow = await UserRepository.updateUser(userId, payload);
+    } catch (err: any) {
+      if (err?.code === "23505") {
+        throw new AppError(
+          "Another account already uses this email address",
+          409,
+        );
+      }
+      throw err;
+    }
     if (!updatedRow) {
       throw new AppError("User not found", 404);
     }
@@ -283,7 +333,7 @@ export class AuthService {
     userId: string | number,
     oldPassword: string,
     newPassword: string,
-  ): Promise<void> {
+  ): Promise<{ token: string }> {
     if (!newPassword || newPassword.length < 8) {
       throw new AppError(
         "New password must be at least 8 characters long",
@@ -292,7 +342,7 @@ export class AuthService {
     }
 
     const userRow = await db.query(
-      "SELECT id, password FROM users WHERE id = $1 LIMIT 1;",
+      "SELECT id, email, role, password FROM users WHERE id = $1 LIMIT 1;",
       [userId],
     );
     if (userRow.rows.length === 0 || !userRow.rows[0].password) {
@@ -307,9 +357,30 @@ export class AuthService {
     const salt = await bcrypt.genSalt(10);
     const newHashed = await bcrypt.hash(newPassword, salt);
 
-    await db.query("UPDATE users SET password = $1 WHERE id = $2;", [
-      newHashed,
-      userId,
-    ]);
+    const updatedRes = await db.query(
+      "UPDATE users SET password = $1, password_changed_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING id, email, role, password_changed_at;",
+      [newHashed, userId],
+    );
+    const updatedUser = updatedRes.rows[0] || userRow.rows[0];
+    const changedAtMs = updatedUser.password_changed_at
+      ? new Date(updatedUser.password_changed_at).getTime()
+      : Date.now();
+    // Ensure fresh token's iat is strictly >= password_changed_at (in seconds)
+    const freshIat = Math.ceil(changedAtMs / 1000);
+
+    disconnectUserSockets(userId);
+
+    const token = jwt.sign(
+      {
+        id: updatedUser.id,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        iat: freshIat,
+      },
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRES_IN as any },
+    );
+
+    return { token };
   }
 }
