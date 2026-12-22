@@ -195,13 +195,28 @@ export async function confirmReport(
   next: NextFunction,
 ): Promise<void> {
   try {
+    if (!req.user?.id) {
+      throw new AppError("Authentication required", 401);
+    }
     const id = parsePositiveIntId(req.params.id, "report ID");
-    const count = await ReportService.confirmReport(id);
+    const vote =
+      req.body?.vote === "cleared"
+        ? ("cleared" as const)
+        : ("present" as const);
+    const result = await ReportService.confirmReport(id, req.user.id, vote);
     res.status(200).json({
       success: true,
-      message: "Report confirmed",
-      confirmations_count: count,
-      confirmationsCount: count,
+      message: result.autoResolved
+        ? "Report marked as resolved by community consensus"
+        : result.alreadyConfirmed
+          ? "Vote already recorded"
+          : "Report confirmed",
+      confirmations_count: result.confirmationsCount,
+      confirmationsCount: result.confirmationsCount,
+      alreadyConfirmed: result.alreadyConfirmed,
+      vote: result.vote,
+      clearedCount: result.clearedCount,
+      autoResolved: result.autoResolved,
     });
   } catch (err) {
     next(err);

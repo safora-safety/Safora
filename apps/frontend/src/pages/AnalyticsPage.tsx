@@ -39,6 +39,12 @@ const CATEGORY_COLORS = ['#F59E0B', '#EF4444', '#06B6D4', '#8B5CF6', '#EC4899', 
 
 type TimeRange = '24h' | '7d' | '30d' | 'all';
 
+const readClusterEps = (): number => {
+  const raw = parseInt(localStorage.getItem('safora_cluster_radius') || '330', 10);
+  const meters = Number.isFinite(raw) ? Math.min(2000, Math.max(50, raw)) : 330;
+  return Number((meters / 111000).toFixed(4));
+};
+
 export const AnalyticsPage: React.FC = () => {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [hazards, setHazards] = useState<HazardReport[]>([]);
@@ -47,6 +53,24 @@ export const AnalyticsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [timeRange, setTimeRange] = useState<TimeRange>('7d');
+  const [clusterEps, setClusterEps] = useState<number>(readClusterEps);
+
+  useEffect(() => {
+    const syncClusterEps = () => {
+      setClusterEps(readClusterEps());
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === 'safora_cluster_radius') {
+        syncClusterEps();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('safora:settings-updated', syncClusterEps);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('safora:settings-updated', syncClusterEps);
+    };
+  }, []);
 
   const fetchAnalytics = async () => {
     setIsLoading(true);
@@ -55,7 +79,7 @@ export const AnalyticsPage: React.FC = () => {
       const [analyticsRes, reportsRes, clustersRes] = await Promise.allSettled([
         reportService.getAnalyticsSummary(timeRange),
         reportService.getReports(100),
-        reportService.getClusters(),
+        reportService.getClusters(clusterEps),
       ]);
 
       const failures: string[] = [];
@@ -96,7 +120,7 @@ export const AnalyticsPage: React.FC = () => {
 
   useEffect(() => {
     fetchAnalytics();
-  }, [timeRange]);
+  }, [timeRange, clusterEps]);
 
   const rawCategoryData = data?.categoryData || [];
 

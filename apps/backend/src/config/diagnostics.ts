@@ -46,17 +46,19 @@ function httpsGet(
         ...customHeaders,
       },
     };
-    https
-      .get(options, (res) => {
-        let data = "";
-        res.on("data", (chunk) => {
-          data += chunk;
-        });
-        res.on("end", () =>
-          resolve({ statusCode: res.statusCode || 0, body: data }),
-        );
-      })
-      .on("error", reject);
+    const req = https.get(options, (res) => {
+      let data = "";
+      res.on("data", (chunk) => {
+        data += chunk;
+      });
+      res.on("end", () =>
+        resolve({ statusCode: res.statusCode || 0, body: data }),
+      );
+    });
+    req.setTimeout(5000, () => {
+      req.destroy(new Error("Request timed out after 5s"));
+    });
+    req.on("error", reject);
   });
 }
 
@@ -280,14 +282,15 @@ export async function runSystemDiagnostics(): Promise<ServiceStatus> {
           credential: cert({
             projectId: firebaseProjectId,
             clientEmail: firebaseClientEmail,
-            privateKey: firebasePrivateKey.replace(/\\n/g, "\n"),
+            privateKey: firebasePrivateKey.replace(/\\n/g, "\n").trim(),
           }),
           projectId: firebaseProjectId,
         });
       }
       status.firebase.initialized = true;
       const defaultApp = getApp();
-      status.firebase.projectId = defaultApp.options.projectId;
+      status.firebase.projectId =
+        defaultApp.options.projectId || firebaseProjectId;
       status.firebase.message = `Initialized for project '${status.firebase.projectId}'`;
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
@@ -349,6 +352,16 @@ export async function runSystemDiagnostics(): Promise<ServiceStatus> {
         status.nominatim.reachable = true;
         status.nominatim.message =
           "Reachable (Active - Throttled: 1 req/sec OSM limit)";
+        cachedNominatimStatus = {
+          timestamp: Date.now(),
+          reachable: true,
+          message: status.nominatim.message,
+        };
+      } else if (res.statusCode === 629) {
+        // 629 indicates shared cloud IP throttling/block on Nominatim
+        status.nominatim.reachable = true;
+        status.nominatim.message =
+          "Reachable (Throttled / Cloud IP limited: HTTP 629)";
         cachedNominatimStatus = {
           timestamp: Date.now(),
           reachable: true,

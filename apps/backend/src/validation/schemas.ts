@@ -97,6 +97,13 @@ export const moderateReportSchema = z.object({
   resolution_notes: z.string().max(1000).optional(),
 });
 
+export const confirmReportSchema = z
+  .object({
+    vote: z.enum(["present", "cleared"]).optional().default("present"),
+  })
+  .optional()
+  .default({ vote: "present" });
+
 export const nearbyReportsQuerySchema = z.object({
   lat: z.coerce.number().min(-90).max(90).default(30.3165),
   lng: z.coerce.number().min(-180).max(180).default(78.0322),
@@ -217,3 +224,17 @@ export const streamAudioChunkSchema = z
     ...rest,
     alertId: alertId ?? alert_id,
   }));
+
+export const createAbuseFlagSchema = z.object({
+  flaggedUserId: positiveIntId,
+  reason: z
+    .string()
+    .trim()
+    .min(5, "Reason must be at least 5 characters")
+    .max(1000, "Reason must not exceed 1000 characters"),
+  evidenceReportIds: z.array(positiveIntId).max(20).optional().default([]),
+});
+
+export const updateAbuseFlagSchema = z.object({
+  status: z.enum(["actioned", "dismissed"]),
+});

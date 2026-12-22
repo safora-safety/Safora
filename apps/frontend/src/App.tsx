@@ -36,6 +36,9 @@ const LogsPage = React.lazy(() =>
 const UsersPage = React.lazy(() =>
   import('./pages/UsersPage').then((m) => ({ default: m.UsersPage }))
 );
+const FlaggedAccountsPage = React.lazy(() =>
+  import('./pages/FlaggedAccountsPage').then((m) => ({ default: m.FlaggedAccountsPage }))
+);
 const SettingsPage = React.lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
@@ -209,6 +212,14 @@ const AppRoutes: React.FC = () => {
         <Route path="safewalks" element={<SafeWalksPage />} />
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="users" element={<UsersPage />} />
+        <Route
+          path="flagged-accounts"
+          element={
+            <AdminOnlyRoute>
+              <FlaggedAccountsPage />
+            </AdminOnlyRoute>
+          }
+        />
         <Route
           path="diagnostics"
           element={

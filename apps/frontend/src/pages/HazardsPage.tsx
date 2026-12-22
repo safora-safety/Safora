@@ -28,19 +28,22 @@ import {
 export const HazardsPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const initialCategory = searchParams.get('category') || 'all';
+  const initialSearch = searchParams.get('search') || '';
 
   const [reports, setReports] = useState<HazardReport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialSearch);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [inspectedReport, setInspectedReport] = useState<HazardReport | null>(null);
   const [moderatingId, setModeratingId] = useState<string | number | null>(null);
 
-  // Sync category filter when URL search param changes (e.g. CommandPalette links)
+  // Sync category & search filters when URL search params change (e.g. CommandPalette / FlaggedAccounts links)
   useEffect(() => {
     const paramCat = searchParams.get('category');
+    const paramSearch = searchParams.get('search');
     setSelectedCategory(paramCat || 'all');
+    setSearchTerm(paramSearch || '');
     setCurrentPage(1);
   }, [searchParams]);
 
@@ -286,9 +289,11 @@ export const HazardsPage: React.FC = () => {
 
   // Filter pipeline
   const filteredReports = useMemo(() => {
-    const needle = searchTerm.toLowerCase();
+    const needle = searchTerm.toLowerCase().trim();
     return reports.filter((r) => {
       const matchesSearch =
+        !needle ||
+        String(r.id).toLowerCase() === needle ||
         (r.title?.toLowerCase() || '').includes(needle) ||
         (r.description?.toLowerCase() || '').includes(needle) ||
         (r.reporterName?.toLowerCase() || '').includes(needle);

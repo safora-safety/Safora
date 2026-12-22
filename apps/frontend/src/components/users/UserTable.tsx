@@ -2,16 +2,19 @@ import React from 'react';
 import { User, UserRole } from '@safora/shared-types';
 import { Badge, BadgeVariant } from '../common/Badge';
 import { Pagination } from '../common/Pagination';
-import { RefreshCw, Eye, Shield, UserX, UserCheck, Check, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Eye, Shield, UserX, UserCheck, Check, AlertTriangle, Flag } from 'lucide-react';
 
 interface UserTableProps {
   users: User[];
   isLoading: boolean;
   actionLoadingId: string | number | null;
   canManageUsers?: boolean;
+  canFlagUsers?: boolean;
+  currentUserId?: string | number;
   onViewUser: (user: User) => void;
   onOpenRoleModal: (user: User) => void;
   onToggleStatus: (user: User) => void;
+  onFlagUser?: (user: User) => void;
   getRoleBadgeVariant: (role?: UserRole) => BadgeVariant;
   currentPage: number;
   totalPages: number;
@@ -26,9 +29,12 @@ export const UserTable: React.FC<UserTableProps> = ({
   isLoading,
   actionLoadingId,
   canManageUsers = false,
+  canFlagUsers = false,
+  currentUserId,
   onViewUser,
   onOpenRoleModal,
   onToggleStatus,
+  onFlagUser,
   getRoleBadgeVariant,
   currentPage,
   totalPages,
@@ -146,6 +152,22 @@ export const UserTable: React.FC<UserTableProps> = ({
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+
+                        {/* Flag Account (Moderators & Admins, cannot flag self) */}
+                        {canFlagUsers &&
+                          onFlagUser &&
+                          String(user.id) !== String(currentUserId) && (
+                            <button
+                              onClick={() => onFlagUser(user)}
+                              title="Flag Account for Admin Review"
+                              aria-label={`Flag ${user.name}`}
+                              disabled={isBusy}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-amber-400 hover:text-amber-300 hover:bg-amber-950/60 border border-transparent hover:border-amber-500/30 transition-colors text-[11px] font-semibold disabled:opacity-40"
+                            >
+                              <Flag className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Flag</span>
+                            </button>
+                          )}
 
                         {canManageUsers && (
                           <>

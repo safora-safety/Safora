@@ -25,6 +25,26 @@ function MapCenterController({ lat, lng }: { lat: number; lng: number }) {
   return null;
 }
 
+type TileMode = 'matrix' | 'tactical' | 'satellite' | 'osm';
+
+const resolveInitialTileMode = (raw?: string | null): TileMode => {
+  switch ((raw || '').toLowerCase().trim()) {
+    case 'tactical':
+      return 'tactical';
+    case 'satellite':
+      return 'satellite';
+    case 'light':
+    case 'street':
+    case 'osm':
+      return 'osm';
+    case 'dark':
+    case 'matrix':
+    case 'default':
+    default:
+      return 'matrix';
+  }
+};
+
 export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
   hazards = [],
   sosAlerts = [],
@@ -33,7 +53,28 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
   onInspectPhoto,
   onSelectSos,
 }) => {
-  const [tileMode, setTileMode] = useState<'matrix' | 'tactical' | 'satellite' | 'osm'>('matrix');
+  const [tileMode, setTileMode] = useState<TileMode>(() =>
+    resolveInitialTileMode(
+      typeof window !== 'undefined' ? localStorage.getItem('safora_map_layer') : null
+    )
+  );
+
+  React.useEffect(() => {
+    const syncLayer = () => {
+      setTileMode(resolveInitialTileMode(localStorage.getItem('safora_map_layer')));
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === 'safora_map_layer') {
+        syncLayer();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('safora:settings-updated', syncLayer);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('safora:settings-updated', syncLayer);
+    };
+  }, []);
 
   const tileConfigs: Record<
     'matrix' | 'tactical' | 'satellite' | 'osm',

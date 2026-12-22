@@ -329,6 +329,40 @@ export async function initDatabase(): Promise<void> {
       "[INFO] V1 schema extensions applied (breadcrumbs, watchdog, age/terms)",
     );
 
+    // 12b. V2 Phase 0 — Unique report confirmations & abuse-flag moderation queue
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS report_confirmations (
+        id BIGSERIAL PRIMARY KEY,
+        report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        vote VARCHAR(16) NOT NULL DEFAULT 'present' CHECK (vote IN ('present', 'cleared')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (report_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_report_confirmations_report_vote
+        ON report_confirmations (report_id, vote);
+
+      CREATE TABLE IF NOT EXISTS abuse_flags (
+        id BIGSERIAL PRIMARY KEY,
+        flagged_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        flagged_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        reason TEXT NOT NULL,
+        evidence_report_ids INTEGER[] NOT NULL DEFAULT '{}',
+        status VARCHAR(20) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'actioned', 'dismissed')),
+        reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        reviewed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_abuse_flags_status_created
+        ON abuse_flags (status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_abuse_flags_flagged_user
+        ON abuse_flags (flagged_user_id, status);
+    `);
+
+    console.log(
+      "[INFO] V2 Phase 0 tables verified (report_confirmations, abuse_flags)",
+    );
+
     // 13. Seed verified safety dataset ONLY on a fresh, completely empty database (never purge or overwrite user data)
     try {
       const countCheck = await client.query("SELECT COUNT(*) FROM reports;");

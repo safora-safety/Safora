@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   OpenMapView,
   OpenMapViewRef,
@@ -46,6 +47,7 @@ import {
   fetchMultiModalRoute,
   MultiModalTravelTimes,
   RouteCoord,
+  calculateDistanceMeters,
 } from '../services/routingService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 import { formatDistance, formatDuration as formatDurationText } from '../utils';
@@ -103,6 +105,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [isSirenActive, setIsSirenActive] = useState(false);
   const [showFakeCall, setShowFakeCall] = useState(false);
   const [showDecoyCalculator, setShowDecoyCalculator] = useState(false);
+  const [hazardAlertsEnabled, setHazardAlertsEnabled] = useState(true);
+  const [dismissedHazardBannerIds, setDismissedHazardBannerIds] = useState<
+    Set<string>
+  >(new Set());
 
   // Multi-Modal Path Routing State (Car, 2-Wheeler, Walk)
   const [activeRoute, setActiveRoute] = useState<{
@@ -123,6 +129,15 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   useEffect(() => {
     loadMapData();
   }, []);
+
+  useEffect(() => {
+    if (!isFocused) return;
+    AsyncStorage.getItem('@safora_pref_hazard_alerts')
+      .then(val => {
+        setHazardAlertsEnabled(val !== 'false');
+      })
+      .catch(() => {});
+  }, [isFocused]);
 
   // Debounced search for places
   useEffect(() => {
@@ -413,26 +428,71 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         );
       }
       Alert.alert(
-        'Hazard Confirmed',
-        'Thank you! Your verification increases community safety confidence.',
+        res.alreadyConfirmed ? 'Already Confirmed' : 'Hazard Confirmed',
+        res.alreadyConfirmed
+          ? 'You have already recorded this vote for this hazard.'
+          : 'Thank you! Your verification increases community safety confidence.',
       );
-    } catch {
-      Alert.alert(
-        'Verification Failed',
-        'Could not verify this hazard right now. Please check your internet connection and try again.',
-      );
+    } catch (err: any) {
+      const msg =
+        err instanceof Error &&
+        err.message &&
+        !err.message.startsWith('Request failed') &&
+        !err.message.startsWith('Network Error')
+          ? err.message
+          : 'Could not verify this hazard right now. Please check your internet connection and try again.';
+      Alert.alert('Verification Failed', msg);
     }
   };
 
-  const handleResolveHazard = (_reportId: string | number) => {
+  const handleResolveHazard = async (reportId: string | number) => {
     if (isGuest) {
       setShowGuestGuardModal(true);
       return;
     }
-    Alert.alert(
-      'Resolution Not Yet Supported',
-      'Citizen-side hazard resolution is managed by moderators to prevent accidental removal. If this hazard is still active, tap "Still Present (+1)".',
-    );
+    try {
+      const res = await ReportService.confirm(reportId, 'cleared');
+      if (res.autoResolved) {
+        setHazards(prev => prev.filter(h => h.id !== reportId));
+        if (selectedHazard?.id === reportId) {
+          setSelectedHazard(null);
+        }
+        Alert.alert(
+          'Hazard Cleared',
+          'Community consensus reached! This hazard has been marked as resolved.',
+        );
+      } else {
+        setHazards(prev =>
+          prev.map(h =>
+            h.id === reportId
+              ? { ...h, confirmationsCount: res.confirmationsCount }
+              : h,
+          ),
+        );
+        if (selectedHazard?.id === reportId) {
+          setSelectedHazard(prev =>
+            prev
+              ? { ...prev, confirmationsCount: res.confirmationsCount }
+              : null,
+          );
+        }
+        Alert.alert(
+          res.alreadyConfirmed ? 'Already Voted Cleared' : 'Voted Cleared',
+          res.alreadyConfirmed
+            ? `Your cleared vote is already recorded (${res.clearedCount}/2 needed to auto-resolve).`
+            : `Thanks! ${res.clearedCount}/2 unique cleared votes recorded to auto-resolve this hazard.`,
+        );
+      }
+    } catch (err: any) {
+      const msg =
+        err instanceof Error &&
+        err.message &&
+        !err.message.startsWith('Request failed') &&
+        !err.message.startsWith('Network Error')
+          ? err.message
+          : 'Could not submit cleared vote right now. Please check your internet connection and try again.';
+      Alert.alert('Action Failed', msg);
+    }
   };
 
   const getPinColor = (sev: number) => {
@@ -457,6 +517,27 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         return 'alert-circle';
     }
   };
+
+  const nearbyHighSeverityHazard = React.useMemo(() => {
+    if (!hazardAlertsEnabled || hazards.length === 0) return null;
+    let closest: { hazard: HazardReport; distance: number } | null = null;
+    for (const h of hazards) {
+      if (h.severity < 4) continue;
+      const dist = calculateDistanceMeters(
+        { latitude: userLivePos.latitude, longitude: userLivePos.longitude },
+        { latitude: h.latitude, longitude: h.longitude },
+      );
+      if (dist <= 500 && (!closest || dist < closest.distance)) {
+        closest = { hazard: h, distance: dist };
+      }
+    }
+    return closest;
+  }, [
+    hazardAlertsEnabled,
+    hazards,
+    userLivePos.latitude,
+    userLivePos.longitude,
+  ]);
 
   const mapMarkers: MapMarkerItem[] = [
     {
@@ -737,6 +818,60 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             </TouchableOpacity>
           </View>
         )}
+
+        {/* Nearby High-Severity Hazard Alert Banner (controlled by Settings toggle) */}
+        {hazardAlertsEnabled &&
+          nearbyHighSeverityHazard &&
+          !dismissedHazardBannerIds.has(
+            String(nearbyHighSeverityHazard.hazard.id),
+          ) &&
+          !selectedHazard &&
+          !activeRoute && (
+            <TouchableOpacity
+              style={[
+                styles.offlineSyncBanner,
+                {
+                  top: pendingSyncCount > 0 ? topInset + 196 : topInset + 148,
+                  backgroundColor: '#7F1D1D',
+                  borderColor: '#EF4444',
+                },
+              ]}
+              activeOpacity={0.85}
+              onPress={() => setSelectedHazard(nearbyHighSeverityHazard.hazard)}
+            >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  flex: 1,
+                  paddingRight: 8,
+                }}
+              >
+                <Feather name="alert-octagon" size={14} color="#FCA5A5" />
+                <Text
+                  style={[styles.offlineSyncText, { color: '#FEE2E2' }]}
+                  numberOfLines={1}
+                >
+                  High-risk nearby (
+                  {formatDistance(nearbyHighSeverityHazard.distance)}):{' '}
+                  {nearbyHighSeverityHazard.hazard.title}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() =>
+                  setDismissedHazardBannerIds(prev => {
+                    const next = new Set(prev);
+                    next.add(String(nearbyHighSeverityHazard.hazard.id));
+                    return next;
+                  })
+                }
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Feather name="x" size={14} color="#FCA5A5" />
+              </TouchableOpacity>
+            </TouchableOpacity>
+          )}
 
         {/* Heatmap Toggle Floating Button */}
         <TouchableOpacity

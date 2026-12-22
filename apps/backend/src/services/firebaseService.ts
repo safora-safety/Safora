@@ -68,6 +68,7 @@ try {
           clientEmail,
           privateKey,
         }),
+        projectId,
       });
       isFirebaseInitialized = true;
       console.log("[INFO] Firebase Admin SDK initialized successfully");

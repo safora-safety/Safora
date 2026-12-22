@@ -21,6 +21,16 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
+const readRefreshIntervalMs = (): number => {
+  const raw = parseInt(localStorage.getItem('safora_refresh_interval') || '15', 10);
+  const seconds = Number.isFinite(raw) ? Math.max(10, raw) : 15;
+  return seconds * 1000;
+};
+
+const readShowResolvedRadar = (): boolean => {
+  return localStorage.getItem('safora_show_resolved_radar') === 'true';
+};
+
 export const DashboardPage: React.FC = () => {
   const [hazards, setHazards] = useState<HazardReport[]>([]);
   const [sosAlerts, setSosAlerts] = useState<AdminSosAlert[]>([]);
@@ -30,6 +40,8 @@ export const DashboardPage: React.FC = () => {
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [inspectedPhoto, setInspectedPhoto] = useState<string | null>(null);
   const [drillFeedback, setDrillFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [refreshIntervalMs, setRefreshIntervalMs] = useState<number>(readRefreshIntervalMs);
+  const [showResolvedOnRadar, setShowResolvedOnRadar] = useState<boolean>(readShowResolvedRadar);
   const drillFeedbackTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const { activeEmergency, broadcastTestSos } = useSocket();
   const { user } = useAuth();
@@ -110,11 +122,36 @@ export const DashboardPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, 20000); // Poll every 20s
-    return () => clearInterval(interval);
+    const syncSettings = () => {
+      setRefreshIntervalMs(readRefreshIntervalMs());
+      setShowResolvedOnRadar(readShowResolvedRadar());
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === null ||
+        e.key === 'safora_refresh_interval' ||
+        e.key === 'safora_show_resolved_radar'
+      ) {
+        syncSettings();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('safora:settings-updated', syncSettings);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('safora:settings-updated', syncSettings);
+    };
   }, []);
 
+  useEffect(() => {
+    loadData();
+    const interval = setInterval(loadData, refreshIntervalMs);
+    return () => clearInterval(interval);
+  }, [refreshIntervalMs]);
+
+  const mapHazards = showResolvedOnRadar
+    ? hazards
+    : hazards.filter((h) => h.status === 'active');
   const pendingHazardsCount = hazards.filter((h) => h.status === 'active').length;
   const unresolvedSosAlerts = sosAlerts.filter((s) => s.status !== 'resolved');
   const activeEmergencyAlreadyListed =
@@ -238,13 +275,13 @@ export const DashboardPage: React.FC = () => {
               Live Geospatial Operations Map
             </h2>
             <span className="text-xs text-indigo-400 font-mono">
-              {hazards.length} hazards &bull; {activeJourneys.length} Safe Walks
+              {mapHazards.length} hazards &bull; {activeJourneys.length} Safe Walks
             </span>
           </div>
 
           <div className="h-[360px] sm:h-[460px] lg:h-[520px]">
             <LiveCommandMap
-              hazards={hazards}
+              hazards={mapHazards}
               sosAlerts={sosAlerts}
               onInspectPhoto={(url) => setInspectedPhoto(url)}
               onSelectSos={() => navigate('/sos')}

@@ -9,6 +9,7 @@ import {
   Activity,
   BarChart3,
   Users,
+  Flag,
   Settings,
   Sparkles,
   Clock,
@@ -106,6 +107,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     },
     ...(isAdmin
       ? [
+          {
+            id: 'nav-flagged-accounts',
+            category: 'Navigation' as const,
+            title: 'Flagged Accounts Queue',
+            subtitle: 'Review moderator abuse flags & linked evidence reports',
+            icon: Flag,
+            onSelect: () => {
+              navigate('/flagged-accounts');
+              onClose();
+            },
+          },
           {
             id: 'nav-diagnostics',
             category: 'Navigation' as const,

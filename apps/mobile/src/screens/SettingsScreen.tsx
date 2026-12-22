@@ -11,6 +11,7 @@ import {
   Linking,
   Modal,
   Platform,
+  TextInput,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -19,6 +20,11 @@ import { useAuthStore } from '../store/authStore';
 import { AuthService } from '../services/authService';
 import { ChangePasswordModal } from '../components/profile/ChangePasswordModal';
 import { AudioRecorderService } from '../services/audioRecorderService';
+import {
+  getDuressPin,
+  setDuressPin,
+  clearDuressPin,
+} from '../services/duressPinService';
 import {
   BatteryOptimizationService,
   DeviceInfo,
@@ -41,6 +47,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const { isGuest, logout } = useAuthStore();
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [hasDuressPin, setHasDuressPin] = useState(false);
+  const [showDuressPinModal, setShowDuressPinModal] = useState(false);
+  const [duressPinInput, setDuressPinInput] = useState('');
+  const [duressPinError, setDuressPinError] = useState<string | null>(null);
   const [hapticSos, setHapticSos] = useState(true);
   const [loudSiren, setLoudSiren] = useState(false);
   const [sosCountdown, setSosCountdown] = useState(true);
@@ -68,7 +78,67 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setIsBatteryUnrestricted,
     );
     BatteryOptimizationService.getDeviceInfo().then(setDeviceInfo);
+    getDuressPin()
+      .then(pin => setHasDuressPin(Boolean(pin)))
+      .catch(() => setHasDuressPin(false));
   }, []);
+
+  const handleOpenDuressPinModal = () => {
+    if (isGuest) {
+      Alert.alert(
+        'Feature Locked in Guest Mode',
+        'Please sign in or create a verified citizen account to configure a Calculator Duress PIN.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Sign In / Switch Account',
+            onPress: () => navigation.navigate('AccountSelect'),
+          },
+        ],
+      );
+      return;
+    }
+    setDuressPinInput('');
+    setDuressPinError(null);
+    setShowDuressPinModal(true);
+  };
+
+  const handleSaveDuressPin = async () => {
+    setDuressPinError(null);
+    const result = await setDuressPin(duressPinInput);
+    if (!result.success) {
+      setDuressPinError(result.error || 'Invalid duress PIN.');
+      return;
+    }
+    setHasDuressPin(true);
+    setShowDuressPinModal(false);
+    setDuressPinInput('');
+    Alert.alert(
+      'Duress PIN Saved',
+      'Your Calculator Duress PIN is stored securely in encrypted device Keychain. Enter it and press "=" in the Calculator decoy to trigger a silent SOS.',
+    );
+  };
+
+  const handleRemoveDuressPin = () => {
+    Alert.alert(
+      'Remove Duress PIN?',
+      'Without a configured PIN, the Calculator decoy will behave strictly as a normal calculator and will not trigger silent SOS.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove PIN',
+          style: 'destructive',
+          onPress: async () => {
+            await clearDuressPin();
+            setHasDuressPin(false);
+            setShowDuressPinModal(false);
+            setDuressPinInput('');
+            setDuressPinError(null);
+          },
+        },
+      ],
+    );
+  };
 
   const handleRequestBatteryExemption = async () => {
     const success =
@@ -530,7 +600,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Proximity Hazard Alerts
               </Text>
               <Text style={[styles.settingSub, { color: colors.textMuted }]}>
-                Saved preference (coming soon — alerts not yet active)
+                Show nearby high-severity hazard alert banner on the map
               </Text>
             </View>
             <Switch
@@ -551,7 +621,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Safe Walk Arrival Confirmations
               </Text>
               <Text style={[styles.settingSub, { color: colors.textMuted }]}>
-                Saved preference (coming soon)
+                Show arrival confirmation modal when you complete a Safe Walk
               </Text>
             </View>
             <Switch
@@ -689,6 +759,82 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               >
                 {isGuest ? 'Locked (Guest)' : 'Update ›'}
               </Text>
+            </View>
+          </TouchableOpacity>
+
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+          <TouchableOpacity
+            style={styles.actionItem}
+            onPress={handleOpenDuressPinModal}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Feather
+                    name="lock"
+                    size={14}
+                    color={isGuest ? colors.textMuted : colors.textPrimary}
+                    style={{ marginRight: 8 }}
+                  />
+                  <Text
+                    style={[
+                      styles.actionItemText,
+                      {
+                        color: isGuest ? colors.textMuted : colors.textPrimary,
+                      },
+                    ]}
+                  >
+                    Calculator Duress PIN
+                  </Text>
+                </View>
+                <Text
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: 11,
+                    marginTop: 2,
+                  }}
+                >
+                  4–6 digit silent SOS code stored in encrypted device Keychain
+                  (no default PIN)
+                </Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: isGuest
+                    ? 'rgba(100, 116, 139, 0.15)'
+                    : hasDuressPin
+                      ? 'rgba(16, 185, 129, 0.15)'
+                      : 'rgba(245, 158, 11, 0.15)',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                }}
+              >
+                <Text
+                  style={{
+                    color: isGuest
+                      ? colors.textMuted
+                      : hasDuressPin
+                        ? '#10B981'
+                        : '#F59E0B',
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  {isGuest
+                    ? 'Locked'
+                    : hasDuressPin
+                      ? 'Configured'
+                      : 'Set PIN ›'}
+                </Text>
+              </View>
             </View>
           </TouchableOpacity>
 
@@ -872,6 +1018,181 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         visible={showPasswordModal}
         onClose={() => setShowPasswordModal(false)}
       />
+
+      {/* Calculator Duress PIN Configuration Modal */}
+      <Modal
+        visible={showDuressPinModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDuressPinModal(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.75)',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: colors.backgroundCard,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: colors.border,
+              padding: 22,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 8,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 17,
+                  fontWeight: '800',
+                  color: colors.textPrimary,
+                }}
+              >
+                Calculator Duress PIN
+              </Text>
+              <TouchableOpacity
+                onPress={() => setShowDuressPinModal(false)}
+                style={{ padding: 4 }}
+              >
+                <Feather name="x" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <Text
+              style={{
+                fontSize: 12,
+                color: colors.textSecondary,
+                lineHeight: 18,
+                marginBottom: 14,
+              }}
+            >
+              Set a unique 4–6 digit PIN to trigger silent SOS when you enter it
+              and press "=" in the Calculator decoy. There is no default PIN —
+              it is stored strictly in your device's encrypted Keychain.
+            </Text>
+
+            <TextInput
+              value={duressPinInput}
+              onChangeText={text => {
+                setDuressPinInput(text.replace(/[^0-9]/g, '').slice(0, 6));
+                if (duressPinError) setDuressPinError(null);
+              }}
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={6}
+              placeholder="Enter 4–6 digit PIN"
+              placeholderTextColor={colors.textMuted}
+              style={{
+                backgroundColor: colors.backgroundInput,
+                borderColor: duressPinError ? '#EF4444' : colors.border,
+                borderWidth: 1,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                fontSize: 18,
+                fontWeight: '700',
+                letterSpacing: 4,
+                color: colors.textPrimary,
+                marginBottom: 8,
+              }}
+            />
+
+            {duressPinError && (
+              <Text
+                style={{
+                  color: '#EF4444',
+                  fontSize: 12,
+                  marginBottom: 10,
+                  lineHeight: 16,
+                }}
+              >
+                {duressPinError}
+              </Text>
+            )}
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                }}
+                onPress={() => setShowDuressPinModal(false)}
+              >
+                <Text
+                  style={{
+                    color: colors.textSecondary,
+                    fontSize: 13,
+                    fontWeight: '700',
+                  }}
+                >
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: colors.primary,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                }}
+                onPress={handleSaveDuressPin}
+              >
+                <Text
+                  style={{
+                    color: '#FFFFFF',
+                    fontSize: 13,
+                    fontWeight: '800',
+                  }}
+                >
+                  Save PIN
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {hasDuressPin && (
+              <TouchableOpacity
+                style={{
+                  marginTop: 12,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(239, 68, 68, 0.3)',
+                }}
+                onPress={handleRemoveDuressPin}
+              >
+                <Text
+                  style={{
+                    color: '#EF4444',
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  Remove Configured PIN
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
 
       {/* OEM Battery Optimization Guide Modal */}
       <Modal

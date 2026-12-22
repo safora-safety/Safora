@@ -136,3 +136,19 @@ jobs:
 
       - name: Run Mobile Unit Tests
         run: npm run test --workspace=mobile
+
+  # ── 5. Secret Leak Scan (working tree only) ───────────────────────────────
+  secret-scan:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (shallow)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install and run gitleaks on working tree
+        run: |
+          GITLEAKS_VERSION=8.24.2
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks detect --no-git --source . --redact --verbose --exit-code 1

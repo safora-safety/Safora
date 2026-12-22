@@ -568,7 +568,7 @@ export const DiagnosticsPage: React.FC = () => {
               <div className="flex justify-between">
                 <span className="text-gray-400">Project ID:</span>
                 <span className="text-white truncate max-w-[150px]">
-                  {diagnostics?.firebase?.projectId || 'safora-safety'}
+                  {diagnostics?.firebase?.projectId || 'Unknown'}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -791,7 +791,7 @@ export const DiagnosticsPage: React.FC = () => {
             className="w-full py-2 px-3 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'express' ? 'animate-spin' : ''}`} />
-            <span>{testingService === 'express' ? 'Probing Server...' : 'Probe Express API &amp; Uptime'}</span>
+            <span>{testingService === 'express' ? 'Probing Server...' : 'Probe Express API & Uptime'}</span>
           </button>
         </div>
       </div>

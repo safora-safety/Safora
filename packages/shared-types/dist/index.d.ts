@@ -112,6 +112,26 @@ export interface SafetyScoreResponse {
         nearestHazardMeters?: number;
     };
 }
+export type AbuseFlagStatus = 'open' | 'actioned' | 'dismissed';
+export interface AbuseFlag {
+    id: string | number;
+    flaggedUserId: string | number;
+    flaggedUserName?: string;
+    flaggedUserEmail?: string;
+    flaggedUserRole?: UserRole;
+    flaggedUserIsActive?: boolean;
+    flaggedBy?: string | number | null;
+    flaggedByName?: string;
+    flaggedByEmail?: string;
+    reason: string;
+    evidenceReportIds: (string | number)[];
+    status: AbuseFlagStatus;
+    reviewedBy?: string | number | null;
+    reviewedByName?: string;
+    reviewedAt?: string | null;
+    totalOpenFlagsForUser?: number;
+    createdAt: string;
+}
 export interface ApiResponse<T = unknown> {
     success: boolean;
     message?: string;

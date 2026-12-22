@@ -17,6 +17,8 @@ import sosRoutes from "./routes/sosRoutes";
 import notificationRoutes from "./routes/notificationRoutes";
 import userRoutes from "./routes/userRoutes";
 import internalRoutes from "./routes/internalRoutes";
+import geoRoutes from "./routes/geoRoutes";
+import abuseFlagRoutes from "./routes/abuseFlagRoutes";
 import { errorHandler } from "./middleware/errorHandler";
 import { renderLandingPage } from "./views/landingPage";
 import { AppError } from "./errors/AppError";
@@ -398,6 +400,8 @@ app.use("/api/journeys", journeyRoutes);
 app.use("/api/sos", sosRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/internal", internalRoutes);
+app.use("/api/geo", geoRoutes);
+app.use("/api/abuse-flags", abuseFlagRoutes);
 
 // Centralized Error Handling Middleware (Always registered last)
 app.use(errorHandler);

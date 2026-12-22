@@ -360,6 +360,21 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
         }
       }
 
+      const getSubmitErrorMessage = (err: any): string => {
+        const status = err?.response?.status;
+        const serverMsg = err?.response?.data?.message;
+        if (
+          typeof status === 'number' &&
+          status >= 400 &&
+          status < 500 &&
+          typeof serverMsg === 'string' &&
+          serverMsg.trim().length > 0
+        ) {
+          return serverMsg.trim();
+        }
+        return 'Failed to submit report. Please try again.';
+      };
+
       if (failedCount > 0) {
         setLoading(false);
         const message =
@@ -383,8 +398,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
               setLoading(true);
               try {
                 await finalizeSubmit(trimmedTitle, uploadedUrls);
-              } catch {
-                setFormError('Failed to submit report. Please try again.');
+              } catch (submitErr: any) {
+                setFormError(getSubmitErrorMessage(submitErr));
               } finally {
                 setLoading(false);
               }
@@ -395,8 +410,20 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       }
 
       await finalizeSubmit(trimmedTitle, uploadedUrls);
-    } catch {
-      setFormError('Failed to submit report. Please try again.');
+    } catch (submitErr: any) {
+      const status = submitErr?.response?.status;
+      const serverMsg = submitErr?.response?.data?.message;
+      if (
+        typeof status === 'number' &&
+        status >= 400 &&
+        status < 500 &&
+        typeof serverMsg === 'string' &&
+        serverMsg.trim().length > 0
+      ) {
+        setFormError(serverMsg.trim());
+      } else {
+        setFormError('Failed to submit report. Please try again.');
+      }
     } finally {
       setLoading(false);
     }

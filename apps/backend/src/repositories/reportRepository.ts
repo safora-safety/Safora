@@ -1,5 +1,16 @@
 import { db } from "../config/database";
 import { ReportRow } from "../models/Report";
+import { AppError } from "../errors/AppError";
+
+export type ReportVote = "present" | "cleared";
+
+export interface ConfirmReportResult {
+  report: ReportRow;
+  alreadyConfirmed: boolean;
+  vote: ReportVote;
+  clearedCount: number;
+  autoResolved: boolean;
+}
 
 export interface CreateReportData {
   userId?: string | number | null;
@@ -119,18 +130,103 @@ export class ReportRepository {
     return result.rows[0] || null;
   }
 
-  static async incrementConfirmations(
-    id: string | number,
-  ): Promise<number | null> {
-    const result = await db.query(
-      `UPDATE reports
-       SET confirmations_count = COALESCE(confirmations_count, 0) + 1
-       WHERE id = $1 AND status = 'active'
-       RETURNING confirmations_count;`,
-      [id],
-    );
-    if (result.rows.length === 0) return null;
-    return result.rows[0].confirmations_count;
+  static async confirmReport(
+    reportId: string | number,
+    userId: string | number,
+    vote: ReportVote = "present",
+  ): Promise<ConfirmReportResult | null> {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+
+      const reportRes = await client.query(
+        `SELECT id, user_id, status FROM reports WHERE id = $1 FOR UPDATE;`,
+        [reportId],
+      );
+      if (reportRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+
+      const report = reportRes.rows[0];
+      if (report.status !== "active") {
+        await client.query("ROLLBACK");
+        throw new AppError(
+          `Cannot vote on hazard report with status '${report.status}'`,
+          409,
+        );
+      }
+
+      if (report.user_id != null && String(report.user_id) === String(userId)) {
+        await client.query("ROLLBACK");
+        throw new AppError("You cannot confirm your own hazard report", 403);
+      }
+
+      const existingVoteRes = await client.query(
+        `SELECT vote FROM report_confirmations WHERE report_id = $1 AND user_id = $2;`,
+        [reportId, userId],
+      );
+      const previousVote = existingVoteRes.rows[0]?.vote as
+        ReportVote | undefined;
+      const sameVoteAlreadyRecorded = previousVote === vote;
+
+      await client.query(
+        `INSERT INTO report_confirmations (report_id, user_id, vote)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (report_id, user_id) DO UPDATE SET vote = EXCLUDED.vote;`,
+        [reportId, userId, vote],
+      );
+
+      const countsRes = await client.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE vote = 'present')::int AS present_count,
+           COUNT(*) FILTER (WHERE vote = 'cleared')::int AS cleared_count
+         FROM report_confirmations
+         WHERE report_id = $1;`,
+        [reportId],
+      );
+      const presentCount = Number(countsRes.rows[0]?.present_count ?? 0);
+      const clearedCount = Number(countsRes.rows[0]?.cleared_count ?? 0);
+      const autoResolved = clearedCount >= 2;
+
+      const updatedRes = await client.query(
+        `UPDATE reports
+         SET confirmations_count = GREATEST(
+               $1,
+               confirmations_count + CASE
+                 WHEN $4 = 'present' AND NOT $5 THEN 1
+                 WHEN $4 = 'cleared' AND $6 = 'present' THEN -1
+                 ELSE 0
+               END
+             ),
+             status = CASE WHEN $2 THEN 'resolved' ELSE status END
+         WHERE id = $3
+         RETURNING *;`,
+        [
+          presentCount,
+          autoResolved,
+          reportId,
+          vote,
+          sameVoteAlreadyRecorded,
+          previousVote ?? null,
+        ],
+      );
+
+      await client.query("COMMIT");
+
+      return {
+        report: updatedRes.rows[0],
+        alreadyConfirmed: sameVoteAlreadyRecorded,
+        vote,
+        clearedCount,
+        autoResolved,
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   static async updateStatus(
@@ -138,6 +234,14 @@ export class ReportRepository {
     status: string,
     resolutionNotes?: string,
   ): Promise<boolean> {
+    // When reopening a report to 'active', clear prior 'cleared' votes so the
+    // very next community vote does not immediately auto-resolve it again.
+    if (status === "active") {
+      await db.query(
+        `DELETE FROM report_confirmations WHERE report_id = $1 AND vote = 'cleared';`,
+        [id],
+      );
+    }
     if (resolutionNotes !== undefined) {
       const result = await db.query(
         `UPDATE reports SET status = $1, resolution_notes = $2 WHERE id = $3 RETURNING id;`,

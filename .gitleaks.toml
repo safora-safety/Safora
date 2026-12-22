@@ -1,0 +1,13 @@
+title = "Safora gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist non-secret example templates and CI dummy test secrets"
+paths = [
+  '''apps/backend/\.env\.example$''',
+  '''apps/frontend/\.env\.example$''',
+  '''apps/mobile/\.env\.example$''',
+  '''\.github/workflows/ci\.yml$''',
+]

@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { SosService } from '../../services/sosService';
 import { getCurrentCoordinates } from '../../services/locationService';
 import { AudioRecorderService } from '../../services/audioRecorderService';
+import { getDuressPin } from '../../services/duressPinService';
 import { typography } from '../../theme/typography';
 import Feather from 'react-native-vector-icons/Feather';
 
@@ -25,17 +26,53 @@ interface CalculatorDecoyModalProps {
 export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   visible,
   onClose,
-  duressPin = '9999',
+  duressPin,
 }) => {
   const [display, setDisplay] = useState('0');
   const [prevVal, setPrevVal] = useState<number | null>(null);
   const [operator, setOperator] = useState<string | null>(null);
   const [clearOnNext, setClearOnNext] = useState(false);
+  const [configuredPin, setConfiguredPin] = useState<string | null>(null);
   const cancelledRef = useRef(false);
+  const rawDigitBufferRef = useRef('');
   const duressInFlightRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const retryResolveRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    // Always reset calculator input/state when opening or closing the decoy modal
+    rawDigitBufferRef.current = '';
+    setDisplay('0');
+    setPrevVal(null);
+    setOperator(null);
+    setClearOnNext(false);
+
+    if (!visible) return;
+    if (duressPin !== undefined) {
+      setConfiguredPin(null);
+      return;
+    }
+    // Clear stale cached PIN immediately while loading fresh value from Keychain
+    setConfiguredPin(null);
+    let cancelled = false;
+    getDuressPin()
+      .then(pin => {
+        if (!cancelled) {
+          setConfiguredPin(pin);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setConfiguredPin(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, duressPin]);
+
+  const activeDuressPin = duressPin !== undefined ? duressPin : configuredPin;
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -54,23 +91,31 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   }, []);
 
   const handleNumber = (digit: string) => {
-    if (display === '0' || clearOnNext) {
+    if (clearOnNext) {
+      rawDigitBufferRef.current = digit;
       setDisplay(digit);
       setClearOnNext(false);
     } else {
-      if (display.length < 9) {
+      if (rawDigitBufferRef.current.length < 9) {
+        rawDigitBufferRef.current += digit;
+      }
+      if (display === '0') {
+        setDisplay(digit);
+      } else if (display.length < 9) {
         setDisplay(display + digit);
       }
     }
   };
 
   const handleOperator = (op: string) => {
+    rawDigitBufferRef.current = '';
     setPrevVal(parseFloat(display));
     setOperator(op);
     setClearOnNext(true);
   };
 
   const handleClear = () => {
+    rawDigitBufferRef.current = '';
     setDisplay('0');
     setPrevVal(null);
     setOperator(null);
@@ -109,8 +154,16 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   };
 
   const handleEqual = async () => {
-    // Secret Duress Check!
-    if (display === duressPin) {
+    // Secret Duress Check (only when a custom PIN is configured — no default PIN!)
+    // Use raw digit buffer so leading-zero PINs like "0482" match accurately
+    const enteredPin = rawDigitBufferRef.current;
+    rawDigitBufferRef.current = '';
+    if (
+      activeDuressPin &&
+      activeDuressPin.length >= 4 &&
+      enteredPin === activeDuressPin &&
+      operator === null
+    ) {
       setDisplay('0');
       setPrevVal(null);
       setOperator(null);
@@ -184,6 +237,7 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
         label: '±',
         type: 'function',
         action: () => {
+          rawDigitBufferRef.current = '';
           const num = parseFloat(display);
           if (!Number.isFinite(num) || num === 0) {
             setDisplay('0');
@@ -195,7 +249,10 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
       {
         label: '%',
         type: 'function',
-        action: () => setDisplay(String(parseFloat(display) / 100)),
+        action: () => {
+          rawDigitBufferRef.current = '';
+          setDisplay(String(parseFloat(display) / 100));
+        },
       },
       { label: '÷', type: 'operator', action: () => handleOperator('÷') },
     ],
@@ -223,6 +280,7 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
         label: '.',
         type: 'number',
         action: () => {
+          rawDigitBufferRef.current = '';
           if (!display.includes('.')) setDisplay(display + '.');
         },
       },

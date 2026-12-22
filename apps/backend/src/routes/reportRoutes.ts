@@ -19,6 +19,7 @@ import {
 import {
   createReportSchema,
   moderateReportSchema,
+  confirmReportSchema,
   nearbyReportsQuerySchema,
 } from "../validation/schemas";
 import {
@@ -82,6 +83,7 @@ router.patch(
   "/:id/confirm",
   authMiddleware as any,
   reportConfirmRateLimiter,
+  validateBody(confirmReportSchema),
   confirmReport,
 );
 router.patch(

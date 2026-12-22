@@ -1,7 +1,5 @@
-import Config from 'react-native-config';
+import { API_BASE_URL } from './apiClient';
 
-const MAPTILER_KEY =
-  (Config as any)?.MAPTILER_API_KEY || (Config as any)?.MAPTILER_KEY || '';
 const DEHRADUN_CENTER = { latitude: 30.3165, longitude: 78.0322 };
 const FETCH_TIMEOUT_MS = 8000;
 
@@ -381,7 +379,7 @@ const CAMPUS_PRESET_POIS = [
  * Highly Accurate Local Place Search Engine:
  * 1. Matches instant local campus landmarks with zero latency.
  * 2. Queries OpenStreetMap Photon API with user proximity coordinates (lat/lng bias).
- * 3. Falls back to MapTiler Geocoding API (proximity-ranked without restrictive bbox).
+ * 3. Falls back to backend geocoding proxy (/api/geo/search).
  * 4. Falls back to OpenStreetMap Nominatim.
  * 5. Generates local waypoint fallback so entered destination is never dropped.
  */
@@ -505,56 +503,78 @@ export const searchPlaces = async (
     }
   } catch (err) {
     console.warn(
-      '[RoutingService] Photon search failed, trying MapTiler:',
+      '[RoutingService] Photon search failed, trying backend geo proxy:',
       err,
     );
   }
 
-  // 2. Fallback: MapTiler Geocoding API with Proximity (only if key configured)
-  if (MAPTILER_KEY) {
-    try {
-      let url = `https://api.maptiler.com/geocoding/${encodeURIComponent(
-        trimmed,
-      )}.json?country=in&limit=10&key=${MAPTILER_KEY}`;
+  // 2. Fallback: Backend Geocoding Proxy (/api/geo/search) with Proximity
+  try {
+    let url = `${API_BASE_URL}/geo/search?q=${encodeURIComponent(trimmed)}`;
+    if (proximity) {
+      url += `&lat=${proximity.latitude}&lng=${proximity.longitude}`;
+    }
 
-      if (proximity) {
-        url += `&proximity=${proximity.longitude},${proximity.latitude}`;
-      }
+    const res = await fetchWithTimeout(url, {}, 5000);
+    if (res.ok) {
+      const data = await res.json();
+      const rawList =
+        data?.results || data?.data?.results || data?.features || [];
+      if (Array.isArray(rawList) && rawList.length > 0) {
+        const mapped: PlaceSearchResult[] = rawList
+          .map((item: any, idx: number) => {
+            const lat = Number(
+              item.latitude ??
+                item.lat ??
+                item.center?.[1] ??
+                item.geometry?.coordinates?.[1],
+            );
+            const lng = Number(
+              item.longitude ??
+                item.lng ??
+                item.lon ??
+                item.center?.[0] ??
+                item.geometry?.coordinates?.[0],
+            );
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            const rawPlaceName =
+              item.placeName ||
+              item.place_name ||
+              item.displayName ||
+              item.address ||
+              item.properties?.name ||
+              item.name ||
+              item.text ||
+              trimmed;
+            const name =
+              item.name ||
+              item.text ||
+              item.properties?.name ||
+              String(rawPlaceName).split(',')[0] ||
+              'Location';
 
-      const res = await fetchWithTimeout(url);
-      if (res.ok) {
-        const data = await res.json();
-        if (
-          data.features &&
-          Array.isArray(data.features) &&
-          data.features.length > 0
-        ) {
-          const mapped: PlaceSearchResult[] = data.features
-            .map((f: any) => {
-              const lat = Number(f.center?.[1]);
-              const lng = Number(f.center?.[0]);
-              if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-              let distStr = '';
-              let distanceM = 999999;
-              if (proximity) {
-                distanceM = calculateDistanceMeters(proximity, {
-                  latitude: lat,
-                  longitude: lng,
-                });
-                distStr = formatDistanceBadge(distanceM);
-              }
-
-              return {
-                id: f.id || `${lng}-${lat}`,
-                name: f.text || f.place_name?.split(',')[0] || 'Location',
-                placeName: (f.place_name || f.text) + distStr,
+            let distStr = '';
+            let distanceM = 999999;
+            if (proximity) {
+              distanceM = calculateDistanceMeters(proximity, {
                 latitude: lat,
                 longitude: lng,
-                _dist: distanceM,
-              };
-            })
-            .filter(Boolean) as any[];
+              });
+              distStr = formatDistanceBadge(distanceM);
+            }
 
+            return {
+              id: item.id || `geo-${idx}-${lng}-${lat}`,
+              name,
+              placeName: String(rawPlaceName) + distStr,
+              latitude: lat,
+              longitude: lng,
+              _dist: distanceM,
+            };
+          })
+          .filter(Boolean) as any[];
+
+        if (mapped.length > 0) {
           if (proximity) {
             mapped.sort((a: any, b: any) => (a._dist || 0) - (b._dist || 0));
           }
@@ -573,9 +593,9 @@ export const searchPlaces = async (
           return combined;
         }
       }
-    } catch (err) {
-      console.warn('[RoutingService] MapTiler search fallback failed:', err);
     }
+  } catch (err) {
+    console.warn('[RoutingService] Backend geo search fallback failed:', err);
   }
 
   // 3. Fallback: OpenStreetMap Nominatim

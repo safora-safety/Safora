@@ -269,3 +269,19 @@ export const benchmarkRateLimiter = createRateLimiter({
   keyGenerator: userOrIpKeyGenerator,
   message: "Benchmark recently executed. Please wait before running again.",
 });
+
+// 60 reverse-geocoding requests per minute (per user ID, or per IP when guest)
+export const geoReverseRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many reverse geocoding requests. Please try again shortly.",
+});
+
+// 30 geocoding search requests per minute (per user ID, or per IP when guest)
+export const geoSearchRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many location search requests. Please try again shortly.",
+});

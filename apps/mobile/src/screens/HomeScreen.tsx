@@ -1075,7 +1075,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 style={[styles.escapeSubtitle, { color: colors.textSecondary }]}
               >
                 Fake phone calls to excuse yourself, or a stealth calculator
-                decoy with secret duress PIN 9999.
+                decoy with your custom duress PIN from Settings.
               </Text>
             </View>
           </View>
@@ -1332,7 +1332,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       <CalculatorDecoyModal
         visible={showDecoyCalculator}
         onClose={() => setShowDecoyCalculator(false)}
-        duressPin="9999"
       />
 
       {/* 5-Second Emergency SOS Grace-Period Abort Overlay */}

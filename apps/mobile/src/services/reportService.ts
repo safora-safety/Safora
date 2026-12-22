@@ -342,34 +342,73 @@ export class ReportService {
   }
 
   /**
-   * Upvote / Confirm an existing hazard
+   * Upvote / Confirm or vote cleared on an existing hazard
    */
   static async confirm(
     reportId: string | number,
-  ): Promise<{ confirmationsCount: number }> {
-    const res = await apiClient.patch<
-      ApiResponse<{
-        confirmationsCount: number;
-        confirmations_count?: number;
-      }> & {
-        confirmationsCount?: number;
-        confirmations_count?: number;
+    vote: 'present' | 'cleared' = 'present',
+  ): Promise<{
+    confirmationsCount: number;
+    alreadyConfirmed: boolean;
+    vote: 'present' | 'cleared';
+    clearedCount: number;
+    autoResolved: boolean;
+  }> {
+    try {
+      const res = await apiClient.patch<
+        ApiResponse<{
+          confirmationsCount: number;
+          confirmations_count?: number;
+          alreadyConfirmed?: boolean;
+          vote?: 'present' | 'cleared';
+          clearedCount?: number;
+          autoResolved?: boolean;
+        }> & {
+          confirmationsCount?: number;
+          confirmations_count?: number;
+          alreadyConfirmed?: boolean;
+          vote?: 'present' | 'cleared';
+          clearedCount?: number;
+          autoResolved?: boolean;
+        }
+      >(`/reports/${reportId}/confirm`, { vote });
+      const payload: any = res.data;
+      const count =
+        payload?.confirmationsCount ??
+        payload?.confirmations_count ??
+        payload?.data?.confirmationsCount ??
+        payload?.data?.confirmations_count;
+      if (
+        count === undefined ||
+        count === null ||
+        !Number.isFinite(Number(count))
+      ) {
+        throw new Error('Invalid confirmation response from server');
       }
-    >(`/reports/${reportId}/confirm`);
-    const payload: any = res.data;
-    const count =
-      payload?.confirmationsCount ??
-      payload?.confirmations_count ??
-      payload?.data?.confirmationsCount ??
-      payload?.data?.confirmations_count;
-    if (
-      count === undefined ||
-      count === null ||
-      !Number.isFinite(Number(count))
-    ) {
-      throw new Error('Invalid confirmation response from server');
+      return {
+        confirmationsCount: Number(count),
+        alreadyConfirmed: Boolean(
+          payload?.alreadyConfirmed ?? payload?.data?.alreadyConfirmed,
+        ),
+        vote: (payload?.vote ?? payload?.data?.vote ?? vote) as
+          'present' | 'cleared',
+        clearedCount: Number(
+          payload?.clearedCount ?? payload?.data?.clearedCount ?? 0,
+        ),
+        autoResolved: Boolean(
+          payload?.autoResolved ?? payload?.data?.autoResolved,
+        ),
+      };
+    } catch (err: any) {
+      const serverMessage = err?.response?.data?.message;
+      if (
+        typeof serverMessage === 'string' &&
+        serverMessage.trim().length > 0
+      ) {
+        throw new Error(serverMessage.trim());
+      }
+      throw err;
     }
-    return { confirmationsCount: Number(count) };
   }
 
   /**

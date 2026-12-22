@@ -818,7 +818,18 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     }
     deviationSnoozedUntilRef.current = 0;
     stopSession();
-    setShowArrivalModal(true);
+    let showArrivalPref = true;
+    try {
+      const pref = await AsyncStorage.getItem(
+        '@safora_pref_reached_notification',
+      );
+      if (pref === 'false') {
+        showArrivalPref = false;
+      }
+    } catch {}
+    if (showArrivalPref) {
+      setShowArrivalModal(true);
+    }
     if (serverSyncFailed) {
       Alert.alert(
         'Sync Notice',

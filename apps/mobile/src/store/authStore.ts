@@ -12,6 +12,7 @@ import { SirenService } from '../services/sirenService';
 import { AudioRecorderService } from '../services/audioRecorderService';
 import { guardianSosService } from '../services/guardianSosService';
 import { apiClient } from '../services/apiClient';
+import { clearDuressPin } from '../services/duressPinService';
 
 export type UserProfile = User;
 
@@ -96,6 +97,7 @@ const SESSION_DATA_KEYS = [
 async function clearUserSessionData(options?: {
   unregisterFcm?: boolean;
   preservePendingReports?: boolean;
+  preserveDuressPin?: boolean;
 }): Promise<void> {
   if (options?.unregisterFcm) {
     try {
@@ -140,6 +142,11 @@ async function clearUserSessionData(options?: {
   try {
     useJourneyStore.getState().stopSession();
   } catch {}
+  if (!options?.preserveDuressPin) {
+    try {
+      await clearDuressPin();
+    } catch {}
+  }
   try {
     const keysToRemove = options?.preservePendingReports
       ? SESSION_DATA_KEYS.filter(
@@ -639,7 +646,10 @@ setUnauthorizedHandler(() => {
     return;
   }
 
-  clearUserSessionData({ preservePendingReports: true }).catch(() => {});
+  clearUserSessionData({
+    preservePendingReports: true,
+    preserveDuressPin: true,
+  }).catch(() => {});
   Promise.all([
     AsyncStorage.removeItem(STORAGE_KEYS.USER),
     AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),

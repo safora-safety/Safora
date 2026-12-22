@@ -211,13 +211,31 @@ export class ReportService {
     };
   }
 
-  static async confirmReport(reportId: string | number): Promise<number> {
-    const newCount = await ReportRepository.incrementConfirmations(reportId);
-    if (newCount === null) {
+  static async confirmReport(
+    reportId: string | number,
+    userId: string | number,
+    vote: "present" | "cleared" = "present",
+  ): Promise<{
+    confirmationsCount: number;
+    alreadyConfirmed: boolean;
+    vote: "present" | "cleared";
+    clearedCount: number;
+    autoResolved: boolean;
+    report: HazardReport;
+  }> {
+    const result = await ReportRepository.confirmReport(reportId, userId, vote);
+    if (!result) {
       throw new AppError("Hazard report not found", 404);
     }
     MemoryCache.invalidatePattern("reports_");
-    return newCount;
+    return {
+      confirmationsCount: Number(result.report.confirmations_count || 0),
+      alreadyConfirmed: result.alreadyConfirmed,
+      vote: result.vote,
+      clearedCount: result.clearedCount,
+      autoResolved: result.autoResolved,
+      report: ReportModel.fromRow(result.report),
+    };
   }
 
   static async moderateReport(
