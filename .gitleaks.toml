@@ -4,10 +4,14 @@ title = "Safora gitleaks configuration"
 useDefault = true
 
 [allowlist]
-description = "Allowlist non-secret example templates and CI dummy test secrets"
+description = "Allowlist non-secret example templates, CI dummy test secrets, dummy Gradle Maps placeholder, and generated Android JS bundle"
 paths = [
   '''apps/backend/\.env\.example$''',
   '''apps/frontend/\.env\.example$''',
   '''apps/mobile/\.env\.example$''',
   '''\.github/workflows/ci\.yml$''',
+  '''apps/mobile/android/app/src/main/assets/index\.android\.bundle$''',
+]
+regexes = [
+  '''AIzaSyDummyKeyForOpenSourceTileLayer000''',
 ]
