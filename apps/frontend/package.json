@@ -14,7 +14,7 @@
     "axios": "^1.7.9",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
-    "react": "19.2.3",
+    "react": "19.3.1",
     "react-dom": "19.2.3",
     "react-leaflet": "^4.2.1",
     "react-router-dom": "^7.18.4",
