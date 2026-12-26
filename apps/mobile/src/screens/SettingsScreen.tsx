@@ -41,14 +41,11 @@ import {
 } from '../services/batteryOptimizationService';
 import {
   getFlavorInfo,
-  hasSmsPermission,
   isGuardModeRunning,
   isVolumeTriggerEnabled,
   NativeFlavorInfo,
   openAccessibilitySettings,
-  requestSmsPermission,
   setShakeEnabled as setNativeShakeEnabled,
-  setSmsSubscriptionId,
   startGuardMode,
   stopGuardMode,
 } from '../services/nativeTriggersService';
@@ -108,9 +105,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [guardModeEnabled, setGuardModeEnabled] = useState(false);
   const [shakeTriggerEnabled, setShakeTriggerEnabled] = useState(false);
   const [volumeTriggerEnabled, setVolumeTriggerEnabled] = useState(false);
-  const [smsPermissionGranted, setSmsPermissionGranted] = useState(false);
   const [appLanguage, setAppLanguage] = useState<AppLanguage>('en');
-  const [smsSubId, setSmsSubId] = useState<number>(-1);
   const [showVisibilityModal, setShowVisibilityModal] = useState(false);
   const [visibilityLoading, setVisibilityLoading] = useState(false);
   const [visibilityData, setVisibilityData] = useState<any | null>(null);
@@ -167,11 +162,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         if (info.volumeTriggerSupported) {
           isVolumeTriggerEnabled().then(v => {
             if (!cancelled) setVolumeTriggerEnabled(v);
-          });
-        }
-        if (info.smsSupported) {
-          hasSmsPermission().then(v => {
-            if (!cancelled) setSmsPermissionGranted(v);
           });
         }
       });
@@ -341,9 +331,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       AsyncStorage.getItem('@safora_pref_reached_notification'),
       AsyncStorage.getItem('@safora_pref_shake_trigger'),
       AsyncStorage.getItem('@safora_pref_language'),
-      AsyncStorage.getItem('@safora_pref_sms_sub_id'),
     ])
-      .then(([sos, haptic, siren, gps, hazards, reached, shake, lang, subId]) => {
+      .then(([sos, haptic, siren, gps, hazards, reached, shake, lang]) => {
         if (sos !== null) setSosCountdown(sos === 'true');
         if (haptic !== null) setHapticSos(haptic === 'true');
         if (siren !== null) setLoudSiren(siren === 'true');
@@ -352,9 +341,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         if (reached !== null) setReachedNotification(reached === 'true');
         if (shake !== null) setShakeTriggerEnabled(shake === 'true');
         if (lang === 'hi' || lang === 'en') setAppLanguage(lang);
-        if (subId !== null && !Number.isNaN(Number(subId))) {
-          setSmsSubId(Number(subId));
-        }
       })
       .catch(() => {});
   }, []);
@@ -450,25 +436,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     }
   };
 
-  const handleManageSmsPermission = async () => {
-    if (smsPermissionGranted) {
-      Linking.openSettings();
-      return;
-    }
-    const granted = await requestSmsPermission();
-    setSmsPermissionGranted(granted);
-    if (!granted) {
-      Alert.alert(
-        'SMS Permission Not Granted',
-        'Without SEND_SMS permission, lock-screen triggers can only send alerts over internet. You can enable SMS anytime in app settings.',
-        [
-          { text: 'Not Now', style: 'cancel' },
-          { text: 'Open Settings', onPress: () => Linking.openSettings() },
-        ],
-      );
-    }
-  };
-
   const handleConfigureVolumeTrigger = () => {
     Alert.alert(
       'Accessibility Service Disclosure',
@@ -492,14 +459,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const handleSelectLanguage = (lang: AppLanguage) => {
     setAppLanguage(lang);
     setContextLanguage(lang).catch(() => {});
-  };
-
-  const handleSelectSmsSim = async (subId: number) => {
-    setSmsSubId(subId);
-    AsyncStorage.setItem('@safora_pref_sms_sub_id', String(subId)).catch(
-      () => {},
-    );
-    await setSmsSubscriptionId(subId);
   };
 
   const handleOpenVisibility = async () => {
@@ -975,103 +934,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <View
                 style={[styles.divider, { backgroundColor: colors.border }]}
               />
-
-              {flavorInfo.smsSupported && (
-                <>
-                  <TouchableOpacity
-                    style={styles.actionItem}
-                    onPress={handleManageSmsPermission}
-                  >
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <View style={{ flex: 1, paddingRight: 10 }}>
-                        <Text
-                          style={[
-                            styles.settingLabel,
-                            { color: colors.textPrimary },
-                          ]}
-                        >
-                          Direct Emergency SMS
-                        </Text>
-                        <Text
-                          style={[
-                            styles.settingSub,
-                            { color: colors.textMuted },
-                          ]}
-                        >
-                          Sends offline SOS SMS via your SIM when internet is
-                          down
-                        </Text>
-                      </View>
-                      <Text
-                        style={{
-                          color: smsPermissionGranted ? '#10B981' : '#F59E0B',
-                          fontSize: 12,
-                          fontWeight: '700',
-                        }}
-                      >
-                        {smsPermissionGranted ? 'Allowed' : 'Enable ›'}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                  <View
-                    style={[styles.divider, { backgroundColor: colors.border }]}
-                  />
-                  {/* APK-only Dual-SIM Subscription Selector */}
-                  <View style={styles.actionItem}>
-                    <Text
-                      style={[
-                        styles.settingLabel,
-                        { color: colors.textPrimary },
-                      ]}
-                    >
-                      Emergency SMS SIM Selection
-                    </Text>
-                    <Text
-                      style={[
-                        styles.settingSub,
-                        { color: colors.textMuted, marginBottom: 8 },
-                      ]}
-                    >
-                      Uses your Android default SMS SIM (no phone-state
-                      permission required). Standard carrier SMS charges may
-                      apply for offline emergency texts.
-                    </Text>
-                    <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <TouchableOpacity
-                        style={{
-                          flex: 1,
-                          paddingVertical: 7,
-                          borderRadius: 10,
-                          borderWidth: 1,
-                          alignItems: 'center',
-                          backgroundColor: colors.primary,
-                          borderColor: colors.primaryLight,
-                        }}
-                        onPress={() => handleSelectSmsSim(-1)}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            fontWeight: '700',
-                            color: '#FFFFFF',
-                          }}
-                        >
-                          System Default SMS SIM{smsSubId === -1 ? ' ✓' : ''}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                  <View
-                    style={[styles.divider, { backgroundColor: colors.border }]}
-                  />
-                </>
-              )}
 
               {flavorInfo.volumeTriggerSupported ? (
                 <TouchableOpacity

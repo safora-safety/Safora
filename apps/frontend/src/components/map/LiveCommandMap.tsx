@@ -78,14 +78,15 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
 
   const tileConfigs: Record<
     'matrix' | 'tactical' | 'satellite' | 'osm',
-    { url: string; attribution: string; className?: string; label: string; maxZoom?: number }
+    { url: string; attribution: string; className?: string; label: string; maxZoom?: number; subdomains?: string }
   > = {
     matrix: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      attribution: '&copy; Esri, DeLorme, NAVTEQ | SAFORA Operations',
+      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> | SAFORA Operations',
       className: '',
       label: 'Dark Canvas',
-      maxZoom: 16,
+      maxZoom: 20,
+      subdomains: 'abcd',
     },
     tactical: {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
@@ -145,6 +146,7 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
           url={tileConfigs[tileMode].url}
           className={tileConfigs[tileMode].className}
           maxZoom={tileConfigs[tileMode].maxZoom}
+          subdomains={tileConfigs[tileMode].subdomains || 'abc'}
           minZoom={3}
           noWrap={true}
           bounds={[[-85, -180], [85, 180]]}

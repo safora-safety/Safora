@@ -1,4 +1,4 @@
-import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { API_BASE_URL } from './apiClient';
 import { SosService } from './sosService';
 
@@ -176,32 +176,11 @@ export async function setSmsSubscriptionId(subId: number): Promise<boolean> {
 }
 
 export async function hasSmsPermission(): Promise<boolean> {
-  if (Platform.OS !== 'android') return false;
-  try {
-    return await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.SEND_SMS);
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 export async function requestSmsPermission(): Promise<boolean> {
-  if (Platform.OS !== 'android') return false;
-  try {
-    const result = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.SEND_SMS,
-      {
-        title: 'Emergency SMS Permission',
-        message:
-          'Safora uses your SIM to send emergency SOS text messages with your location to your guardians when you have no internet.',
-        buttonPositive: 'Allow',
-        buttonNegative: 'Not Now',
-      },
-    );
-    return result === PermissionsAndroid.RESULTS.GRANTED;
-  } catch (err) {
-    console.warn('[NativeTriggers] requestSmsPermission failed:', err);
-    return false;
-  }
+  return false;
 }
 
 export interface NativeSmsResult {
@@ -212,24 +191,11 @@ export interface NativeSmsResult {
 }
 
 export async function sendEmergencySms(
-  message: string,
-  contacts: NativeSosContact[],
-  subscriptionId = -1,
+  _message: string,
+  _contacts: NativeSosContact[],
+  _subscriptionId = -1,
 ): Promise<NativeSmsResult[]> {
-  const mod = getNativeModule();
-  if (!mod?.sendEmergencySms || contacts.length === 0) return [];
-  try {
-    const raw = await mod.sendEmergencySms(
-      message,
-      JSON.stringify(contacts),
-      subscriptionId,
-    );
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (err) {
-    console.warn('[NativeTriggers] sendEmergencySms failed:', err);
-    return [];
-  }
+  return [];
 }
 
 export async function startGuardMode(shakeEnabled: boolean): Promise<boolean> {

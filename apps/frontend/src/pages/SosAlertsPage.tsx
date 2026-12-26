@@ -1232,16 +1232,16 @@ export const SosAlertsPage: React.FC = () => {
                   </form>
 
                   {/* False Alarm & Evidence Packet */}
-                  <div className="pt-2 border-t border-white/5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                    <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <div className="pt-3 border-t border-white/5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                       <input
                         type="text"
                         maxLength={500}
                         disabled={selectedAlert.isFalseAlarm || opsSubmitting === 'false_alarm'}
                         value={falseAlarmReason}
                         onChange={(e) => setFalseAlarmReason(e.target.value)}
-                        placeholder="Optional reason for false alarm..."
-                        className="flex-1 px-3 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-xs text-white outline-none disabled:opacity-40"
+                        placeholder="Optional reason for false alarm (min 3 chars)..."
+                        className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-xs text-white outline-none disabled:opacity-40"
                       />
                       <button
                         type="button"
@@ -1260,8 +1260,8 @@ export const SosAlertsPage: React.FC = () => {
                       </button>
                     </div>
 
-                    <div className="flex flex-col items-start sm:items-end gap-1">
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleDownloadEvidence('json')}

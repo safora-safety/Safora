@@ -264,7 +264,8 @@ object NativeSosSender {
     }
 
     /**
-     * Called by APK-only SmsSentReceiver once carrier confirms/rejects/delivers an SMS.
+     * Legacy helper retained for backward compatibility; no longer invoked since
+     * on-device SEND_SMS / SmsSentReceiver were removed.
      */
     fun reportSmsOutcomeAsync(
         context: Context,
