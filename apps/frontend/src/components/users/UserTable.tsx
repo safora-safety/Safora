@@ -2,16 +2,29 @@ import React from 'react';
 import { User, UserRole } from '@safora/shared-types';
 import { Badge, BadgeVariant } from '../common/Badge';
 import { Pagination } from '../common/Pagination';
-import { RefreshCw, Eye, Shield, UserX, UserCheck, Check, AlertTriangle } from 'lucide-react';
+import { UserAvatar } from '../common/UserAvatar';
+import { RefreshCw, Eye, Shield, UserX, UserCheck, Check, AlertTriangle, Flag, Clock } from 'lucide-react';
+
+type DirectoryUser = User & {
+  avatarUrl?: string | null;
+  avatar_url?: string | null;
+  deletionStatus?: string | null;
+  deletion_status?: string | null;
+  deletionScheduledFor?: string | null;
+  deletion_scheduled_for?: string | null;
+};
 
 interface UserTableProps {
-  users: User[];
+  users: DirectoryUser[];
   isLoading: boolean;
   actionLoadingId: string | number | null;
   canManageUsers?: boolean;
+  canFlagUsers?: boolean;
+  currentUserId?: string | number;
   onViewUser: (user: User) => void;
   onOpenRoleModal: (user: User) => void;
   onToggleStatus: (user: User) => void;
+  onFlagUser?: (user: User) => void;
   getRoleBadgeVariant: (role?: UserRole) => BadgeVariant;
   currentPage: number;
   totalPages: number;
@@ -26,9 +39,12 @@ export const UserTable: React.FC<UserTableProps> = ({
   isLoading,
   actionLoadingId,
   canManageUsers = false,
+  canFlagUsers = false,
+  currentUserId,
   onViewUser,
   onOpenRoleModal,
   onToggleStatus,
+  onFlagUser,
   getRoleBadgeVariant,
   currentPage,
   totalPages,
@@ -69,6 +85,10 @@ export const UserTable: React.FC<UserTableProps> = ({
               users.map((user) => {
                 const isActive = user.isActive ?? true;
                 const isBusy = actionLoadingId === user.id;
+                const avatarUrl = user.avatarUrl ?? user.avatar_url ?? null;
+                const deletionStatus = user.deletionStatus ?? user.deletion_status ?? null;
+                const deletionScheduledFor = user.deletionScheduledFor ?? user.deletion_scheduled_for ?? null;
+                const isDeletionPending = deletionStatus === 'pending_review';
 
                 return (
                   <tr
@@ -78,14 +98,12 @@ export const UserTable: React.FC<UserTableProps> = ({
                     {/* Name & Email */}
                     <td className="py-4 px-6">
                       <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center font-bold text-xs uppercase shrink-0">
-                          {user.name ? user.name.substring(0, 2) : 'US'}
-                        </div>
-                        <div>
-                          <span className="font-bold text-white block group-hover:text-indigo-300 transition-colors">
+                        <UserAvatar name={user.name} avatarUrl={avatarUrl} size="sm" />
+                        <div className="min-w-0">
+                          <span className="font-bold text-white block group-hover:text-indigo-300 transition-colors truncate">
                             {user.name}
                           </span>
-                          <span className="text-[11px] font-mono text-gray-400 block">
+                          <span className="text-[11px] font-mono text-gray-400 block truncate">
                             {user.email}
                           </span>
                         </div>
@@ -107,9 +125,26 @@ export const UserTable: React.FC<UserTableProps> = ({
                     {/* Status */}
                     <td className="py-4 px-6">
                       <div className="flex flex-col gap-1 items-start">
-                        <Badge variant={isActive ? 'success' : 'danger'} size="sm">
-                          {isActive ? 'ACTIVE' : 'SUSPENDED'}
-                        </Badge>
+                        <div className="flex items-center flex-wrap gap-1.5">
+                          <Badge variant={isActive ? 'success' : 'danger'} size="sm">
+                            {isActive ? 'ACTIVE' : 'SUSPENDED'}
+                          </Badge>
+                          {isDeletionPending && (
+                            <Badge variant="warning" size="sm">
+                              <Clock className="w-3 h-3" />
+                              <span>Deletion Pending</span>
+                            </Badge>
+                          )}
+                        </div>
+                        {isDeletionPending && deletionScheduledFor && (
+                          <span className="text-[10px] font-mono text-amber-300/90">
+                            Scheduled: {new Date(deletionScheduledFor).toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}
+                          </span>
+                        )}
                         {user.termsAcceptedAt || user.terms_accepted_at ? (
                           <span className="text-[10px] font-mono font-bold text-emerald-400 flex items-center gap-1">
                             <Check className="w-3 h-3 inline text-emerald-400" />
@@ -146,6 +181,22 @@ export const UserTable: React.FC<UserTableProps> = ({
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+
+                        {/* Flag Account (Moderators & Admins, cannot flag self) */}
+                        {canFlagUsers &&
+                          onFlagUser &&
+                          String(user.id) !== String(currentUserId) && (
+                            <button
+                              onClick={() => onFlagUser(user)}
+                              title="Flag Account for Admin Review"
+                              aria-label={`Flag ${user.name}`}
+                              disabled={isBusy}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-amber-400 hover:text-amber-300 hover:bg-amber-950/60 border border-transparent hover:border-amber-500/30 transition-colors text-[11px] font-semibold disabled:opacity-40"
+                            >
+                              <Flag className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">Flag</span>
+                            </button>
+                          )}
 
                         {canManageUsers && (
                           <>

@@ -1,6 +1,6 @@
 # Testing and Beta Plan – Version 2
 
-> This is the **V2** testing plan: full device-brand coverage, all scenario tests, CI gates and a closed beta of 5 to 8 people before any public release. V1 used a lighter, solo checklist; see [`../v1/testing-and-submission.md`](../v1/testing-and-submission.md). "Beta" here means a limited real-world trial before wide release.
+> **Status: Active (V2 Phases 0–8 implemented, version `2.0.0`).** Automated coverage stands at 30+ suites / 251+ passing tests (prior to the final completion sprint). CI runs without `--passWithNoTests`, executes `gitleaks`, runs an informational `npm audit --omit=dev --audit-level=high` check, and `.github/dependabot.yml` tracks weekly `npm` and `github-actions` updates. This document defines the remaining real-device matrix, scenario drills, and closed-beta plan.
 >
 > Tests are designed around **failure**: a dead phone, no signal, a killed app, the wrong guardian, a leaked link. Targets marked *(proposed)* are starting points to confirm in the beta. 🔬 marks items that need confirmation.
 
@@ -103,17 +103,17 @@
 
 ## 4. Automated Tests and CI Gates (ENG-3, ENG-4)
 
-V1 already provides 15 suites with 104 tests and a CI pipeline (see [`../v1/testing-and-submission.md`](../v1/testing-and-submission.md)). V2 adds:
+V2 currently ships **30+ automated suites and 251+ passing tests** (prior to the final completion sprint), plus the following CI gates (`.github/workflows/ci.yml`):
 
 | Layer | Add | Gate |
 |---|---|---|
-| Unit | Decay per category, watchdog rules with a fake clock, OTP hashing and expiry, guardian status transitions, DTO redaction | Backend coverage at or above 60 % *(proposed)* |
+| Unit | Decay per category, watchdog rules with a fake clock, OTP hashing and expiry, guardian status transitions, DTO redaction | Implemented; no `--passWithNoTests` |
 | Integration | PostGIS in a container: `ST_DWithin`, clusters, corridor, confirmation uniqueness, breadcrumb inserts; run against the migrations | Must pass |
 | API contract | Response-shape snapshots (no identity fields; fixed tracking JSON fields) | Must pass |
 | Mobile | Component tests for the SOS countdown and offline queue; Maestro flows for "SOS from home" and "Safe Walk start and complete" on an emulator | Nightly, not per push |
-| Security | gitleaks, CodeQL, `npm audit --omit=dev`, Dependabot | Must pass |
-| Build | Android build in CI; no `--passWithNoTests` | Must pass |
-| Migrations | Apply all migrations on an empty database and on a snapshot | Must pass |
+| Security | gitleaks (blocking), `npm audit --omit=dev --audit-level=high` (informational), Dependabot (weekly) | Active |
+| Build | Typecheck & bundle builds for shared-types, backend, frontend, mobile; signed `apk`/`play` Gradle flavors | Active |
+| Migrations | Apply `scripts/migrate.ts` (`001`–`009`) on an empty database and on a snapshot | Must pass |
 
 A **simulation harness** (backend) starts a fake journey, feeds GPS points from a file, then stops sending or goes off route, and asserts which alerts were created and when. It is the automated form of W1 to W8.
 

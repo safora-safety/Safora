@@ -1,19 +1,48 @@
 import { create } from 'zustand';
-import { Alert, NativeModules, Platform } from 'react-native';
+import { Alert, AppState, NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { User } from '@safora/shared-types';
 import { AuthService } from '../services/authService';
 import { GoogleSignInService } from '../services/googleSignInService';
 import { notificationService } from '../services/notificationService';
 import { connectSocket, disconnectSocket } from '../services/socketService';
-import { setUnauthorizedHandler } from '../services/apiClient';
+import {
+  apiClient,
+  bumpAuthSessionGeneration,
+  refreshAccessTokenSingleFlight,
+  setTokenRefreshedHandler,
+  setUnauthorizedHandler,
+} from '../services/apiClient';
+import {
+  clearAuthTokens,
+  getAccessToken,
+  getJwtExpiryMs,
+  getRefreshToken,
+  setAuthTokens,
+} from '../services/tokenService';
 import { useJourneyStore } from './journeyStore';
 import { SirenService } from '../services/sirenService';
 import { AudioRecorderService } from '../services/audioRecorderService';
 import { guardianSosService } from '../services/guardianSosService';
-import { apiClient } from '../services/apiClient';
+import { clearDuressPin } from '../services/duressPinService';
+import { clearDuressCodeword } from '../services/duressCodewordService';
+import { ChatService } from '../services/chatService';
+import {
+  clearNativeSosConfig,
+  stopGuardMode,
+  syncContactsToNativeStore,
+  syncNativeSosConfig,
+} from '../services/nativeTriggersService';
 
-export type UserProfile = User;
+export type UserProfile = User & {
+  deletionStatus?: 'pending_review' | 'none' | string | null;
+  deletion_status?: string | null;
+  deletionScheduledFor?: string | null;
+  deletion_scheduled_for?: string | null;
+  deletionRequestedAt?: string | null;
+  deletion_requested_at?: string | null;
+  avatar_url?: string | null;
+};
 
 export interface SavedProfile {
   id: string | number;
@@ -25,7 +54,7 @@ export interface SavedProfile {
 }
 
 interface AuthState {
-  user: User | null;
+  user: UserProfile | null;
   token: string | null;
   isAuthenticated: boolean;
   isGuest: boolean;
@@ -38,7 +67,8 @@ interface AuthState {
 
   // Actions
   hydrateAuth: () => Promise<void>;
-  setToken: (token: string) => Promise<void>;
+  setToken: (token: string, refreshToken?: string) => Promise<void>;
+  setUser: (user: UserProfile) => Promise<void>;
   completeOnboarding: () => Promise<void>;
   enterAsGuest: () => Promise<void>;
   login: (email: string, pass: string) => Promise<boolean>;
@@ -49,21 +79,77 @@ interface AuthState {
     phone: string,
     pass: string,
   ) => Promise<boolean>;
-  logout: () => Promise<void>;
-  updateProfile: (data: Partial<User>) => Promise<boolean>;
+  logout: (options?: { removeCurrentProfile?: boolean }) => Promise<void>;
+  updateProfile: (data: Partial<UserProfile>) => Promise<boolean>;
   removeSavedProfile: (id: string | number) => Promise<void>;
   clearError: () => void;
 }
 
 const STORAGE_KEYS = {
   USER: '@safora_user',
-  TOKEN: '@safora_token',
   IS_GUEST: '@safora_is_guest',
   ONBOARDING_SEEN: '@safora_onboarding_seen',
   SAVED_PROFILES: '@safora_saved_profiles',
 };
 
-function normalizeUser(u: User): User {
+let proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let appStateSubscription: { remove: () => void } | null = null;
+
+function ensureAppStateRefreshListener(): void {
+  if (appStateSubscription) return;
+  appStateSubscription = AppState.addEventListener('change', nextState => {
+    if (nextState !== 'active') return;
+    const state = useAuthStore.getState();
+    if (!state.isAuthenticated || state.isGuest || !state.token) return;
+    const expMs = getJwtExpiryMs(state.token);
+    if (expMs && expMs - Date.now() < 2 * 60 * 1000) {
+      refreshAccessTokenSingleFlight().catch(() => {});
+    }
+  });
+}
+
+function clearProactiveRefreshTimer(): void {
+  if (proactiveRefreshTimer) {
+    clearTimeout(proactiveRefreshTimer);
+    proactiveRefreshTimer = null;
+  }
+}
+
+function scheduleProactiveRefresh(accessToken: string | null): void {
+  clearProactiveRefreshTimer();
+  if (!accessToken || accessToken === 'guest-session-token') return;
+  ensureAppStateRefreshListener();
+  const expMs = getJwtExpiryMs(accessToken);
+  if (!expMs) return;
+  // Refresh ~2 minutes before expiry (min 30s delay to avoid spin loops)
+  const delayMs = Math.max(30_000, expMs - Date.now() - 2 * 60 * 1000);
+  proactiveRefreshTimer = setTimeout(() => {
+    const state = useAuthStore.getState();
+    if (!state.isAuthenticated || state.isGuest) return;
+    refreshAccessTokenSingleFlight()
+      .then(res => {
+        if (res.status === 'transient' && useAuthStore.getState().isAuthenticated) {
+          scheduleProactiveRefresh(useAuthStore.getState().token);
+        }
+      })
+      .catch(() => {});
+  }, delayMs);
+}
+
+function pushTokenToNativeService(token: string, userName?: string | null): void {
+  if (Platform.OS === 'android' && token && token !== 'guest-session-token') {
+    try {
+      NativeModules.SafeWalkService?.updateAuthToken?.(token)?.catch?.(
+        () => {},
+      );
+    } catch {}
+    const resolvedName = userName ?? useAuthStore.getState().user?.name ?? null;
+    syncNativeSosConfig({ token, userName: resolvedName }).catch(() => {});
+    syncContactsToNativeStore({ token, userName: resolvedName }).catch(() => {});
+  }
+}
+
+function normalizeUser(u: UserProfile): UserProfile {
   const termsAt =
     u.termsAcceptedAt ||
     u.terms_accepted_at ||
@@ -75,13 +161,63 @@ function normalizeUser(u: User): User {
       : u.age_notice_ack !== undefined
         ? Boolean(u.age_notice_ack)
         : undefined;
+  const age18 =
+    u.ageConfirmed18Plus !== undefined
+      ? Boolean(u.ageConfirmed18Plus)
+      : u.age_confirmed_18_plus !== undefined
+        ? Boolean(u.age_confirmed_18_plus)
+        : undefined;
+  const ageConfirmedAt =
+    u.ageConfirmedAt || u.age_confirmed_at || undefined;
+  const consents =
+    u.consents && typeof u.consents === 'object' ? u.consents : undefined;
+  const avatarUrl =
+    u.avatarUrl !== undefined
+      ? u.avatarUrl || undefined
+      : u.avatar_url || undefined;
+  const rawDeletionStatus =
+    u.deletionStatus !== undefined
+      ? u.deletionStatus
+      : u.deletion_status !== undefined
+        ? u.deletion_status
+        : undefined;
+  const deletionStatus: 'none' | 'pending_review' | 'cancelled' | undefined =
+    rawDeletionStatus === 'none' ||
+    rawDeletionStatus === 'pending_review' ||
+    rawDeletionStatus === 'cancelled'
+      ? rawDeletionStatus
+      : undefined;
+  const deletionScheduledFor =
+    u.deletionScheduledFor !== undefined
+      ? u.deletionScheduledFor
+      : u.deletion_scheduled_for !== undefined
+        ? u.deletion_scheduled_for
+        : undefined;
+  const deletionRequestedAt =
+    u.deletionRequestedAt !== undefined
+      ? u.deletionRequestedAt
+      : u.deletion_requested_at !== undefined
+        ? u.deletion_requested_at
+        : undefined;
 
   return {
     ...u,
+    avatarUrl,
+    deletionStatus,
+    deletion_status: deletionStatus,
+    deletionScheduledFor,
+    deletion_scheduled_for: deletionScheduledFor,
+    deletionRequestedAt,
+    deletion_requested_at: deletionRequestedAt,
     termsAcceptedAt: termsAt,
     terms_accepted_at: termsAt,
     ageNoticeAck: ageAck,
     age_notice_ack: ageAck,
+    ageConfirmed18Plus: age18,
+    age_confirmed_18_plus: age18,
+    ageConfirmedAt,
+    age_confirmed_at: ageConfirmedAt,
+    consents,
   };
 }
 
@@ -91,17 +227,25 @@ const SESSION_DATA_KEYS = [
   '@safora_cached_nearby_hazards',
   '@safora_last_known_location',
   '@safora_custom_emergency_contacts',
+  '@safora_pref_guard_mode',
+  '@safora_pref_shake_trigger',
 ];
 
 async function clearUserSessionData(options?: {
   unregisterFcm?: boolean;
+  revokeRefresh?: boolean;
   preservePendingReports?: boolean;
+  preserveDuressPin?: boolean;
+  preserveChatQueue?: boolean;
 }): Promise<void> {
+  clearProactiveRefreshTimer();
+  const isGuest =
+    (await AsyncStorage.getItem(STORAGE_KEYS.IS_GUEST).catch(() => null)) ===
+    'true';
+
   if (options?.unregisterFcm) {
     try {
-      const token = await AsyncStorage.getItem(STORAGE_KEYS.TOKEN);
-      const isGuest =
-        (await AsyncStorage.getItem(STORAGE_KEYS.IS_GUEST)) === 'true';
+      const token = await getAccessToken();
       if (!isGuest && token && token !== 'guest-session-token') {
         await apiClient
           .post(
@@ -113,6 +257,17 @@ async function clearUserSessionData(options?: {
             },
           )
           .catch(() => {});
+      }
+    } catch {
+      // Best-effort only
+    }
+  }
+
+  if (options?.revokeRefresh && !isGuest) {
+    try {
+      const refreshToken = await getRefreshToken();
+      if (refreshToken) {
+        await AuthService.logout(refreshToken);
       }
     } catch {
       // Best-effort only
@@ -131,8 +286,10 @@ async function clearUserSessionData(options?: {
   } catch {}
   if (Platform.OS === 'android') {
     try {
+      NativeModules.SafeWalkService?.updateAuthToken?.('')?.catch?.(() => {});
       NativeModules.SafeWalkService?.stop?.()?.catch?.(() => {});
     } catch {}
+    await Promise.allSettled([stopGuardMode(), clearNativeSosConfig()]);
   }
   try {
     guardianSosService.dismissEmergency();
@@ -140,6 +297,17 @@ async function clearUserSessionData(options?: {
   try {
     useJourneyStore.getState().stopSession();
   } catch {}
+  if (!options?.preserveDuressPin) {
+    try {
+      await clearDuressPin();
+      await clearDuressCodeword();
+    } catch {}
+  }
+  if (!options?.preserveChatQueue) {
+    try {
+      await ChatService.clearOfflineQueue();
+    } catch {}
+  }
   try {
     const keysToRemove = options?.preservePendingReports
       ? SESSION_DATA_KEYS.filter(
@@ -164,22 +332,30 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
   error: null,
   savedProfiles: [],
 
-  setToken: async (newToken: string) => {
+  setToken: async (newToken: string, newRefreshToken?: string) => {
+    await setAuthTokens(newToken, newRefreshToken);
+    set({ token: newToken, sessionExpired: false });
+    if (!_get().isGuest && newToken && newToken !== 'guest-session-token') {
+      pushTokenToNativeService(newToken);
+      scheduleProactiveRefresh(newToken);
+      connectSocket(newToken);
+    }
+  },
+
+  setUser: async (updatedUser: UserProfile) => {
+    const normalized = normalizeUser(updatedUser);
     try {
-      await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, newToken);
+      await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(normalized));
     } catch {
       // Storage fallback
     }
-    set({ token: newToken, sessionExpired: false });
-    if (!_get().isGuest && newToken && newToken !== 'guest-session-token') {
-      if (Platform.OS === 'android') {
-        try {
-          NativeModules.SafeWalkService?.updateAuthToken?.(newToken)?.catch?.(
-            () => {},
-          );
-        } catch {}
-      }
-      connectSocket(newToken);
+    set({ user: normalized });
+    const activeToken = _get().token;
+    if (!_get().isGuest && activeToken && activeToken !== 'guest-session-token') {
+      syncNativeSosConfig({
+        token: activeToken,
+        userName: normalized.name ?? null,
+      }).catch(() => {});
     }
   },
 
@@ -193,7 +369,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         storedProfiles,
       ] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEYS.USER),
-        AsyncStorage.getItem(STORAGE_KEYS.TOKEN),
+        getAccessToken(),
         AsyncStorage.getItem(STORAGE_KEYS.IS_GUEST),
         AsyncStorage.getItem(STORAGE_KEYS.ONBOARDING_SEEN),
         AsyncStorage.getItem(STORAGE_KEYS.SAVED_PROFILES),
@@ -216,9 +392,9 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
           parsedUser = JSON.parse(storedUser) as User;
         } catch {
           await clearUserSessionData();
+          await clearAuthTokens();
           await Promise.all([
             AsyncStorage.removeItem(STORAGE_KEYS.USER),
-            AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
             AsyncStorage.removeItem(STORAGE_KEYS.IS_GUEST),
           ]).catch(() => {});
           set({
@@ -247,6 +423,8 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         });
 
         if (!isGuest && storedToken && storedToken !== 'guest-session-token') {
+          pushTokenToNativeService(storedToken);
+          scheduleProactiveRefresh(storedToken);
           connectSocket(storedToken);
         }
       } else {
@@ -275,6 +453,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
   },
 
   enterAsGuest: async () => {
+    bumpAuthSessionGeneration();
     await clearUserSessionData({ unregisterFcm: true });
     const guestUser: User = {
       id: 'guest-user',
@@ -284,8 +463,8 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
     };
 
     try {
+      await clearAuthTokens();
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(guestUser));
-      await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, 'guest-session-token');
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'true');
       await AsyncStorage.setItem(STORAGE_KEYS.ONBOARDING_SEEN, 'true');
     } catch {
@@ -308,14 +487,16 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       const rawUser = await AuthService.login(email, pass);
       const user = normalizeUser(rawUser.user);
       const token = rawUser.token;
+      const refreshToken = rawUser.refreshToken;
+      bumpAuthSessionGeneration();
 
       const prevUserId = _get().user?.id;
       if (prevUserId && String(prevUserId) !== String(user.id)) {
-        await clearUserSessionData({ unregisterFcm: true });
+        await clearUserSessionData({ unregisterFcm: true, revokeRefresh: true });
       }
 
+      await setAuthTokens(token, refreshToken);
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
-      await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'false');
       await AsyncStorage.setItem(STORAGE_KEYS.ONBOARDING_SEEN, 'true');
 
@@ -347,6 +528,8 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         savedProfiles: updatedProfiles,
       });
 
+      pushTokenToNativeService(token);
+      scheduleProactiveRefresh(token);
       connectSocket(token);
       return true;
     } catch (err: unknown) {
@@ -363,14 +546,16 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       const rawUser = await AuthService.loginWithGoogle(idToken);
       const user = normalizeUser(rawUser.user);
       const token = rawUser.token;
+      const refreshToken = rawUser.refreshToken;
+      bumpAuthSessionGeneration();
 
       const prevUserId = _get().user?.id;
       if (prevUserId && String(prevUserId) !== String(user.id)) {
-        await clearUserSessionData({ unregisterFcm: true });
+        await clearUserSessionData({ unregisterFcm: true, revokeRefresh: true });
       }
 
+      await setAuthTokens(token, refreshToken);
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
-      await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'false');
       await AsyncStorage.setItem(STORAGE_KEYS.ONBOARDING_SEEN, 'true');
 
@@ -402,6 +587,8 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         savedProfiles: updatedProfiles,
       });
 
+      pushTokenToNativeService(token);
+      scheduleProactiveRefresh(token);
       connectSocket(token);
       return true;
     } catch (err: unknown) {
@@ -423,14 +610,16 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       const rawUser = await AuthService.register(name, email, phone, pass);
       const user = normalizeUser(rawUser.user);
       const token = rawUser.token;
+      const refreshToken = rawUser.refreshToken;
+      bumpAuthSessionGeneration();
 
       const prevUserId = _get().user?.id;
       if (prevUserId && String(prevUserId) !== String(user.id)) {
-        await clearUserSessionData({ unregisterFcm: true });
+        await clearUserSessionData({ unregisterFcm: true, revokeRefresh: true });
       }
 
+      await setAuthTokens(token, refreshToken);
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
-      await AsyncStorage.setItem(STORAGE_KEYS.TOKEN, token);
       await AsyncStorage.setItem(STORAGE_KEYS.IS_GUEST, 'false');
       await AsyncStorage.setItem(STORAGE_KEYS.ONBOARDING_SEEN, 'true');
 
@@ -462,6 +651,8 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         savedProfiles: updatedProfiles,
       });
 
+      pushTokenToNativeService(token);
+      scheduleProactiveRefresh(token);
       connectSocket(token);
       return true;
     } catch (err: unknown) {
@@ -471,14 +662,35 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
     }
   },
 
-  logout: async () => {
-    await clearUserSessionData({ unregisterFcm: true });
-    GoogleSignInService.signOut().catch(() => {});
+  logout: async (options?: { removeCurrentProfile?: boolean }) => {
+    bumpAuthSessionGeneration();
     const currentUser = _get().user;
+    await clearUserSessionData({
+      unregisterFcm: !options?.removeCurrentProfile,
+      revokeRefresh: !options?.removeCurrentProfile,
+    });
+    GoogleSignInService.signOut().catch(() => {});
     let profiles = _get().savedProfiles;
 
-    // Ensure valid non-guest user is preserved in saved profiles list
-    if (currentUser && !_get().isGuest && currentUser.id !== 'guest-user') {
+    if (options?.removeCurrentProfile && currentUser) {
+      profiles = profiles.filter(
+        p =>
+          String(p.id) !== String(currentUser.id) &&
+          p.email !== currentUser.email,
+      );
+      try {
+        await AsyncStorage.setItem(
+          STORAGE_KEYS.SAVED_PROFILES,
+          JSON.stringify(profiles),
+        );
+      } catch {
+        // Fallback
+      }
+    } else if (
+      currentUser &&
+      !_get().isGuest &&
+      currentUser.id !== 'guest-user'
+    ) {
       const profileRecord: SavedProfile = {
         id: currentUser.id,
         name: currentUser.name,
@@ -502,10 +714,10 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       }
     }
 
+    await clearAuthTokens();
     try {
       await Promise.all([
         AsyncStorage.removeItem(STORAGE_KEYS.USER),
-        AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
         AsyncStorage.removeItem(STORAGE_KEYS.IS_GUEST),
       ]);
     } catch {
@@ -538,13 +750,13 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
     set({ savedProfiles: updated });
   },
 
-  updateProfile: async (data: Partial<User>) => {
+  updateProfile: async (data: Partial<UserProfile>) => {
     set({ isLoading: true, error: null });
     try {
       const currentUser = _get().user;
       if (!currentUser) throw new Error('No user logged in');
 
-      let updatedUser: User;
+      let updatedUser: UserProfile;
       if (_get().isGuest) {
         updatedUser = {
           ...currentUser,
@@ -559,32 +771,101 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
           emergencyNotes: data.emergencyNotes,
           age: (data as any).age,
           ageNoticeAck: (data as any).ageNoticeAck,
+          ageConfirmed18Plus: (data as any).ageConfirmed18Plus,
+          ageConfirmedAt: (data as any).ageConfirmedAt,
+          consents: (data as any).consents,
           termsAcceptedAt: (data as any).termsAcceptedAt,
         });
+        const resUser = res.user as UserProfile;
         updatedUser = normalizeUser({
           ...currentUser,
-          ...res.user,
-          ...data,
+          ...resUser,
+          avatarUrl:
+            resUser?.avatarUrl !== undefined
+              ? resUser.avatarUrl
+              : resUser?.avatar_url !== undefined
+                ? resUser.avatar_url || undefined
+                : data.avatarUrl !== undefined
+                  ? data.avatarUrl
+                  : currentUser.avatarUrl,
+          deletionStatus: (resUser?.deletionStatus !== undefined
+            ? resUser.deletionStatus
+            : resUser?.deletion_status !== undefined
+              ? resUser.deletion_status
+              : data.deletionStatus !== undefined
+                ? data.deletionStatus
+                : currentUser.deletionStatus) as
+            | 'none'
+            | 'pending_review'
+            | 'cancelled'
+            | undefined,
+          deletionScheduledFor:
+            resUser?.deletionScheduledFor !== undefined
+              ? resUser.deletionScheduledFor
+              : resUser?.deletion_scheduled_for !== undefined
+                ? resUser.deletion_scheduled_for
+                : data.deletionScheduledFor !== undefined
+                  ? data.deletionScheduledFor
+                  : currentUser.deletionScheduledFor,
+          deletionRequestedAt:
+            resUser?.deletionRequestedAt !== undefined
+              ? resUser.deletionRequestedAt
+              : resUser?.deletion_requested_at !== undefined
+                ? resUser.deletion_requested_at
+                : data.deletionRequestedAt !== undefined
+                  ? data.deletionRequestedAt
+                  : currentUser.deletionRequestedAt,
           termsAcceptedAt:
-            (data as any).termsAcceptedAt ||
-            (data as any).terms_accepted_at ||
-            (res.user as any)?.termsAcceptedAt ||
-            (res.user as any)?.terms_accepted_at,
+            (res.user as any)?.termsAcceptedAt ??
+            (res.user as any)?.terms_accepted_at ??
+            (data as any).termsAcceptedAt ??
+            (data as any).terms_accepted_at ??
+            currentUser.termsAcceptedAt,
           terms_accepted_at:
-            (data as any).terms_accepted_at ||
-            (data as any).termsAcceptedAt ||
-            (res.user as any)?.terms_accepted_at ||
-            (res.user as any)?.termsAcceptedAt,
+            (res.user as any)?.terms_accepted_at ??
+            (res.user as any)?.termsAcceptedAt ??
+            (data as any).terms_accepted_at ??
+            (data as any).termsAcceptedAt ??
+            currentUser.terms_accepted_at,
           ageNoticeAck:
-            (data as any).ageNoticeAck ??
-            (data as any).age_notice_ack ??
             (res.user as any)?.ageNoticeAck ??
-            (res.user as any)?.age_notice_ack,
+            (res.user as any)?.age_notice_ack ??
+            (data as any).ageNoticeAck ??
+            (data as any).age_notice_ack ??
+            currentUser.ageNoticeAck,
           age_notice_ack:
+            (res.user as any)?.age_notice_ack ??
+            (res.user as any)?.ageNoticeAck ??
             (data as any).age_notice_ack ??
             (data as any).ageNoticeAck ??
-            (res.user as any)?.age_notice_ack ??
-            (res.user as any)?.ageNoticeAck,
+            currentUser.age_notice_ack,
+          ageConfirmed18Plus:
+            (res.user as any)?.ageConfirmed18Plus ??
+            (res.user as any)?.age_confirmed_18_plus ??
+            (data as any).ageConfirmed18Plus ??
+            (data as any).age_confirmed_18_plus ??
+            currentUser.ageConfirmed18Plus,
+          age_confirmed_18_plus:
+            (res.user as any)?.age_confirmed_18_plus ??
+            (res.user as any)?.ageConfirmed18Plus ??
+            (data as any).age_confirmed_18_plus ??
+            (data as any).ageConfirmed18Plus ??
+            currentUser.age_confirmed_18_plus,
+          ageConfirmedAt:
+            (res.user as any)?.ageConfirmedAt ??
+            (res.user as any)?.age_confirmed_at ??
+            (data as any).ageConfirmedAt ??
+            currentUser.ageConfirmedAt,
+          age_confirmed_at:
+            (res.user as any)?.age_confirmed_at ??
+            (res.user as any)?.ageConfirmedAt ??
+            (data as any).age_confirmed_at ??
+            currentUser.age_confirmed_at,
+          consents: {
+            ...(currentUser.consents || {}),
+            ...((data as any).consents || {}),
+            ...((res.user as any)?.consents || {}),
+          },
         });
       }
 
@@ -593,6 +874,13 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         JSON.stringify(updatedUser),
       );
       set({ user: updatedUser, isLoading: false });
+      const activeToken = _get().token;
+      if (!_get().isGuest && activeToken && activeToken !== 'guest-session-token') {
+        syncNativeSosConfig({
+          token: activeToken,
+          userName: updatedUser.name ?? null,
+        }).catch(() => {});
+      }
       return true;
     } catch (err: unknown) {
       const msg =
@@ -607,11 +895,25 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
 
 let lastSessionExpiredAlert = 0;
 
+guardianSosService.setCurrentUserIdProvider(
+  () => useAuthStore.getState().user?.id ?? null,
+);
+
+setTokenRefreshedHandler((newToken: string) => {
+  const state = useAuthStore.getState();
+  if (!state.isAuthenticated || state.isGuest) return;
+  useAuthStore.setState({ token: newToken, sessionExpired: false });
+  pushTokenToNativeService(newToken);
+  scheduleProactiveRefresh(newToken);
+  connectSocket(newToken);
+});
+
 setUnauthorizedHandler(() => {
   const state = useAuthStore.getState();
   if (state.isGuest) {
     return;
   }
+  bumpAuthSessionGeneration();
 
   const hasActiveEmergencyOrWalk =
     AudioRecorderService.isCurrentlyRecording() ||
@@ -620,9 +922,8 @@ setUnauthorizedHandler(() => {
   const now = Date.now();
 
   if (hasActiveEmergencyOrWalk) {
-    // Never interrupt an active SOS recording or Safe Walk on 401.
-    // Clear only the revoked token and keep user/UI/offline queue/contacts alive.
-    AsyncStorage.removeItem(STORAGE_KEYS.TOKEN).catch(() => {});
+    clearProactiveRefreshTimer();
+    clearAuthTokens().catch(() => {});
     useAuthStore.setState({
       token: null,
       sessionExpired: true,
@@ -639,10 +940,14 @@ setUnauthorizedHandler(() => {
     return;
   }
 
-  clearUserSessionData({ preservePendingReports: true }).catch(() => {});
+  clearUserSessionData({
+    preservePendingReports: true,
+    preserveDuressPin: true,
+    preserveChatQueue: true,
+  }).catch(() => {});
+  clearAuthTokens().catch(() => {});
   Promise.all([
     AsyncStorage.removeItem(STORAGE_KEYS.USER),
-    AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
     AsyncStorage.removeItem(STORAGE_KEYS.IS_GUEST),
   ]).catch(() => {});
 

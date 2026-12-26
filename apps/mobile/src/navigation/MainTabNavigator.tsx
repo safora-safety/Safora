@@ -11,6 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { Icon, IconFamily } from '../components/common/Icon';
+import { useLanguage } from '../i18n/LanguageContext';
 import { HomeScreen } from '../screens/HomeScreen';
 import { MapScreen } from '../screens/MapScreen';
 import { SafeWalkScreen } from '../screens/SafeWalkScreen';
@@ -20,19 +21,20 @@ type TabKey = 'Home' | 'Map' | 'SafeWalk' | 'Profile';
 
 interface TabItem {
   key: TabKey;
-  label: string;
+  labelKey: string;
   icon: string;
   family?: IconFamily;
 }
 
 const TABS: TabItem[] = [
-  { key: 'Home', label: 'Home', icon: 'home', family: 'feather' },
-  { key: 'Map', label: 'Map Radar', icon: 'map', family: 'feather' },
-  { key: 'SafeWalk', label: 'Safe Walk', icon: 'walking', family: 'fa' },
-  { key: 'Profile', label: 'Profile', icon: 'user', family: 'feather' },
+  { key: 'Home', labelKey: 'tab_home', icon: 'home', family: 'feather' },
+  { key: 'Map', labelKey: 'tab_map_radar', icon: 'map', family: 'feather' },
+  { key: 'SafeWalk', labelKey: 'tab_safe_walk', icon: 'walking', family: 'fa' },
+  { key: 'Profile', labelKey: 'tab_profile', icon: 'user', family: 'feather' },
 ];
 
 export const MainTabNavigator: React.FC = () => {
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   // Safe bottom padding for Android 3-button navigation (~48dp), gesture bar (~16-24dp), or hardware buttons (0dp)
   const bottomBarPadding =
@@ -185,7 +187,7 @@ export const MainTabNavigator: React.FC = () => {
               <Text
                 style={[styles.tabLabel, isActive && styles.tabLabelActive]}
               >
-                {tab.label}
+                {t(tab.labelKey)}
               </Text>
             </TouchableOpacity>
           );

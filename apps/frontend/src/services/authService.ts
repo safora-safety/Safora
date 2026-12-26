@@ -1,10 +1,11 @@
-import { apiClient } from './api';
+import { apiClient, TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from './api';
 import { User } from '@safora/shared-types';
 
 export interface AuthResponse {
   success: boolean;
   message?: string;
   token: string;
+  refreshToken?: string;
   user: User;
 }
 
@@ -15,8 +16,11 @@ export const authService = {
       password,
     });
     if (persist && response.data.token) {
-      localStorage.setItem('safora_admin_token', response.data.token);
-      localStorage.setItem('safora_admin_user', JSON.stringify(response.data.user));
+      localStorage.setItem(TOKEN_KEY, response.data.token);
+      if (response.data.refreshToken) {
+        localStorage.setItem(REFRESH_TOKEN_KEY, response.data.refreshToken);
+      }
+      localStorage.setItem(USER_KEY, JSON.stringify(response.data.user));
     }
     return response.data;
   },
@@ -27,12 +31,21 @@ export const authService = {
   },
 
   logout(): void {
-    localStorage.removeItem('safora_admin_token');
-    localStorage.removeItem('safora_admin_user');
+    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+    if (refreshToken) {
+      apiClient
+        .post('/auth/logout', { refreshToken })
+        .catch(() => {
+          // Best-effort server revocation
+        });
+    }
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
   },
 
   getStoredUser(): User | null {
-    const userStr = localStorage.getItem('safora_admin_user');
+    const userStr = localStorage.getItem(USER_KEY);
     if (!userStr) return null;
     try {
       return JSON.parse(userStr);
@@ -42,6 +55,6 @@ export const authService = {
   },
 
   isAuthenticated(): boolean {
-    return Boolean(localStorage.getItem('safora_admin_token'));
+    return Boolean(localStorage.getItem(TOKEN_KEY));
   },
 };

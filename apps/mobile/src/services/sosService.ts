@@ -83,6 +83,7 @@ export class SosService {
     phone: string;
     email?: string;
     relationship?: string;
+    priorityTier?: 1 | 2 | 3;
   }): Promise<TrustedContact> {
     const res = await apiClient.post<
       ApiResponse<{ contact: TrustedContact }> & {
@@ -102,6 +103,7 @@ export class SosService {
       phone: string;
       email?: string;
       relationship?: string;
+      priorityTier?: 1 | 2 | 3;
     },
   ): Promise<TrustedContact> {
     const res = await apiClient.put<
@@ -110,6 +112,18 @@ export class SosService {
       }
     >(`/sos/contacts/${contactId}`, contact);
     return res.data.contact || (res.data as any).data?.contact;
+  }
+
+  /**
+   * Resend guardian invitation (10-minute per-contact cooldown)
+   */
+  static async resendContactInvite(
+    contactId: string | number,
+  ): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.post<{ success: boolean; message: string }>(
+      `/sos/contacts/${contactId}/resend`,
+    );
+    return res.data;
   }
 
   /**
@@ -265,20 +279,107 @@ export class SosService {
   }
 
   /**
-   * Accept or decline a guardian request
+   * Accept or decline a guardian request (returns detailed status for 403 unverified email)
    */
   static async respondToRequest(
     contactId: string | number,
     action: 'accept' | 'decline',
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; status?: number; message?: string }> {
     try {
-      const res = await apiClient.post<{ success: boolean }>(
+      const res = await apiClient.post<{ success: boolean; message?: string }>(
         `/sos/guardians/requests/${contactId}/respond`,
         { action },
       );
-      return Boolean(res.data.success);
-    } catch {
-      return false;
+      return { ok: Boolean(res.data.success), message: res.data.message };
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: err?.response?.status,
+        message: err?.response?.data?.message || err?.message,
+      };
     }
+  }
+
+  /**
+   * Step down as someone's guardian (DELETE /api/guardian/links/:id)
+   */
+  static async leaveGuardianLink(
+    linkId: string | number,
+  ): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.delete<{ success: boolean; message: string }>(
+      `/guardian/links/${linkId}`,
+    );
+    return res.data;
+  }
+
+  /**
+   * Block future invitations ("I don't know this person")
+   */
+  static async blockGuardianLink(
+    linkId: string | number,
+    reason = "I don't know this person",
+  ): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.post<{ success: boolean; message: string }>(
+      `/guardian/links/${linkId}/block`,
+      { reason },
+    );
+    return res.data;
+  }
+
+  /**
+   * Accept a guardian invitation using a token received via email
+   */
+  static async acceptGuardianInvite(
+    token: string,
+  ): Promise<{ success: boolean; message: string }> {
+    const res = await apiClient.post<{ success: boolean; message: string }>(
+      `/guardian/invites/${encodeURIComponent(token.trim())}/accept`,
+    );
+    return res.data;
+  }
+
+  /**
+   * TRK-11: Acknowledge an incoming SOS alert ("I'm on it") to halt the escalation ladder
+   */
+  static async acknowledgeAlert(
+    sosId: string | number,
+  ): Promise<{
+    success: boolean;
+    acked: boolean;
+    alreadyAcked: boolean;
+    message?: string;
+    currentTier?: number;
+  }> {
+    const res = await apiClient.post(`/sos/${sosId}/ack`);
+    return res.data;
+  }
+
+  /**
+   * TRK-11: Report on-device SMS delivery outcomes back to the server ledger
+   */
+  static async reportSmsStatus(
+    sosId: string | number,
+    results: Array<{
+      contactId?: number | null;
+      tier?: 1 | 2 | 3;
+      status: 'queued' | 'sent' | 'failed' | 'delivered';
+      error?: string | null;
+    }>,
+  ): Promise<{ success: boolean; recorded: number }> {
+    const res = await apiClient.post(`/sos/${sosId}/sms-status`, { results });
+    return res.data;
+  }
+
+  /**
+   * Fetch escalation tier state & delivery rows for an SOS alert
+   */
+  static async getAlertDeliveries(
+    sosId: string | number,
+  ): Promise<{ escalationState: any | null; deliveries: any[] }> {
+    const res = await apiClient.get(`/sos/${sosId}/deliveries`);
+    return {
+      escalationState: res.data.escalationState || null,
+      deliveries: res.data.deliveries || [],
+    };
   }
 }

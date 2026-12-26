@@ -142,7 +142,7 @@ export const SettingsPage: React.FC = () => {
 
       if (response.data?.success) {
         if (response.data.token) {
-          updateToken(response.data.token);
+          updateToken(response.data.token, response.data.refreshToken);
         }
         setSuccessMessage('Password changed successfully! Your account credentials have been updated.');
         setOldPassword('');
@@ -185,8 +185,10 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handleIntervalChange = (val: number) => {
-    setAutoRefreshInterval(val);
-    localStorage.setItem('safora_refresh_interval', String(val));
+    const clamped = Number.isFinite(val) ? Math.max(10, Math.round(val)) : 15;
+    setAutoRefreshInterval(clamped);
+    localStorage.setItem('safora_refresh_interval', String(clamped));
+    window.dispatchEvent(new CustomEvent('safora:settings-updated'));
   };
 
   const handleDeviationChange = async (val: number) => {
@@ -229,18 +231,21 @@ export const SettingsPage: React.FC = () => {
   const handleMapLayerChange = (layer: string) => {
     setDefaultMapLayer(layer);
     localStorage.setItem('safora_map_layer', layer);
-    setSuccessMessage(`Local browser preference saved: default map theme '${layer.toUpperCase()}'.`);
+    window.dispatchEvent(new CustomEvent('safora:settings-updated'));
+    setSuccessMessage(`Default map theme updated to '${layer.toUpperCase()}'.`);
   };
 
   const handleClusterRadiusChange = (radius: number) => {
     setClusterDensityRadius(radius);
     localStorage.setItem('safora_cluster_radius', String(radius));
-    setSuccessMessage(`Local browser preference saved: cluster radius ${radius}m.`);
+    window.dispatchEvent(new CustomEvent('safora:settings-updated'));
+    setSuccessMessage(`DBSCAN hazard cluster radius updated to ${radius}m.`);
   };
 
   const handleToggleResolvedRadar = (val: boolean) => {
     setShowResolvedOnRadar(val);
     localStorage.setItem('safora_show_resolved_radar', val ? 'true' : 'false');
+    window.dispatchEvent(new CustomEvent('safora:settings-updated'));
   };
 
   const handleSaveLocalAdvisory = () => {
@@ -250,7 +255,14 @@ export const SettingsPage: React.FC = () => {
 
   const handlePurgeCache = () => {
     localStorage.removeItem('safora_refresh_interval');
+    localStorage.removeItem('safora_map_layer');
+    localStorage.removeItem('safora_cluster_radius');
+    localStorage.removeItem('safora_show_resolved_radar');
     setAutoRefreshInterval(15);
+    setDefaultMapLayer('default');
+    setClusterDensityRadius(330);
+    setShowResolvedOnRadar(false);
+    window.dispatchEvent(new CustomEvent('safora:settings-updated'));
     setSuccessMessage('Local radar cache and refresh preferences reset successfully!');
   };
 

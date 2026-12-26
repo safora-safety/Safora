@@ -8,21 +8,56 @@ import {
   Switch,
   StatusBar,
   Alert,
+  AppState,
   Linking,
   Modal,
+  PermissionsAndroid,
   Platform,
+  TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuthStore } from '../store/authStore';
 import { AuthService } from '../services/authService';
+import { formatDeletionDate } from '../utils/avatarPicker';
 import { ChangePasswordModal } from '../components/profile/ChangePasswordModal';
 import { AudioRecorderService } from '../services/audioRecorderService';
+import { useJourneyStore } from '../store/journeyStore';
+import {
+  getDuressPin,
+  setDuressPin,
+  clearDuressPin,
+} from '../services/duressPinService';
+import {
+  getDuressCodeword,
+  setDuressCodeword,
+  clearDuressCodeword,
+} from '../services/duressCodewordService';
 import {
   BatteryOptimizationService,
   DeviceInfo,
 } from '../services/batteryOptimizationService';
+import {
+  getFlavorInfo,
+  hasSmsPermission,
+  isGuardModeRunning,
+  isVolumeTriggerEnabled,
+  NativeFlavorInfo,
+  openAccessibilitySettings,
+  requestSmsPermission,
+  setShakeEnabled as setNativeShakeEnabled,
+  setSmsSubscriptionId,
+  startGuardMode,
+  stopGuardMode,
+} from '../services/nativeTriggersService';
+import {
+  AppLanguage,
+  getSupportedLanguages,
+  t,
+} from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 
 interface SettingsScreenProps {
@@ -38,9 +73,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
   );
   const { colors, isDark, themeMode, setThemeMode } = useTheme();
-  const { isGuest, logout } = useAuthStore();
+  const { setLanguage: setContextLanguage } = useLanguage();
+  const { user, isGuest, logout, setUser } = useAuthStore();
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isCancellingDeletion, setIsCancellingDeletion] = useState(false);
+  const [hasDuressPin, setHasDuressPin] = useState(false);
+  const [showDuressPinModal, setShowDuressPinModal] = useState(false);
+  const [duressPinInput, setDuressPinInput] = useState('');
+  const [duressPinError, setDuressPinError] = useState<string | null>(null);
+  const [hasDuressCodeword, setHasDuressCodeword] = useState(false);
+  const [showCodewordModal, setShowCodewordModal] = useState(false);
+  const [codewordInput, setCodewordInput] = useState('');
+  const [codewordError, setCodewordError] = useState<string | null>(null);
   const [hapticSos, setHapticSos] = useState(true);
   const [loudSiren, setLoudSiren] = useState(false);
   const [sosCountdown, setSosCountdown] = useState(true);
@@ -48,6 +98,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [hazardAlerts, setHazardAlerts] = useState(true);
   const [reachedNotification, setReachedNotification] = useState(true);
   const [micGranted, setMicGranted] = useState(false);
+
+  // Native Triggers (Phase 5: Guard Mode, Shake, Volume Pattern, Flavor Info)
+  const [flavorInfo, setFlavorInfo] = useState<NativeFlavorInfo>({
+    flavor: 'unknown',
+    smsSupported: false,
+    volumeTriggerSupported: false,
+  });
+  const [guardModeEnabled, setGuardModeEnabled] = useState(false);
+  const [shakeTriggerEnabled, setShakeTriggerEnabled] = useState(false);
+  const [volumeTriggerEnabled, setVolumeTriggerEnabled] = useState(false);
+  const [smsPermissionGranted, setSmsPermissionGranted] = useState(false);
+  const [appLanguage, setAppLanguage] = useState<AppLanguage>('en');
+  const [smsSubId, setSmsSubId] = useState<number>(-1);
+  const [showVisibilityModal, setShowVisibilityModal] = useState(false);
+  const [visibilityLoading, setVisibilityLoading] = useState(false);
+  const [visibilityData, setVisibilityData] = useState<any | null>(null);
+  const [visibilityError, setVisibilityError] = useState<string | null>(null);
+  const [isRunningSafeExit, setIsRunningSafeExit] = useState(false);
 
   // OEM Battery Optimization Status & Guide
   const [isBatteryUnrestricted, setIsBatteryUnrestricted] = useState(false);
@@ -63,12 +131,162 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   }, []);
 
   useEffect(() => {
-    AudioRecorderService.isPermissionGranted().then(setMicGranted);
-    BatteryOptimizationService.isIgnoringBatteryOptimizations().then(
-      setIsBatteryUnrestricted,
+    let cancelled = false;
+    AudioRecorderService.isPermissionGranted().then(v => {
+      if (!cancelled) setMicGranted(v);
+    });
+    BatteryOptimizationService.isIgnoringBatteryOptimizations().then(v => {
+      if (!cancelled) setIsBatteryUnrestricted(v);
+    });
+    BatteryOptimizationService.getDeviceInfo().then(info => {
+      if (!cancelled) setDeviceInfo(info);
+    });
+    getDuressPin()
+      .then(pin => {
+        if (!cancelled) setHasDuressPin(Boolean(pin));
+      })
+      .catch(() => {
+        if (!cancelled) setHasDuressPin(false);
+      });
+    getDuressCodeword()
+      .then(cw => {
+        if (!cancelled) setHasDuressCodeword(Boolean(cw));
+      })
+      .catch(() => {
+        if (!cancelled) setHasDuressCodeword(false);
+      });
+
+    const refreshNativeStatuses = () => {
+      if (Platform.OS !== 'android') return;
+      BatteryOptimizationService.isIgnoringBatteryOptimizations().then(v => {
+        if (!cancelled) setIsBatteryUnrestricted(v);
+      });
+      getFlavorInfo().then(info => {
+        if (cancelled) return;
+        setFlavorInfo(info);
+        if (info.volumeTriggerSupported) {
+          isVolumeTriggerEnabled().then(v => {
+            if (!cancelled) setVolumeTriggerEnabled(v);
+          });
+        }
+        if (info.smsSupported) {
+          hasSmsPermission().then(v => {
+            if (!cancelled) setSmsPermissionGranted(v);
+          });
+        }
+      });
+      isGuardModeRunning().then(v => {
+        if (!cancelled) setGuardModeEnabled(v);
+      });
+    };
+
+    refreshNativeStatuses();
+
+    const sub = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        refreshNativeStatuses();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [user?.id]);
+
+  const handleOpenDuressPinModal = () => {
+    if (isGuest) {
+      Alert.alert(
+        'Feature Locked in Guest Mode',
+        'Please sign in or create a verified citizen account to configure a Calculator Duress PIN.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Sign In / Switch Account',
+            onPress: () => navigation.navigate('AccountSelect'),
+          },
+        ],
+      );
+      return;
+    }
+    setDuressPinInput('');
+    setDuressPinError(null);
+    setShowDuressPinModal(true);
+  };
+
+  const handleSaveDuressPin = async () => {
+    setDuressPinError(null);
+    const result = await setDuressPin(duressPinInput);
+    if (!result.success) {
+      setDuressPinError(result.error || 'Invalid duress PIN.');
+      return;
+    }
+    setHasDuressPin(true);
+    setShowDuressPinModal(false);
+    setDuressPinInput('');
+    Alert.alert(
+      'Duress PIN Saved',
+      'Your Calculator Duress PIN is stored securely in encrypted device Keychain. Enter it and press "=" in the Calculator decoy to trigger a silent SOS.',
     );
-    BatteryOptimizationService.getDeviceInfo().then(setDeviceInfo);
-  }, []);
+  };
+
+  const handleRemoveDuressPin = () => {
+    Alert.alert(
+      'Remove Duress PIN?',
+      'Without a configured PIN, the Calculator decoy will behave strictly as a normal calculator and will not trigger silent SOS.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove PIN',
+          style: 'destructive',
+          onPress: async () => {
+            await clearDuressPin();
+            setHasDuressPin(false);
+            setShowDuressPinModal(false);
+            setDuressPinInput('');
+            setDuressPinError(null);
+          },
+        },
+      ],
+    );
+  };
+
+  const handleOpenCodewordModal = () => {
+    if (!user || isGuest) {
+      Alert.alert(
+        'Sign In Required',
+        'Please sign in to configure an on-device Chat Duress Codeword.',
+      );
+      return;
+    }
+    setCodewordInput('');
+    setCodewordError(null);
+    setShowCodewordModal(true);
+  };
+
+  const handleSaveCodeword = async () => {
+    setCodewordError(null);
+    const res = await setDuressCodeword(codewordInput);
+    if (!res.success) {
+      setCodewordError(res.error || 'Invalid codeword phrase.');
+      return;
+    }
+    setHasDuressCodeword(true);
+    setShowCodewordModal(false);
+    setCodewordInput('');
+    Alert.alert(
+      'Chat Codeword Saved',
+      'Typing this exact phrase in any Safora chat triggers silent SOS with no visible countdown or confirmation. It is stored only on this device.',
+    );
+  };
+
+  const handleRemoveCodeword = async () => {
+    await clearDuressCodeword();
+    setHasDuressCodeword(false);
+    setShowCodewordModal(false);
+    setCodewordInput('');
+    setCodewordError(null);
+  };
 
   const handleRequestBatteryExemption = async () => {
     const success =
@@ -121,14 +339,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       AsyncStorage.getItem('@safora_pref_high_accuracy_gps'),
       AsyncStorage.getItem('@safora_pref_hazard_alerts'),
       AsyncStorage.getItem('@safora_pref_reached_notification'),
+      AsyncStorage.getItem('@safora_pref_shake_trigger'),
+      AsyncStorage.getItem('@safora_pref_language'),
+      AsyncStorage.getItem('@safora_pref_sms_sub_id'),
     ])
-      .then(([sos, haptic, siren, gps, hazards, reached]) => {
+      .then(([sos, haptic, siren, gps, hazards, reached, shake, lang, subId]) => {
         if (sos !== null) setSosCountdown(sos === 'true');
         if (haptic !== null) setHapticSos(haptic === 'true');
         if (siren !== null) setLoudSiren(siren === 'true');
         if (gps !== null) setHighAccuracyGps(gps === 'true');
         if (hazards !== null) setHazardAlerts(hazards === 'true');
         if (reached !== null) setReachedNotification(reached === 'true');
+        if (shake !== null) setShakeTriggerEnabled(shake === 'true');
+        if (lang === 'hi' || lang === 'en') setAppLanguage(lang);
+        if (subId !== null && !Number.isNaN(Number(subId))) {
+          setSmsSubId(Number(subId));
+        }
       })
       .catch(() => {});
   }, []);
@@ -158,6 +384,192 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     AsyncStorage.setItem('@safora_pref_reached_notification', String(val));
   };
 
+  const toggleGuardMode = async (val: boolean) => {
+    if (!user || isGuest) {
+      Alert.alert(
+        'Feature Locked in Guest Mode',
+        'Please sign in with a verified citizen account to enable Guard Mode lock-screen SOS.',
+      );
+      return;
+    }
+    if (val) {
+      if (Platform.OS === 'android' && Number(Platform.Version) >= 33) {
+        const perm = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+        const alreadyGranted = await PermissionsAndroid.check(perm);
+        if (!alreadyGranted) {
+          const requested = await PermissionsAndroid.request(perm);
+          if (requested !== PermissionsAndroid.RESULTS.GRANTED) {
+            Alert.alert(
+              'Notifications Required',
+              'Guard Mode needs notification permission to show the persistent lock-screen SOS button.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Open Settings', onPress: () => Linking.openSettings() },
+              ],
+            );
+            return;
+          }
+        }
+      }
+      const ok = await startGuardMode(shakeTriggerEnabled);
+      setGuardModeEnabled(ok);
+      AsyncStorage.setItem('@safora_pref_guard_mode', String(ok)).catch(
+        () => {},
+      );
+      if (!ok) {
+        Alert.alert(
+          'Could Not Start Guard Mode',
+          'Please check notification permissions for Safora and try again.',
+        );
+      }
+    } else {
+      await stopGuardMode();
+      setGuardModeEnabled(false);
+      AsyncStorage.setItem('@safora_pref_guard_mode', 'false').catch(() => {});
+    }
+  };
+
+  const toggleShakeTrigger = async (val: boolean) => {
+    if (!user || isGuest) {
+      Alert.alert(
+        'Feature Locked in Guest Mode',
+        'Please sign in to enable the Shake-to-SOS trigger.',
+      );
+      return;
+    }
+    setShakeTriggerEnabled(val);
+    AsyncStorage.setItem('@safora_pref_shake_trigger', String(val)).catch(
+      () => {},
+    );
+    await setNativeShakeEnabled(val);
+    if (val && !guardModeEnabled) {
+      Alert.alert(
+        'Enable Guard Mode',
+        'Shake-to-SOS runs while Guard Mode is active (and the screen is on). Turn on Guard Mode above to arm it.',
+      );
+    }
+  };
+
+  const handleManageSmsPermission = async () => {
+    if (smsPermissionGranted) {
+      Linking.openSettings();
+      return;
+    }
+    const granted = await requestSmsPermission();
+    setSmsPermissionGranted(granted);
+    if (!granted) {
+      Alert.alert(
+        'SMS Permission Not Granted',
+        'Without SEND_SMS permission, lock-screen triggers can only send alerts over internet. You can enable SMS anytime in app settings.',
+        [
+          { text: 'Not Now', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => Linking.openSettings() },
+        ],
+      );
+    }
+  };
+
+  const handleConfigureVolumeTrigger = () => {
+    Alert.alert(
+      'Accessibility Service Disclosure',
+      'Safora Volume Panic Trigger listens ONLY for the hardware key sequence Volume Up → Volume Up → Volume Down within 1.5 seconds.\n\nIt cannot read your screen content, messages, passwords, or apps (canRetrieveWindowContent is strictly disabled). Normal volume control continues to work.\n\nAndroid 13+ sideloaded APK note: If the toggle is grayed out as "Restricted Settings", open App Info → ⋮ (top right) → Allow restricted settings, then return here.\n\nOpen Android Accessibility Settings to toggle it?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Open Settings',
+          onPress: async () => {
+            await openAccessibilitySettings();
+            const t = setTimeout(() => {
+              isVolumeTriggerEnabled().then(setVolumeTriggerEnabled);
+            }, 1500);
+            batteryTimersRef.current.push(t);
+          },
+        },
+      ],
+    );
+  };
+
+  const handleSelectLanguage = (lang: AppLanguage) => {
+    setAppLanguage(lang);
+    setContextLanguage(lang).catch(() => {});
+  };
+
+  const handleSelectSmsSim = async (subId: number) => {
+    setSmsSubId(subId);
+    AsyncStorage.setItem('@safora_pref_sms_sub_id', String(subId)).catch(
+      () => {},
+    );
+    await setSmsSubscriptionId(subId);
+  };
+
+  const handleOpenVisibility = async () => {
+    if (isGuest) {
+      Alert.alert(
+        'Sign In Required',
+        'Sign in to inspect who currently has access to your location or alerts.',
+      );
+      return;
+    }
+    setShowVisibilityModal(true);
+    setVisibilityLoading(true);
+    setVisibilityError(null);
+    setVisibilityData(null);
+    try {
+      const data = await AuthService.getVisibilityState();
+      setVisibilityData(data);
+    } catch (err: any) {
+      setVisibilityError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Could not load visibility status right now.',
+      );
+    } finally {
+      setVisibilityLoading(false);
+    }
+  };
+
+  const handleTriggerSafeExit = () => {
+    if (isGuest) {
+      Alert.alert(
+        'Sign In Required',
+        'Sign in to use Safe Exit controls.',
+      );
+      return;
+    }
+    Alert.alert(
+      'Safe Exit Confirmation',
+      'This will immediately remove all guardians and end any active Safe Walk sessions. You will remain signed in. Continue?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Execute Safe Exit',
+          style: 'destructive',
+          onPress: async () => {
+            setIsRunningSafeExit(true);
+            try {
+              const res = await AuthService.triggerSafeExit();
+              useJourneyStore.getState().stopSession();
+              Alert.alert(
+                'Safe Exit Complete',
+                res?.message ||
+                  'All guardians were removed and active walks were ended.',
+              );
+            } catch (err: any) {
+              Alert.alert(
+                'Safe Exit Failed',
+                err?.response?.data?.message ||
+                  err?.message ||
+                  'Could not complete Safe Exit right now. Please try again.',
+              );
+            } finally {
+              setIsRunningSafeExit(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const handleClearCache = async () => {
     try {
       await AsyncStorage.removeItem('@safora_cached_nearby_hazards');
@@ -167,6 +579,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     }
   };
 
+  const isGoogleOnlyUser =
+    user?.authProvider === 'google' || Boolean(user?.googleId);
+
   const handleDeleteAccount = () => {
     if (isGuest) {
       Alert.alert(
@@ -174,47 +589,135 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         'You are currently exploring as a guest. Exiting will end your temporary session.',
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Exit Session', style: 'destructive', onPress: logout },
+          { text: 'Exit Session', style: 'destructive', onPress: () => logout() },
         ],
       );
       return;
     }
 
-    Alert.alert(
-      'Delete Account & Data',
-      'This will permanently delete your SAFORA citizen profile, emergency contacts, safe walk histories, and personal data. Anonymized community safety reports will remain to protect others.\n\nThis action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Permanently Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const res = await AuthService.deleteAccount();
-              if (res.success) {
-                await logout();
-                Alert.alert(
-                  'Account Deleted',
-                  'Your account and all associated personal data have been completely purged from SAFORA servers.',
-                  [{ text: 'OK' }],
-                );
-              } else {
-                Alert.alert(
-                  'Error',
-                  res.message || 'Failed to delete account.',
-                );
-              }
-            } catch (err: any) {
-              Alert.alert(
-                'Error',
-                err?.message ||
-                  'An unexpected error occurred while deleting account.',
-              );
-            }
+    const activeEmergency =
+      AudioRecorderService.isCurrentlyRecording() ||
+      useJourneyStore.getState().isActive;
+    const openDeleteModal = () => {
+      setDeletePassword('');
+      setDeleteConfirmEmail('');
+      setDeleteError(null);
+      setShowDeleteModal(true);
+    };
+
+    if (activeEmergency) {
+      Alert.alert(
+        'Active Safety Session',
+        'You currently have an active Safe Walk or SOS recording. Deleting your account will stop it immediately. Are you sure you want to continue?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Continue',
+            style: 'destructive',
+            onPress: openDeleteModal,
           },
-        },
-      ],
-    );
+        ],
+      );
+      return;
+    }
+
+    openDeleteModal();
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    setDeleteError(null);
+    if (isGoogleOnlyUser) {
+      const targetEmail = (user?.email || '').trim().toLowerCase();
+      if (deleteConfirmEmail.trim().toLowerCase() !== targetEmail) {
+        setDeleteError('Please type your exact account email address.');
+        return;
+      }
+    } else if (!deletePassword) {
+      setDeleteError('Please enter your current password to confirm.');
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    try {
+      const res = await AuthService.deleteAccount(
+        isGoogleOnlyUser
+          ? { confirmEmail: deleteConfirmEmail.trim().toLowerCase() }
+          : { password: deletePassword },
+      );
+      if (res.success) {
+        setShowDeleteModal(false);
+        if (res.status === 'pending_review') {
+          const fallbackIso = new Date(
+            Date.now() + 7 * 24 * 60 * 60 * 1000,
+          ).toISOString();
+          const scheduledFor = res.scheduledFor || fallbackIso;
+          if (user) {
+            await setUser({
+              ...user,
+              deletionStatus: 'pending_review',
+              deletion_status: 'pending_review',
+              deletionScheduledFor: scheduledFor,
+              deletion_scheduled_for: scheduledFor,
+              deletionRequestedAt: new Date().toISOString(),
+              deletion_requested_at: new Date().toISOString(),
+            });
+          }
+          Alert.alert(
+            'Deletion Request Submitted',
+            res.message ||
+              `Your account is scheduled for deletion on ${formatDeletionDate(scheduledFor)} (7-day grace period). An email has been sent, and an admin will review the request before permanent removal. You can cancel anytime during this window.`,
+            [{ text: 'OK' }],
+          );
+        } else {
+          await logout({ removeCurrentProfile: true });
+          Alert.alert(
+            'Account Deleted',
+            res.message ||
+              'Your account, sessions, contacts, and uploaded SOS audio have been removed. A confirmation email has been queued.',
+            [{ text: 'OK' }],
+          );
+        }
+      } else {
+        setDeleteError(res.message || 'Failed to submit deletion request.');
+      }
+    } catch (err: any) {
+      setDeleteError(
+        err?.message ||
+          'An unexpected error occurred while submitting deletion request.',
+      );
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
+
+  const handleCancelDeletionRequest = async () => {
+    if (!user || isGuest) return;
+    setIsCancellingDeletion(true);
+    try {
+      const res = await AuthService.cancelAccountDeletion();
+      await setUser({
+        ...user,
+        ...(res.user || {}),
+        deletionStatus: 'none',
+        deletion_status: 'none',
+        deletionScheduledFor: null,
+        deletion_scheduled_for: null,
+        deletionRequestedAt: null,
+        deletion_requested_at: null,
+      });
+      Alert.alert(
+        'Deletion Request Cancelled',
+        res.message || 'Your account will stay active.',
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Could Not Cancel',
+        err?.message ||
+          'Failed to cancel your deletion request. Please try again.',
+      );
+    } finally {
+      setIsCancellingDeletion(false);
+    }
   };
 
   return (
@@ -238,11 +741,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         >
           <Text style={[styles.backText, { color: colors.primary }]}>
-            ← Back
+            {t('settings_back', appLanguage)}
           </Text>
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
-          App Settings
+          {t('settings_title', appLanguage)}
         </Text>
         <View style={{ width: 44 }} />
       </View>
@@ -251,9 +754,58 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* Pending 7-Day Account Deletion Banner */}
+        {!isGuest && user?.deletionStatus === 'pending_review' && (
+          <View
+            style={[
+              styles.deletionBanner,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(245, 158, 11, 0.14)'
+                  : 'rgba(245, 158, 11, 0.12)',
+                borderColor: 'rgba(245, 158, 11, 0.5)',
+              },
+            ]}
+          >
+            <View style={styles.deletionBannerHeader}>
+              <Feather name="alert-triangle" size={16} color="#F59E0B" />
+              <Text style={styles.deletionBannerTitle}>
+                Account Deletion Pending (7-Day Grace)
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.deletionBannerBody,
+                { color: colors.textSecondary },
+              ]}
+            >
+              Scheduled for {formatDeletionDate(user.deletionScheduledFor)}. An
+              admin will review your request before permanent removal. You can
+              cancel anytime before it is approved.
+            </Text>
+            <TouchableOpacity
+              style={[
+                styles.deletionCancelBtn,
+                { opacity: isCancellingDeletion ? 0.65 : 1 },
+              ]}
+              onPress={handleCancelDeletionRequest}
+              disabled={isCancellingDeletion}
+              activeOpacity={0.85}
+            >
+              {isCancellingDeletion ? (
+                <ActivityIndicator size="small" color="#0F172A" />
+              ) : (
+                <Text style={styles.deletionCancelBtnText}>
+                  Cancel Deletion Request
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Section 1: Emergency SOS Controls */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          EMERGENCY SOS CONTROLS
+          {t('settings_section_sos', appLanguage)}
         </Text>
         <View
           style={[
@@ -326,9 +878,276 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </View>
         </View>
 
+        {/* Section 1b: Hardware & Lock-Screen Safety Triggers (Android) */}
+        {Platform.OS === 'android' && (
+          <>
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginTop: 10,
+                marginBottom: 2,
+                paddingHorizontal: 4,
+              }}
+            >
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  { color: colors.textSecondary, marginTop: 0, marginBottom: 0, marginLeft: 0 },
+                ]}
+              >
+                {t('settings_section_native', appLanguage)}
+              </Text>
+              {flavorInfo.flavor !== 'unknown' && (
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontWeight: '800',
+                    color:
+                      flavorInfo.flavor === 'apk' ? '#10B981' : colors.primary,
+                    letterSpacing: 0.4,
+                  }}
+                >
+                  {flavorInfo.flavor === 'apk'
+                    ? 'APK FULL EDITION'
+                    : 'PLAY SAFE EDITION'}
+                </Text>
+              )}
+            </View>
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: colors.backgroundCard,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={styles.settingRow}>
+                <View style={styles.settingInfo}>
+                  <Text
+                    style={[styles.settingLabel, { color: colors.textPrimary }]}
+                  >
+                    Guard Mode (Persistent Lock-Screen SOS)
+                  </Text>
+                  <Text
+                    style={[styles.settingSub, { color: colors.textMuted }]}
+                  >
+                    Keeps a 1-tap SOS notification ready even when the app is
+                    closed
+                  </Text>
+                </View>
+                <Switch
+                  value={guardModeEnabled}
+                  onValueChange={toggleGuardMode}
+                  trackColor={{ false: '#334155', true: colors.primary }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+
+              <View
+                style={[styles.divider, { backgroundColor: colors.border }]}
+              />
+
+              <View style={styles.settingRow}>
+                <View style={styles.settingInfo}>
+                  <Text
+                    style={[styles.settingLabel, { color: colors.textPrimary }]}
+                  >
+                    Shake-to-SOS Trigger
+                  </Text>
+                  <Text
+                    style={[styles.settingSub, { color: colors.textMuted }]}
+                  >
+                    3 strong shakes in 1.2s while Guard Mode is ON (may trigger
+                    during running or bumps)
+                  </Text>
+                </View>
+                <Switch
+                  value={shakeTriggerEnabled}
+                  onValueChange={toggleShakeTrigger}
+                  trackColor={{ false: '#334155', true: colors.warning }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+
+              <View
+                style={[styles.divider, { backgroundColor: colors.border }]}
+              />
+
+              {flavorInfo.smsSupported && (
+                <>
+                  <TouchableOpacity
+                    style={styles.actionItem}
+                    onPress={handleManageSmsPermission}
+                  >
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text
+                          style={[
+                            styles.settingLabel,
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          Direct Emergency SMS
+                        </Text>
+                        <Text
+                          style={[
+                            styles.settingSub,
+                            { color: colors.textMuted },
+                          ]}
+                        >
+                          Sends offline SOS SMS via your SIM when internet is
+                          down
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          color: smsPermissionGranted ? '#10B981' : '#F59E0B',
+                          fontSize: 12,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {smsPermissionGranted ? 'Allowed' : 'Enable ›'}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                  <View
+                    style={[styles.divider, { backgroundColor: colors.border }]}
+                  />
+                  {/* APK-only Dual-SIM Subscription Selector */}
+                  <View style={styles.actionItem}>
+                    <Text
+                      style={[
+                        styles.settingLabel,
+                        { color: colors.textPrimary },
+                      ]}
+                    >
+                      Emergency SMS SIM Selection
+                    </Text>
+                    <Text
+                      style={[
+                        styles.settingSub,
+                        { color: colors.textMuted, marginBottom: 8 },
+                      ]}
+                    >
+                      Uses your Android default SMS SIM (no phone-state
+                      permission required). Standard carrier SMS charges may
+                      apply for offline emergency texts.
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <TouchableOpacity
+                        style={{
+                          flex: 1,
+                          paddingVertical: 7,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          alignItems: 'center',
+                          backgroundColor: colors.primary,
+                          borderColor: colors.primaryLight,
+                        }}
+                        onPress={() => handleSelectSmsSim(-1)}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '700',
+                            color: '#FFFFFF',
+                          }}
+                        >
+                          System Default SMS SIM{smsSubId === -1 ? ' ✓' : ''}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                  <View
+                    style={[styles.divider, { backgroundColor: colors.border }]}
+                  />
+                </>
+              )}
+
+              {flavorInfo.volumeTriggerSupported ? (
+                <TouchableOpacity
+                  style={styles.actionItem}
+                  onPress={handleConfigureVolumeTrigger}
+                >
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text
+                        style={[
+                          styles.settingLabel,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Volume Pattern (Up · Up · Down)
+                      </Text>
+                      <Text
+                        style={[styles.settingSub, { color: colors.textMuted }]}
+                      >
+                        Key-event-only Accessibility trigger · works screen off
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        color: volumeTriggerEnabled ? '#10B981' : '#F59E0B',
+                        fontSize: 12,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {volumeTriggerEnabled ? 'Enabled' : 'Enable ›'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.actionItem}>
+                  <Text
+                    style={[styles.settingLabel, { color: colors.textMuted }]}
+                  >
+                    Volume Pattern &amp; Direct SMS
+                  </Text>
+                  <Text
+                    style={[styles.settingSub, { color: colors.textMuted }]}
+                  >
+                    Not included in Play Safe build. Use Guard Mode, the
+                    &ldquo;Safora SOS&rdquo; Quick Settings tile, or the Home
+                    Screen widget.
+                  </Text>
+                </View>
+              )}
+
+              <View
+                style={[styles.divider, { backgroundColor: colors.border }]}
+              />
+
+              <View style={styles.actionItem}>
+                <Text
+                  style={[styles.settingSub, { color: colors.textMuted }]}
+                >
+                  Tip: You can also add the &ldquo;Safora SOS&rdquo; Quick
+                  Settings tile or Home Screen widget for 1-tap dispatch without
+                  opening the app.
+                </Text>
+              </View>
+            </View>
+          </>
+        )}
+
         {/* Section 2: OEM Battery & Lock-Screen Protection */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          LOCK-SCREEN & BATTERY PROTECTION
+          {t('settings_section_battery', appLanguage)}
         </Text>
         <View
           style={[
@@ -478,7 +1297,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 3: Location & Radar */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          LOCATION & RADAR ACCURACY
+          {t('settings_section_location', appLanguage)}
         </Text>
         <View
           style={[
@@ -511,7 +1330,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 3: Notifications */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          SAFETY NOTIFICATIONS
+          {t('settings_section_notifications', appLanguage)}
         </Text>
         <View
           style={[
@@ -530,7 +1349,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Proximity Hazard Alerts
               </Text>
               <Text style={[styles.settingSub, { color: colors.textMuted }]}>
-                Saved preference (coming soon — alerts not yet active)
+                Show nearby high-severity hazard alert banner on the map
               </Text>
             </View>
             <Switch
@@ -551,7 +1370,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Safe Walk Arrival Confirmations
               </Text>
               <Text style={[styles.settingSub, { color: colors.textMuted }]}>
-                Saved preference (coming soon)
+                Show arrival confirmation modal when you complete a Safe Walk
               </Text>
             </View>
             <Switch
@@ -563,9 +1382,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </View>
         </View>
 
-        {/* Section 4: App Theme */}
+        {/* Section 4: App Theme & Language (LOC-1) */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          APPEARANCE & THEME
+          {t('settings_section_appearance', appLanguage)}{' '}
+          {t('language_label', appLanguage).toUpperCase()}
         </Text>
         <View
           style={[
@@ -622,11 +1442,54 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               );
             })}
           </View>
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <View style={{ paddingVertical: 10 }}>
+            <Text
+              style={[
+                styles.settingLabel,
+                { color: colors.textPrimary, marginBottom: 8 },
+              ]}
+            >
+              {t('language_label', appLanguage)}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              {getSupportedLanguages().map(lang => {
+                const selected = appLanguage === lang.code;
+                return (
+                  <TouchableOpacity
+                    key={lang.code}
+                    style={[
+                      styles.themeBtn,
+                      {
+                        backgroundColor: selected
+                          ? colors.primary
+                          : colors.backgroundInput,
+                        borderColor: selected
+                          ? colors.primaryLight
+                          : colors.border,
+                      },
+                    ]}
+                    onPress={() => handleSelectLanguage(lang.code)}
+                  >
+                    <Text
+                      style={[
+                        styles.themeBtnText,
+                        { color: selected ? '#FFFFFF' : colors.textSecondary },
+                        selected && { fontWeight: '800' },
+                      ]}
+                    >
+                      {lang.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
         </View>
 
         {/* Section 5: Security & Credentials */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          SECURITY & CREDENTIALS
+          {t('settings_section_security', appLanguage)}
         </Text>
         <View
           style={[
@@ -652,6 +1515,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     },
                   ],
                 );
+              } else if (isGoogleOnlyUser) {
+                Alert.alert(
+                  'Managed by Google',
+                  'This account uses Google Sign-In and does not have a Safora password. Manage your password in your Google Account settings.',
+                );
               } else {
                 setShowPasswordModal(true);
               }
@@ -668,13 +1536,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <Feather
                   name="key"
                   size={14}
-                  color={isGuest ? colors.textMuted : colors.textPrimary}
+                  color={
+                    isGuest || isGoogleOnlyUser
+                      ? colors.textMuted
+                      : colors.textPrimary
+                  }
                   style={{ marginRight: 8 }}
                 />
                 <Text
                   style={[
                     styles.actionItemText,
-                    { color: isGuest ? colors.textMuted : colors.textPrimary },
+                    {
+                      color:
+                        isGuest || isGoogleOnlyUser
+                          ? colors.textMuted
+                          : colors.textPrimary,
+                    },
                   ]}
                 >
                   Change Account Password
@@ -682,13 +1559,171 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </View>
               <Text
                 style={{
-                  color: isGuest ? colors.textMuted : colors.primary,
+                  color:
+                    isGuest || isGoogleOnlyUser
+                      ? colors.textMuted
+                      : colors.primary,
                   fontSize: 13,
                   fontWeight: '700',
                 }}
               >
-                {isGuest ? 'Locked (Guest)' : 'Update ›'}
+                {isGuest
+                  ? 'Locked (Guest)'
+                  : isGoogleOnlyUser
+                    ? 'Google Sign-In'
+                    : 'Update ›'}
               </Text>
+            </View>
+          </TouchableOpacity>
+
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+          <TouchableOpacity
+            style={styles.actionItem}
+            onPress={handleOpenDuressPinModal}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Feather
+                    name="lock"
+                    size={14}
+                    color={isGuest ? colors.textMuted : colors.textPrimary}
+                    style={{ marginRight: 8 }}
+                  />
+                  <Text
+                    style={[
+                      styles.actionItemText,
+                      {
+                        color: isGuest ? colors.textMuted : colors.textPrimary,
+                      },
+                    ]}
+                  >
+                    Calculator Duress PIN
+                  </Text>
+                </View>
+                <Text
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: 11,
+                    marginTop: 2,
+                  }}
+                >
+                  4–6 digit silent SOS code stored in encrypted device Keychain
+                  (no default PIN)
+                </Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: isGuest
+                    ? 'rgba(100, 116, 139, 0.15)'
+                    : hasDuressPin
+                      ? 'rgba(16, 185, 129, 0.15)'
+                      : 'rgba(245, 158, 11, 0.15)',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                }}
+              >
+                <Text
+                  style={{
+                    color: isGuest
+                      ? colors.textMuted
+                      : hasDuressPin
+                        ? '#10B981'
+                        : '#F59E0B',
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  {isGuest
+                    ? 'Locked'
+                    : hasDuressPin
+                      ? 'Configured'
+                      : 'Set PIN ›'}
+                </Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+          <TouchableOpacity
+            style={styles.actionItem}
+            onPress={handleOpenCodewordModal}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Feather
+                    name="message-square"
+                    size={14}
+                    color={isGuest ? colors.textMuted : colors.textPrimary}
+                    style={{ marginRight: 8 }}
+                  />
+                  <Text
+                    style={[
+                      styles.actionItemText,
+                      {
+                        color: isGuest ? colors.textMuted : colors.textPrimary,
+                      },
+                    ]}
+                  >
+                    Chat Duress Codeword
+                  </Text>
+                </View>
+                <Text
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: 11,
+                    marginTop: 2,
+                  }}
+                >
+                  Ordinary 3+ word phrase checked on-device to trigger silent SOS
+                </Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: isGuest
+                    ? 'rgba(100, 116, 139, 0.15)'
+                    : hasDuressCodeword
+                      ? 'rgba(16, 185, 129, 0.15)'
+                      : 'rgba(245, 158, 11, 0.15)',
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                }}
+              >
+                <Text
+                  style={{
+                    color: isGuest
+                      ? colors.textMuted
+                      : hasDuressCodeword
+                        ? '#10B981'
+                        : '#F59E0B',
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  {isGuest
+                    ? 'Locked'
+                    : hasDuressCodeword
+                      ? 'Configured'
+                      : 'Set Phrase ›'}
+                </Text>
+              </View>
             </View>
           </TouchableOpacity>
 
@@ -753,9 +1788,84 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </TouchableOpacity>
         </View>
 
+        {/* Section 5b: Anti-Coercion & Privacy Controls (D8 & D10) */}
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
+          {t('settings_section_privacy', appLanguage)}
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.backgroundCard,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <TouchableOpacity
+            style={styles.actionItem}
+            onPress={handleOpenVisibility}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text
+                  style={[styles.actionItemText, { color: colors.textPrimary }]}
+                >
+                  Who can see me right now
+                </Text>
+                <Text
+                  style={{
+                    color: colors.textMuted,
+                    fontSize: 11,
+                    marginTop: 2,
+                  }}
+                >
+                  Review active guardians, walks, check-ins, and SOS alerts
+                </Text>
+              </View>
+              <Text
+                style={{
+                  color: colors.primary,
+                  fontSize: 13,
+                  fontWeight: '700',
+                }}
+              >
+                Inspect ›
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+          <TouchableOpacity
+            style={[styles.actionItem, { opacity: isRunningSafeExit ? 0.6 : 1 }]}
+            onPress={handleTriggerSafeExit}
+            disabled={isRunningSafeExit}
+          >
+            <Text style={[styles.actionItemText, { color: '#EF4444' }]}>
+              Safe Exit: Remove all guardians &amp; end active walks
+            </Text>
+            <Text
+              style={{
+                color: colors.textMuted,
+                fontSize: 11,
+                marginTop: 2,
+              }}
+            >
+              Instantly revokes location/alert sharing while keeping your
+              account intact
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Section 6: Legal & Safety Policies */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          LEGAL & SAFETY POLICIES
+          {t('settings_section_legal', appLanguage)}
         </Text>
         <View
           style={[
@@ -805,7 +1915,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 7: Data & Actions */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          STORAGE & DATA
+          {t('settings_section_storage', appLanguage)}
         </Text>
         <View
           style={[
@@ -837,14 +1947,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </View>
 
         {/* Sign Out Button */}
-        <TouchableOpacity style={styles.signOutBtn} onPress={logout}>
+        <TouchableOpacity style={styles.signOutBtn} onPress={() => logout()}>
           <Text style={styles.signOutText}>
             {isGuest ? 'Exit Guest Mode' : 'Sign Out of SAFORA'}
           </Text>
         </TouchableOpacity>
 
         {/* Delete Account & Data */}
-        {!isGuest && (
+        {!isGuest && user?.deletionStatus !== 'pending_review' && (
           <TouchableOpacity
             style={styles.deleteAccountBtn}
             onPress={handleDeleteAccount}
@@ -857,21 +1967,586 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               style={{ marginRight: 6 }}
             />
             <Text style={styles.deleteAccountText}>
-              Delete Account & Personal Data
+              Request Account Deletion (7-Day Grace)
             </Text>
           </TouchableOpacity>
         )}
 
         <Text style={styles.versionFooter}>
-          SAFORA Community Safety Network • v1.0.0
+          SAFORA Beta • v2.0.0{'\n'}Do not rely on Safora as your only safety
+          measure. In an emergency, call 112.
         </Text>
       </ScrollView>
+
+      {/* D8: Who Can See Me Right Now Modal */}
+      <Modal
+        visible={showVisibilityModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowVisibilityModal(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.75)',
+            justifyContent: 'center',
+            padding: 22,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: colors.backgroundCard,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: colors.border,
+              padding: 20,
+              maxHeight: '75%',
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 12,
+              }}
+            >
+              <Text
+                style={{
+                  color: colors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: '800',
+                }}
+              >
+                Who Can See Me Right Now
+              </Text>
+              <TouchableOpacity onPress={() => setShowVisibilityModal(false)}>
+                <Feather name="x" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+            {visibilityLoading ? (
+              <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                Checking active sharing...
+              </Text>
+            ) : visibilityError ? (
+              <Text style={{ color: '#EF4444', fontSize: 13 }}>
+                {visibilityError}
+              </Text>
+            ) : (
+              <ScrollView style={{ gap: 10 }}>
+                <Text
+                  style={{
+                    color: colors.textPrimary,
+                    fontSize: 13,
+                    fontWeight: '700',
+                    marginBottom: 4,
+                  }}
+                >
+                  Active Guardians:{' '}
+                  {Array.isArray(visibilityData?.activeGuardians)
+                    ? visibilityData.activeGuardians.length
+                    : Array.isArray(visibilityData?.guardians)
+                      ? visibilityData.guardians.length
+                      : 0}
+                </Text>
+                <Text
+                  style={{
+                    color: colors.textSecondary,
+                    fontSize: 12.5,
+                    marginBottom: 8,
+                  }}
+                >
+                  Active Walks:{' '}
+                  {Array.isArray(visibilityData?.activeJourneys)
+                    ? visibilityData.activeJourneys.length
+                    : Array.isArray(visibilityData?.journeys)
+                      ? visibilityData.journeys.length
+                      : 0}{' '}
+                  · Check-ins:{' '}
+                  {Array.isArray(visibilityData?.activeCheckins)
+                    ? visibilityData.activeCheckins.length
+                    : 0}{' '}
+                  · Active SOS:{' '}
+                  {Array.isArray(visibilityData?.activeSosAlerts)
+                    ? visibilityData.activeSosAlerts.length
+                    : 0}
+                </Text>
+                {(
+                  visibilityData?.activeGuardians ||
+                  visibilityData?.guardians ||
+                  []
+                ).map((g: any, idx: number) => (
+                  <Text
+                    key={String(g.id ?? idx)}
+                    style={{
+                      color: colors.textSecondary,
+                      fontSize: 12.5,
+                      paddingVertical: 3,
+                    }}
+                  >
+                    • {g.name || 'Guardian'} ({g.relationship || g.status || 'Active'})
+                  </Text>
+                ))}
+              </ScrollView>
+            )}
+            <TouchableOpacity
+              style={{
+                marginTop: 14,
+                backgroundColor: colors.primary,
+                paddingVertical: 11,
+                borderRadius: 12,
+                alignItems: 'center',
+              }}
+              onPress={() => setShowVisibilityModal(false)}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
+                Close
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Change Password Modal */}
       <ChangePasswordModal
         visible={showPasswordModal}
         onClose={() => setShowPasswordModal(false)}
       />
+
+      {/* CHT-4 Chat Duress Codeword Modal */}
+      <Modal
+        visible={showCodewordModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowCodewordModal(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.75)',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: colors.backgroundCard,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: colors.border,
+              padding: 22,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 17,
+                fontWeight: '800',
+                color: colors.textPrimary,
+                marginBottom: 8,
+              }}
+            >
+              Chat Duress Codeword
+            </Text>
+            <Text
+              style={{
+                fontSize: 12,
+                color: colors.textSecondary,
+                lineHeight: 18,
+                marginBottom: 14,
+              }}
+            >
+              Choose an ordinary 3+ word phrase (min 10 chars, e.g. &ldquo;send
+              me the blue umbrella photo&rdquo;). Checked strictly on this
+              device before sending — triggers silent SOS with zero on-screen
+              indication.
+            </Text>
+            <TextInput
+              value={codewordInput}
+              onChangeText={t => {
+                setCodewordInput(t);
+                if (codewordError) setCodewordError(null);
+              }}
+              placeholder="Enter 3+ word phrase"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              style={{
+                backgroundColor: colors.backgroundInput,
+                borderColor: codewordError ? '#EF4444' : colors.border,
+                borderWidth: 1,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 11,
+                fontSize: 14,
+                color: colors.textPrimary,
+                marginBottom: 8,
+              }}
+            />
+            {codewordError && (
+              <Text style={{ color: '#EF4444', fontSize: 12, marginBottom: 8 }}>
+                {codewordError}
+              </Text>
+            )}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                }}
+                onPress={() => setShowCodewordModal(false)}
+              >
+                <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: colors.primary,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                }}
+                onPress={handleSaveCodeword}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
+                  Save Phrase
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {hasDuressCodeword && (
+              <TouchableOpacity
+                style={{
+                  marginTop: 12,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(239, 68, 68, 0.3)',
+                }}
+                onPress={handleRemoveCodeword}
+              >
+                <Text style={{ color: '#EF4444', fontSize: 12, fontWeight: '700' }}>
+                  Remove Codeword Phrase
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Hardened Account Deletion Modal (SEC-6) */}
+      <Modal
+        visible={showDeleteModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isDeletingAccount) setShowDeleteModal(false);
+        }}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.78)',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: colors.backgroundCard,
+              borderRadius: 18,
+              borderWidth: 1,
+              borderColor: 'rgba(239,68,68,0.4)',
+              padding: 20,
+              gap: 12,
+            }}
+          >
+            <Text style={{ color: '#F59E0B', fontSize: 17, fontWeight: '900' }}>
+              Request Account Deletion
+            </Text>
+            <Text
+              style={{
+                color: colors.textSecondary,
+                fontSize: 12.5,
+                lineHeight: 18.5,
+              }}
+            >
+              Submitting creates a pending deletion request with a 7-day grace
+              period and sends you a confirmation email. You can cancel anytime
+              from Profile or Settings during this window. Permanent deletion
+              and a final confirmation email happen only once reviewed and
+              approved by an admin.
+            </Text>
+
+            {deleteError ? (
+              <Text style={{ color: '#F87171', fontSize: 12, fontWeight: '700' }}>
+                {deleteError}
+              </Text>
+            ) : null}
+
+            <Text style={{ color: colors.textPrimary, fontSize: 12, fontWeight: '700' }}>
+              {isGoogleOnlyUser
+                ? `Type "${user?.email || ''}" to confirm:`
+                : 'Re-enter your password to confirm:'}
+            </Text>
+
+            <TextInput
+              style={{
+                backgroundColor: colors.backgroundInput,
+                borderWidth: 1,
+                borderColor: colors.border,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                color: colors.textPrimary,
+                fontSize: 14,
+              }}
+              placeholder={
+                isGoogleOnlyUser ? user?.email || 'you@example.com' : 'Password'
+              }
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry={!isGoogleOnlyUser}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType={isGoogleOnlyUser ? 'email-address' : 'default'}
+              value={isGoogleOnlyUser ? deleteConfirmEmail : deletePassword}
+              onChangeText={
+                isGoogleOnlyUser ? setDeleteConfirmEmail : setDeletePassword
+              }
+              editable={!isDeletingAccount}
+            />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  backgroundColor: colors.backgroundInput,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  alignItems: 'center',
+                }}
+                onPress={() => setShowDeleteModal(false)}
+                disabled={isDeletingAccount}
+              >
+                <Text
+                  style={{
+                    color: colors.textSecondary,
+                    fontWeight: '700',
+                    fontSize: 13,
+                  }}
+                >
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  flex: 1.4,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  backgroundColor: '#DC2626',
+                  alignItems: 'center',
+                  opacity: isDeletingAccount ? 0.6 : 1,
+                }}
+                onPress={handleConfirmDeleteAccount}
+                disabled={isDeletingAccount}
+              >
+                <Text
+                  style={{
+                    color: '#FFFFFF',
+                    fontWeight: '800',
+                    fontSize: 13,
+                  }}
+                >
+                  {isDeletingAccount ? 'Submitting...' : 'Request Deletion'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Calculator Duress PIN Configuration Modal */}
+      <Modal
+        visible={showDuressPinModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDuressPinModal(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.75)',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: colors.backgroundCard,
+              borderRadius: 20,
+              borderWidth: 1,
+              borderColor: colors.border,
+              padding: 22,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 8,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 17,
+                  fontWeight: '800',
+                  color: colors.textPrimary,
+                }}
+              >
+                Calculator Duress PIN
+              </Text>
+              <TouchableOpacity
+                onPress={() => setShowDuressPinModal(false)}
+                style={{ padding: 4 }}
+              >
+                <Feather name="x" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <Text
+              style={{
+                fontSize: 12,
+                color: colors.textSecondary,
+                lineHeight: 18,
+                marginBottom: 14,
+              }}
+            >
+              Set a unique 4–6 digit PIN to trigger silent SOS when you enter it
+              and press "=" in the Calculator decoy. There is no default PIN —
+              it is stored strictly in your device's encrypted Keychain.
+            </Text>
+
+            <TextInput
+              value={duressPinInput}
+              onChangeText={text => {
+                setDuressPinInput(text.replace(/[^0-9]/g, '').slice(0, 6));
+                if (duressPinError) setDuressPinError(null);
+              }}
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={6}
+              placeholder="Enter 4–6 digit PIN"
+              placeholderTextColor={colors.textMuted}
+              style={{
+                backgroundColor: colors.backgroundInput,
+                borderColor: duressPinError ? '#EF4444' : colors.border,
+                borderWidth: 1,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                fontSize: 18,
+                fontWeight: '700',
+                letterSpacing: 4,
+                color: colors.textPrimary,
+                marginBottom: 8,
+              }}
+            />
+
+            {duressPinError && (
+              <Text
+                style={{
+                  color: '#EF4444',
+                  fontSize: 12,
+                  marginBottom: 10,
+                  lineHeight: 16,
+                }}
+              >
+                {duressPinError}
+              </Text>
+            )}
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                }}
+                onPress={() => setShowDuressPinModal(false)}
+              >
+                <Text
+                  style={{
+                    color: colors.textSecondary,
+                    fontSize: 13,
+                    fontWeight: '700',
+                  }}
+                >
+                  Cancel
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={{
+                  flex: 1,
+                  backgroundColor: colors.primary,
+                  paddingVertical: 12,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                }}
+                onPress={handleSaveDuressPin}
+              >
+                <Text
+                  style={{
+                    color: '#FFFFFF',
+                    fontSize: 13,
+                    fontWeight: '800',
+                  }}
+                >
+                  Save PIN
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {hasDuressPin && (
+              <TouchableOpacity
+                style={{
+                  marginTop: 12,
+                  paddingVertical: 10,
+                  borderRadius: 12,
+                  alignItems: 'center',
+                  backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(239, 68, 68, 0.3)',
+                }}
+                onPress={handleRemoveDuressPin}
+              >
+                <Text
+                  style={{
+                    color: '#EF4444',
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  Remove Configured PIN
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
 
       {/* OEM Battery Optimization Guide Modal */}
       <Modal
@@ -1126,13 +2801,50 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 18,
     gap: 12,
-    paddingBottom: 40,
+    paddingBottom: 44,
+  },
+  deletionBanner: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 8,
+    marginBottom: 4,
+  },
+  deletionBannerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  deletionBannerTitle: {
+    color: '#F59E0B',
+    fontSize: 13.5,
+    fontWeight: '800',
+    flex: 1,
+  },
+  deletionBannerBody: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  deletionCancelBtn: {
+    marginTop: 2,
+    backgroundColor: '#F59E0B',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 40,
+  },
+  deletionCancelBtnText: {
+    color: '#0F172A',
+    fontSize: 12.5,
+    fontWeight: '800',
   },
   sectionTitle: {
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.1,
-    marginTop: 10,
+    marginTop: 14,
     marginBottom: 2,
     marginLeft: 4,
   },
@@ -1146,7 +2858,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 13,
   },
   settingInfo: {
     flex: 1,
@@ -1181,7 +2893,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   actionItem: {
-    paddingVertical: 12,
+    paddingVertical: 14,
   },
   actionItemText: {
     fontSize: 13,

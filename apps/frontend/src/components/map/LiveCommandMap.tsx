@@ -25,6 +25,26 @@ function MapCenterController({ lat, lng }: { lat: number; lng: number }) {
   return null;
 }
 
+type TileMode = 'matrix' | 'tactical' | 'satellite' | 'osm';
+
+const resolveInitialTileMode = (raw?: string | null): TileMode => {
+  switch ((raw || '').toLowerCase().trim()) {
+    case 'tactical':
+      return 'tactical';
+    case 'satellite':
+      return 'satellite';
+    case 'light':
+    case 'street':
+    case 'osm':
+      return 'osm';
+    case 'dark':
+    case 'matrix':
+    case 'default':
+    default:
+      return 'matrix';
+  }
+};
+
 export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
   hazards = [],
   sosAlerts = [],
@@ -33,25 +53,46 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
   onInspectPhoto,
   onSelectSos,
 }) => {
-  const [tileMode, setTileMode] = useState<'matrix' | 'tactical' | 'satellite' | 'osm'>('matrix');
+  const [tileMode, setTileMode] = useState<TileMode>(() =>
+    resolveInitialTileMode(
+      typeof window !== 'undefined' ? localStorage.getItem('safora_map_layer') : null
+    )
+  );
+
+  React.useEffect(() => {
+    const syncLayer = () => {
+      setTileMode(resolveInitialTileMode(localStorage.getItem('safora_map_layer')));
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === 'safora_map_layer') {
+        syncLayer();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('safora:settings-updated', syncLayer);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('safora:settings-updated', syncLayer);
+    };
+  }, []);
 
   const tileConfigs: Record<
     'matrix' | 'tactical' | 'satellite' | 'osm',
     { url: string; attribution: string; className?: string; label: string; maxZoom?: number }
   > = {
     matrix: {
-      url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | SAFORA Operations',
-      className: 'dark-matrix-tiles',
-      label: 'Dark Matrix',
-      maxZoom: 19,
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      attribution: '&copy; Esri, DeLorme, NAVTEQ | SAFORA Operations',
+      className: '',
+      label: 'Dark Canvas',
+      maxZoom: 16,
     },
     tactical: {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
       attribution: '&copy; Esri, DeLorme, NAVTEQ | SAFORA Operations',
       className: '',
       label: 'Tactical Gray',
-      maxZoom: 18,
+      maxZoom: 16,
     },
     satellite: {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -61,13 +102,28 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
       maxZoom: 18,
     },
     osm: {
-      url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | SAFORA Operations',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      attribution: '&copy; Esri | OpenFreeMap / OSM data',
       className: '',
       label: 'Street Map',
-      maxZoom: 19,
+      maxZoom: 16,
     },
   };
+
+  const validHazards = hazards.filter(
+    (hazard) =>
+      Number.isFinite(Number(hazard.latitude)) &&
+      Number.isFinite(Number(hazard.longitude))
+  );
+  const validSosAlerts = sosAlerts.filter(
+    (sos) =>
+      Number.isFinite(Number(sos.latitude)) &&
+      Number.isFinite(Number(sos.longitude))
+  );
+  const waterloggingCount = validHazards.filter((h) =>
+    (h.category || '').toLowerCase().includes('water')
+  ).length;
+  const generalHazardCount = validHazards.length - waterloggingCount;
 
   return (
     <div className="relative w-full h-full min-h-[340px] sm:min-h-[420px] rounded-2xl overflow-hidden border border-white/10 shadow-2xl isolate z-0">
@@ -95,79 +151,96 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
         />
 
         {/* Hazard Incident Pins */}
-        {hazards
-          .filter(
-            (hazard) =>
-              Number.isFinite(Number(hazard.latitude)) &&
-              Number.isFinite(Number(hazard.longitude))
-          )
-          .map((hazard) => (
-            <HazardMarker
-              key={`hazard-${hazard.id}`}
-              report={{
-                ...hazard,
-                latitude: Number(hazard.latitude),
-                longitude: Number(hazard.longitude),
-              }}
-              onInspectPhoto={onInspectPhoto}
-            />
-          ))}
+        {validHazards.map((hazard) => (
+          <HazardMarker
+            key={`hazard-${hazard.id}`}
+            report={{
+              ...hazard,
+              latitude: Number(hazard.latitude),
+              longitude: Number(hazard.longitude),
+            }}
+            onInspectPhoto={onInspectPhoto}
+          />
+        ))}
 
         {/* Emergency SOS Pulsing Beacons */}
-        {sosAlerts
-          .filter(
-            (sos) =>
-              Number.isFinite(Number(sos.latitude)) &&
-              Number.isFinite(Number(sos.longitude))
-          )
-          .map((sos) => (
-            <SosBeacon
-              key={`sos-${sos.id || sos.alertId}`}
-              id={sos.id || sos.alertId}
-              latitude={Number(sos.latitude)}
-              longitude={Number(sos.longitude)}
-              userName={sos.senderName || sos.userName || 'Emergency Alert'}
-              batteryPercentage={sos.batteryPercentage}
-              audioUrl={sos.audioUrl}
-              createdAt={sos.createdAt || sos.timestamp}
-              onSelect={() => onSelectSos && onSelectSos(sos)}
-            />
-          ))}
+        {validSosAlerts.map((sos) => (
+          <SosBeacon
+            key={`sos-${sos.id || sos.alertId}`}
+            id={sos.id || sos.alertId}
+            latitude={Number(sos.latitude)}
+            longitude={Number(sos.longitude)}
+            userName={sos.senderName || sos.userName || 'Emergency Alert'}
+            batteryPercentage={sos.batteryPercentage}
+            audioUrl={sos.audioUrl}
+            createdAt={sos.createdAt || sos.timestamp}
+            onSelect={() => onSelectSos && onSelectSos(sos)}
+          />
+        ))}
       </MapContainer>
 
-      {/* Floating Tactical Layer Selector Controls */}
-      <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center gap-1 p-1 rounded-xl bg-obsidian-850/95 backdrop-blur-md border border-white/10 shadow-xl max-w-[calc(100%-4rem)] justify-end">
-        <div className="hidden sm:flex items-center gap-1 px-1.5 text-gray-400">
-          <Layers className="w-3.5 h-3.5 text-indigo-400" />
+      {/* Top Overlay Bar: Status Pill (left, clear of zoom controls) + Layer Selector (right) */}
+      <div className="pointer-events-none absolute top-3 left-14 right-3 z-10 flex items-start justify-between gap-2">
+        <div className="pointer-events-auto hidden md:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-obsidian-850/90 backdrop-blur-md border border-white/10 shadow-xl text-[11px] font-mono shrink-0">
+          <span className="flex items-center gap-1.5 text-emerald-300 font-semibold">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            Live Grid
+          </span>
+          <span className="h-3 w-px bg-white/15" aria-hidden="true" />
+          <span className="text-gray-300 whitespace-nowrap">
+            {tileConfigs[tileMode].label}
+          </span>
         </div>
-        {(['matrix', 'tactical', 'satellite', 'osm'] as const).map((mode) => (
-          <button
-            key={mode}
-            onClick={() => setTileMode(mode)}
-            className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg text-[10px] sm:text-[11px] font-mono font-medium transition-all ${
-              tileMode === mode
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'text-gray-400 hover:text-white hover:bg-white/5'
-            }`}
-          >
-            {tileConfigs[mode].label}
-          </button>
-        ))}
+
+        {/* Floating Tactical Layer Selector Controls */}
+        <div
+          role="group"
+          aria-label="Map layer selector"
+          className="pointer-events-auto ml-auto flex flex-wrap items-center gap-1 p-1 rounded-xl bg-obsidian-850/92 backdrop-blur-md border border-white/10 shadow-xl justify-end"
+        >
+          <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider text-gray-400 border-r border-white/10 mr-0.5">
+            <Layers className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="hidden lg:inline">Layer</span>
+          </div>
+          {(['matrix', 'tactical', 'satellite', 'osm'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={tileMode === mode}
+              onClick={() => setTileMode(mode)}
+              className={`px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-mono font-medium transition-all whitespace-nowrap ${
+                tileMode === mode
+                  ? 'bg-indigo-600 text-white shadow-md ring-1 ring-indigo-400/40'
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              {tileConfigs[mode].label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Live Map Legend */}
-      <div className="absolute bottom-3 left-3 z-10 bg-obsidian-850/90 backdrop-blur-md border border-white/10 p-2 sm:p-3 rounded-xl shadow-xl flex flex-wrap items-center gap-2 sm:gap-4 text-[10px] sm:text-xs max-w-[calc(100%-1.5rem)]">
-        <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-red-500 animate-ping"></span>
-          <span className="text-gray-300 font-medium">SOS Beacon</span>
+      <div className="absolute bottom-3 left-3 z-10 bg-obsidian-850/92 backdrop-blur-md border border-white/10 px-3 py-2 rounded-xl shadow-xl flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[10px] sm:text-[11px] max-w-[calc(100%-1.5rem)] md:max-w-[calc(100%-14rem)]">
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" />
+          </span>
+          <span className="text-gray-200 font-medium">SOS Beacon</span>
+          <span className="font-mono text-[10px] text-red-300/90">{validSosAlerts.length}</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-amber-500"></span>
-          <span className="text-gray-300 font-medium">Hazard</span>
+        <span className="hidden sm:inline h-3 w-px bg-white/15" aria-hidden="true" />
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
+          <span className="text-gray-200 font-medium">Hazard</span>
+          <span className="font-mono text-[10px] text-amber-300/90">{generalHazardCount}</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-cyan-500"></span>
-          <span className="text-gray-300 font-medium">Waterlogging</span>
+        <span className="hidden sm:inline h-3 w-px bg-white/15" aria-hidden="true" />
+        <div className="flex items-center gap-2 whitespace-nowrap">
+          <span className="w-2.5 h-2.5 rounded-full bg-cyan-500 shrink-0" />
+          <span className="text-gray-200 font-medium">Waterlogging</span>
+          <span className="font-mono text-[10px] text-cyan-300/90">{waterloggingCount}</span>
         </div>
       </div>
     </div>

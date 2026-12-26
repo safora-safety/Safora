@@ -7,6 +7,7 @@ import {
   afterEach,
 } from "@jest/globals";
 import { AuthService } from "../services/authService";
+import { RefreshTokenService } from "../services/refreshTokenService";
 import { UserRepository } from "../repositories/userRepository";
 import { AppError } from "../errors/AppError";
 import { OAuth2Client } from "google-auth-library";
@@ -24,6 +25,12 @@ describe("Google OAuth Security & Audience Validation (/api/auth/google)", () =>
     jest.clearAllMocks();
     originalFetch = (global as any).fetch;
     verifyIdTokenSpy = jest.spyOn(OAuth2Client.prototype, "verifyIdToken");
+    jest.spyOn(RefreshTokenService, "issueToken").mockResolvedValue({
+      id: 1,
+      refreshToken: "mock-refresh-token-value-1234567890",
+      familyId: "mock-family-id",
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
   });
 
   afterEach(() => {
@@ -180,6 +187,7 @@ describe("Google OAuth Security & Audience Validation (/api/auth/google)", () =>
       expect(result).toBeDefined();
       expect(result.user.email).toBe("citizen@safora.app");
       expect(result.token).toBeDefined();
+      expect(result.refreshToken).toBeDefined();
     });
 
     it("should successfully authenticate legitimate Safora token via fallback tokeninfo when verifyIdToken fails transiently", async () => {
@@ -220,6 +228,7 @@ describe("Google OAuth Security & Audience Validation (/api/auth/google)", () =>
       expect(result).toBeDefined();
       expect(result.user.email).toBe("citizen@safora.app");
       expect(result.token).toBeDefined();
+      expect(result.refreshToken).toBeDefined();
     });
   });
 });

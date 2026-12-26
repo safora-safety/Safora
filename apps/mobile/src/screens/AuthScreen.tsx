@@ -375,6 +375,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               secureTextEntry={!showPassword}
               autoCapitalize="none"
             />
+            {activeTab === 'login' && (
+              <TouchableOpacity
+                onPress={() =>
+                  navigation.navigate('ForgotPassword', {
+                    prefillEmail: email.trim(),
+                  })
+                }
+                style={{ alignSelf: 'flex-end', marginTop: 4 }}
+              >
+                <Text style={styles.showToggleText}>Forgot password?</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Submit Button */}

@@ -1,3 +1,5 @@
+> **Historical V1 Snapshot:** This document is preserved as the frozen V1 baseline. The current repository implements V2 Phases 0–8 — see [docs/v2/README.md](../v2/README.md) and [docs/project-status.md](../project-status.md) for live status.
+
 # Safora Documentation – Version 1
 
 > **Status: complete.** Version 1 is the college-submission release of Safora. All six objectives of the synopsis are implemented, deployed and verified (104 automated tests and 143 field test cases, all passing).

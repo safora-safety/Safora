@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | V2 – planned |
+| **Version** | V2 – **Implemented** (`MAP-2` hosted PMTiles packs deferred) |
 | **Covers** | MAP-1 to MAP-9, including MAP-7b, MAP-9c, MAP-9d and MAP-9e |
 | **Related** | [`environmental-hazards.md`](./environmental-hazards.md) (WX-1 to WX-3), [`references.md`](./references.md) |
 | **Status tags** | ✅ verified · 📄 documented only · 🔬 needs a test · 🗓 planned |
@@ -64,7 +64,7 @@ Indian law has specific rules about how the national boundary is drawn. OSM-deri
 
 ---
 
-## 2. Offline Map Packs (MAP-2)
+## 2. Offline Map Packs (MAP-2) *(deferred)*
 
 This is now the **reliability fallback** for the online basemap and the offline story. It is scheduled in M8, but should be brought forward if OpenFreeMap proves unreliable during the beta.
 
@@ -223,7 +223,8 @@ Information on lit streets depends on OSM tagging, which may be sparse in Dehrad
 
 - **Layers:** police stations, hospitals and clinics, pharmacies and 24-hour shops.
 - **Source:** OpenStreetMap through a one-off import, not live queries. Stored in `safe_places(id, osm_id, type, name, phone, opening_hours, location geography)` and refreshed monthly by a script (use Overpass sparingly or a regional extract).
-- **Query** with `ST_DWithin` within 2 km of the user; a "Nearest safe place" button opens directions and offers a call button when a number is known.
+- **Query** via `GET /api/safe-places/nearby?lat=&lng=&radius=` with `ST_DWithin` (default 2 km, max 10 km); returns both OSM `places` and verified `safeStops`. Admin manages verified stops via `POST /api/safe-places/stops` and `PATCH /api/safe-places/stops/:id`.
+- **Place safety audits:** users submit and read SafetiPin-style 9-factor audits via `/api/place-audits`.
 - **Verify by hand** the roughly 30 places nearest the university and central Dehradun (OSM completeness there is unknown 🔬) and add missing ones through the curated list (section 3).
 
 ### MAP-7b – "Safe stop" verified local spots
@@ -273,7 +274,8 @@ Early builds used one 24-hour half-life for every category, so a broken streetli
 | Harassment or suspicious activity | 72 hours | Fades but matters |
 | Landslide or blocked road (new) | Until cleared | Persists until someone says it is cleared |
 | Wildlife sighting (new) | 48 hours | Animals move |
-| Poor mobile coverage (new) | None (static) | A property of the place |
+| Poor mobile coverage | None (static) | A property of the place |
+| Damaged bridge (`damaged_bridge`) | 14 days (static Zone IV/V multiplier) | Structural river-crossing risk until repaired |
 
 ### "Still there" and "Cleared" confirmations
 Each hazard card offers **Still there** (extends life) and **Cleared**. After 2 unique "cleared" votes the status becomes `resolved`. This uses the `report_confirmations` table with a `vote` column (`present` or `cleared`), unique per user (SEC-3).

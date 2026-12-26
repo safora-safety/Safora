@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL } from './apiClient';
+import { getAccessToken } from './tokenService';
 
 let socket: Socket | null = null;
 const pendingAudioChunks: any[] = [];
@@ -11,6 +11,7 @@ const SOCKET_URL = API_BASE_URL.replace(/\/api\/?$/, '');
 
 const activeRooms = new Set<string | number>();
 const activeSosRooms = new Set<string | number>();
+const activeChatRooms = new Set<string>();
 const eventListeners = new Map<string, Set<(payload: any) => void>>();
 
 function registerListener(
@@ -41,7 +42,7 @@ export async function ensureSocketConnected(
     return socket;
   }
   try {
-    const token = await AsyncStorage.getItem('@safora_token');
+    const token = await getAccessToken();
     if (token && token !== 'guest-session-token') {
       const s = connectSocket(token);
       if (s.connected) {
@@ -119,6 +120,9 @@ export function connectSocket(jwt: string): Socket {
     });
     activeSosRooms.forEach(id => {
       socket?.emit('sos:join', { alertId: id });
+    });
+    activeChatRooms.forEach(threadId => {
+      socket?.emit('chat:join', { threadId });
     });
 
     // Flush any pending emergency audio slices
@@ -229,10 +233,61 @@ export function onSosAudio(cb: (payload: any) => void): () => void {
   return registerListener('sos:audio', cb);
 }
 
+export function onSosAcked(cb: (payload: any) => void): () => void {
+  return registerListener('sos:acked', cb);
+}
+
+export function onSosStatus(cb: (payload: any) => void): () => void {
+  return registerListener('sos:status', cb);
+}
+
+// V2 Phase 7: Real-time chat thread helpers (CHT-1 / CHT-2)
+export function joinChatThreadRoom(threadId: string): void {
+  if (!threadId) return;
+  activeChatRooms.add(threadId);
+  if (socket?.connected) {
+    socket.emit('chat:join', { threadId });
+  } else {
+    ensureSocketConnected(4000)
+      .then(s => {
+        if (s?.connected) {
+          s.emit('chat:join', { threadId });
+        }
+      })
+      .catch(() => {});
+  }
+}
+
+export function leaveChatThreadRoom(threadId: string): void {
+  activeChatRooms.delete(threadId);
+  if (socket) {
+    socket.emit('chat:leave', { threadId });
+  }
+}
+
+export function onChatMessage(
+  cb: (payload: { threadId: string; message: any }) => void,
+): () => void {
+  return registerListener('chat:message', cb);
+}
+
+export function onChatRead(
+  cb: (payload: { threadId: string; readerId: number; readAt: string }) => void,
+): () => void {
+  return registerListener('chat:read', cb);
+}
+
+export function onChatDeleted(
+  cb: (payload: { threadId: string; messageId: number }) => void,
+): () => void {
+  return registerListener('chat:deleted', cb);
+}
+
 export function disconnectSocket(options?: { clearRooms?: boolean }): void {
   if (options?.clearRooms !== false) {
     activeRooms.clear();
     activeSosRooms.clear();
+    activeChatRooms.clear();
     pendingAudioChunks.length = 0;
   }
   if (socket) {

@@ -35,6 +35,46 @@ services:
         sync: false
       - key: INTERNAL_TICK_SECRET
         sync: false
+      - key: JWT_EXPIRES_IN
+        value: 15m
+      - key: REFRESH_TOKEN_DAYS
+        value: "30"
+      - key: BREVO_SMTP_USER
+        sync: false
+      - key: BREVO_SMTP_PASS
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: SENDER_EMAIL
+        sync: false
+      - key: OTP_HMAC_SECRET
+        sync: false
+      - key: BREVO_WEBHOOK_SECRET
+        sync: false
+      - key: MEDICAL_CARD_ENC_KEY
+        sync: false
+      - key: CORRIDOR_THRESHOLD_METERS
+        value: "150"
+      - key: RETENTION_DAYS
+        value: "90"
+      - key: RETENTION_DRY_RUN
+        value: "true"
+      - key: STADIA_API_KEY
+        sync: false
+      - key: ORS_API_KEY
+        sync: false
+      - key: USGS_RADIUS_KM
+        value: "200"
+      - key: USGS_MIN_MAG
+        value: "3.5"
+      - key: APP_LATEST_VERSION
+        value: 2.0.0
+      - key: APP_MIN_SUPPORTED_VERSION
+        value: 1.0.0
+      - key: APP_CRITICAL_UPDATE
+        value: "false"
+      - key: APP_RELEASES_URL
+        value: https://github.com/AmanSinghKunwar/Safora/releases
 
   - type: static
     name: safora-admin

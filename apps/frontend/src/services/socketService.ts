@@ -6,6 +6,7 @@ export const SOCKET_URL =
 class SocketService {
   private socket: Socket | null = null;
   private isConnected = false;
+  private currentToken: string | null = null;
 
   connect(explicitToken?: string | null): Socket | null {
     const token = explicitToken || localStorage.getItem('safora_admin_token');
@@ -15,12 +16,19 @@ class SocketService {
     }
 
     if (this.socket) {
-      if (this.socket.connected) {
-        return this.socket;
+      const tokenChanged = this.currentToken !== token;
+      this.currentToken = token;
+      this.socket.auth = { token };
+      if (tokenChanged) {
+        // Re-authenticate on the existing Socket instance so listeners & rooms remain attached
+        this.socket.disconnect();
+        this.socket.connect();
+      } else if (!this.socket.connected) {
+        this.socket.connect();
       }
-      this.socket.disconnect();
-      this.socket = null;
+      return this.socket;
     }
+    this.currentToken = token;
 
     this.socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],

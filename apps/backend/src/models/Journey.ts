@@ -19,6 +19,14 @@ export interface JourneyRow {
   last_seen_at?: Date | string | null;
   deviated_at?: Date | string | null;
   escalated_at?: Date | string | null;
+  // V2 Phase 3 columns
+  mode?: string | null;
+  type?: string | null;
+  escalation_reason?: string | null;
+  lost_contact_warned_at?: Date | string | null;
+  lost_contact_soft_notified_at?: Date | string | null;
+  overdue_warned_at?: Date | string | null;
+  overdue_soft_notified_at?: Date | string | null;
 }
 
 export interface JourneyEntity {
@@ -29,6 +37,9 @@ export interface JourneyEntity {
   plannedRoute?: Coordinates[] | [number, number][];
   trustedContactIds: number[];
   status: JourneyStatus;
+  type: "safe_walk" | "walk_with_me";
+  mode: "walk" | "bike" | "scooter" | "car";
+  escalationReason?: string | null;
   startedAt: string;
   expectedArrivalAt?: string;
   endedAt?: string;
@@ -50,6 +61,12 @@ export class JourneyModel {
       plannedRoute: row.planned_route || undefined,
       trustedContactIds: row.trusted_contact_ids || [],
       status: row.status || "active",
+      type: row.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+      mode:
+        row.mode === "bike" || row.mode === "scooter" || row.mode === "car"
+          ? row.mode
+          : "walk",
+      escalationReason: row.escalation_reason || null,
       startedAt:
         row.started_at instanceof Date
           ? row.started_at.toISOString()

@@ -15,23 +15,26 @@ import {
   reportCreateRateLimiter,
   photoUploadRateLimiter,
   reportConfirmRateLimiter,
+  spatialReadRateLimiter,
 } from "../middleware/rateLimiter";
 import {
   createReportSchema,
   moderateReportSchema,
+  confirmReportSchema,
   nearbyReportsQuerySchema,
 } from "../validation/schemas";
 import {
   uploadMiddleware,
   CloudinaryService,
 } from "../services/cloudinaryService";
+import { parseJpegExif } from "../utils/exifParser";
 import { AppError } from "../errors/AppError";
 
 const router = Router();
 
 // Public / Authenticated read routes (Identity stripped unless staff)
 router.get("/", optionalAuth as any, getReports);
-router.get("/clusters", getDbscanClusters);
+router.get("/clusters", spatialReadRateLimiter, getDbscanClusters);
 router.get(
   "/analytics/summary",
   authMiddleware as any,
@@ -44,7 +47,7 @@ router.get(
   validateQuery(nearbyReportsQuerySchema),
   getNearbyReports,
 );
-router.get("/safety-score", getSafetyScore);
+router.get("/safety-score", spatialReadRateLimiter, getSafetyScore);
 
 // Mutation routes
 router.post(
@@ -64,6 +67,8 @@ router.post(
       if (!req.file) {
         throw new AppError("No photo file provided", 400);
       }
+      // MAP-9e: Non-blocking pure-TS EXIF extraction (never throws or rejects valid photos)
+      const exif = parseJpegExif(req.file.buffer);
       const result = await CloudinaryService.uploadHazardPhoto(
         req.file.buffer,
         req.file.originalname,
@@ -72,6 +77,7 @@ router.post(
         success: true,
         photoUrl: result.url,
         publicId: result.publicId,
+        exif,
       });
     } catch (err) {
       next(err);
@@ -82,6 +88,7 @@ router.patch(
   "/:id/confirm",
   authMiddleware as any,
   reportConfirmRateLimiter,
+  validateBody(confirmReportSchema),
   confirmReport,
 );
 router.patch(

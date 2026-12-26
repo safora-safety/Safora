@@ -1,6 +1,9 @@
 import { db } from "../config/database";
 import { UserRow } from "../models/User";
 
+const USER_PUBLIC_COLUMNS =
+  "id, name, email, phone, blood_group, emergency_notes, role, is_active, auth_provider, google_id, avatar_url, avatar_public_id, deletion_requested_at, deletion_scheduled_for, deletion_reason, deletion_status, age, age_notice_ack, age_confirmed_18_plus, age_confirmed_at, consents, terms_accepted_at, email_verified_at, email_bounced_at, token_version, language, created_at";
+
 export class UserRepository {
   static async findByEmail(email: string): Promise<UserRow | null> {
     const result = await db.query(
@@ -12,7 +15,7 @@ export class UserRepository {
 
   static async findById(id: string | number): Promise<UserRow | null> {
     const result = await db.query(
-      "SELECT id, name, email, phone, blood_group, emergency_notes, role, is_active, auth_provider, google_id, avatar_url, age, age_notice_ack, terms_accepted_at, password_changed_at, created_at FROM users WHERE id = $1 LIMIT 1;",
+      "SELECT id, name, email, phone, blood_group, emergency_notes, role, is_active, auth_provider, google_id, avatar_url, avatar_public_id, deletion_requested_at, deletion_scheduled_for, deletion_reason, deletion_status, age, age_notice_ack, age_confirmed_18_plus, age_confirmed_at, consents, terms_accepted_at, password_changed_at, email_verified_at, email_bounced_at, token_version, language, created_at FROM users WHERE id = $1 LIMIT 1;",
       [id],
     );
     return result.rows[0] || null;
@@ -33,9 +36,9 @@ export class UserRepository {
     avatarUrl?: string;
   }): Promise<UserRow> {
     const result = await db.query(
-      `INSERT INTO users (name, email, google_id, auth_provider, avatar_url, role)
-       VALUES ($1, $2, $3, 'google', $4, 'user')
-       RETURNING id, name, email, phone, blood_group, emergency_notes, role, is_active, auth_provider, google_id, avatar_url, age, age_notice_ack, terms_accepted_at, created_at;`,
+      `INSERT INTO users (name, email, google_id, auth_provider, avatar_url, role, email_verified_at)
+       VALUES ($1, $2, $3, 'google', $4, 'user', CURRENT_TIMESTAMP)
+       RETURNING ${USER_PUBLIC_COLUMNS};`,
       [
         data.name.trim(),
         data.email.toLowerCase().trim(),
@@ -55,7 +58,7 @@ export class UserRepository {
     const result = await db.query(
       `INSERT INTO users (name, email, phone, password, auth_provider)
        VALUES ($1, $2, $3, $4, 'local')
-       RETURNING id, name, email, phone, blood_group, emergency_notes, role, auth_provider, google_id, avatar_url, age, age_notice_ack, terms_accepted_at, created_at;`,
+       RETURNING ${USER_PUBLIC_COLUMNS};`,
       [
         data.name.trim(),
         data.email.toLowerCase().trim(),
@@ -77,12 +80,23 @@ export class UserRepository {
       fcm_token?: string | null;
       google_id?: string | null;
       avatar_url?: string | null;
+      avatar_public_id?: string | null;
+      deletion_requested_at?: Date | string | "CURRENT_TIMESTAMP" | null;
+      deletion_scheduled_for?: Date | string | null;
+      deletion_reason?: string | null;
+      deletion_status?: "none" | "pending_review" | "cancelled";
       auth_provider?: string | null;
       password?: string | null;
       password_changed_at?: Date | string | "CURRENT_TIMESTAMP" | null;
       age?: number | null;
       age_notice_ack?: boolean | null;
-      terms_accepted_at?: Date | string | null;
+      age_confirmed_18_plus?: boolean | null;
+      age_confirmed_at?: Date | string | "CURRENT_TIMESTAMP" | null;
+      consents?: Record<string, boolean> | null;
+      terms_accepted_at?: Date | string | "CURRENT_TIMESTAMP" | null;
+      email_verified_at?: Date | string | "CURRENT_TIMESTAMP" | null;
+      email_bounced_at?: Date | string | "CURRENT_TIMESTAMP" | null;
+      language?: string | null;
     },
   ): Promise<UserRow | null> {
     const fields: string[] = [];
@@ -121,6 +135,34 @@ export class UserRepository {
       fields.push(`avatar_url = $${idx++}`);
       values.push(data.avatar_url);
     }
+    if (data.avatar_public_id !== undefined) {
+      fields.push(`avatar_public_id = $${idx++}`);
+      values.push(data.avatar_public_id);
+    }
+    if (data.deletion_requested_at === "CURRENT_TIMESTAMP") {
+      fields.push(`deletion_requested_at = CURRENT_TIMESTAMP`);
+    } else if (data.deletion_requested_at !== undefined) {
+      fields.push(`deletion_requested_at = $${idx++}`);
+      values.push(
+        data.deletion_requested_at ? new Date(data.deletion_requested_at) : null,
+      );
+    }
+    if (data.deletion_scheduled_for !== undefined) {
+      fields.push(`deletion_scheduled_for = $${idx++}`);
+      values.push(
+        data.deletion_scheduled_for
+          ? new Date(data.deletion_scheduled_for)
+          : null,
+      );
+    }
+    if (data.deletion_reason !== undefined) {
+      fields.push(`deletion_reason = $${idx++}`);
+      values.push(data.deletion_reason);
+    }
+    if (data.deletion_status !== undefined) {
+      fields.push(`deletion_status = $${idx++}`);
+      values.push(data.deletion_status);
+    }
     if (data.auth_provider !== undefined) {
       fields.push(`auth_provider = $${idx++}`);
       values.push(data.auth_provider);
@@ -145,11 +187,51 @@ export class UserRepository {
       fields.push(`age_notice_ack = $${idx++}`);
       values.push(Boolean(data.age_notice_ack));
     }
-    if (data.terms_accepted_at !== undefined) {
+    if (data.age_confirmed_18_plus !== undefined) {
+      fields.push(`age_confirmed_18_plus = $${idx++}`);
+      values.push(Boolean(data.age_confirmed_18_plus));
+    }
+    if (data.age_confirmed_at === "CURRENT_TIMESTAMP") {
+      fields.push(`age_confirmed_at = CURRENT_TIMESTAMP`);
+    } else if (data.age_confirmed_at !== undefined) {
+      fields.push(`age_confirmed_at = $${idx++}`);
+      values.push(
+        data.age_confirmed_at ? new Date(data.age_confirmed_at) : null,
+      );
+    }
+    if (data.consents !== undefined) {
+      fields.push(
+        `consents = COALESCE(consents, '{}'::jsonb) || $${idx++}::jsonb`,
+      );
+      values.push(JSON.stringify(data.consents || {}));
+    }
+    if (data.terms_accepted_at === "CURRENT_TIMESTAMP") {
+      fields.push(`terms_accepted_at = CURRENT_TIMESTAMP`);
+    } else if (data.terms_accepted_at !== undefined) {
       fields.push(`terms_accepted_at = $${idx++}`);
       values.push(
         data.terms_accepted_at ? new Date(data.terms_accepted_at) : null,
       );
+    }
+    if (data.email_verified_at === "CURRENT_TIMESTAMP") {
+      fields.push(`email_verified_at = CURRENT_TIMESTAMP`);
+    } else if (data.email_verified_at !== undefined) {
+      fields.push(`email_verified_at = $${idx++}`);
+      values.push(
+        data.email_verified_at ? new Date(data.email_verified_at) : null,
+      );
+    }
+    if (data.email_bounced_at === "CURRENT_TIMESTAMP") {
+      fields.push(`email_bounced_at = CURRENT_TIMESTAMP`);
+    } else if (data.email_bounced_at !== undefined) {
+      fields.push(`email_bounced_at = $${idx++}`);
+      values.push(
+        data.email_bounced_at ? new Date(data.email_bounced_at) : null,
+      );
+    }
+    if (data.language !== undefined) {
+      fields.push(`language = $${idx++}`);
+      values.push(data.language || "en");
     }
 
     if (fields.length === 0) {
@@ -161,7 +243,7 @@ export class UserRepository {
       UPDATE users
       SET ${fields.join(", ")}
       WHERE id = $${idx}
-      RETURNING id, name, email, phone, blood_group, emergency_notes, role, is_active, auth_provider, google_id, avatar_url, age, age_notice_ack, terms_accepted_at, created_at;
+      RETURNING ${USER_PUBLIC_COLUMNS};
     `;
 
     const result = await db.query(query, values);
@@ -204,7 +286,7 @@ export class UserRepository {
     const offsetParam = `$${idx++}`;
 
     const query = `
-      SELECT id, name, email, phone, blood_group, emergency_notes, role, is_active, age, age_notice_ack, terms_accepted_at, created_at
+      SELECT ${USER_PUBLIC_COLUMNS}
       FROM users
       ${whereClause}
       ORDER BY created_at DESC
@@ -255,7 +337,7 @@ export class UserRepository {
       `UPDATE users
        SET role = $1
        WHERE id = $2
-       RETURNING id, name, email, phone, blood_group, emergency_notes, role, is_active, created_at;`,
+       RETURNING ${USER_PUBLIC_COLUMNS};`,
       [role, id],
     );
     return result.rows[0] || null;
@@ -265,14 +347,46 @@ export class UserRepository {
     id: string | number,
     isActive: boolean,
   ): Promise<UserRow | null> {
+    const result = isActive
+      ? await db.query(
+          `UPDATE users
+           SET is_active = TRUE
+           WHERE id = $1
+           RETURNING ${USER_PUBLIC_COLUMNS};`,
+          [id],
+        )
+      : await db.query(
+          `UPDATE users
+           SET is_active = FALSE,
+               token_version = token_version + 1
+           WHERE id = $1
+           RETURNING ${USER_PUBLIC_COLUMNS};`,
+          [id],
+        );
+    return result.rows[0] || null;
+  }
+
+  static async incrementTokenVersion(
+    id: string | number,
+  ): Promise<number | null> {
     const result = await db.query(
       `UPDATE users
-       SET is_active = $1
-       WHERE id = $2
-       RETURNING id, name, email, phone, blood_group, emergency_notes, role, is_active, created_at;`,
-      [isActive, id],
+       SET token_version = token_version + 1
+       WHERE id = $1
+       RETURNING token_version;`,
+      [id],
     );
-    return result.rows[0] || null;
+    return result.rows[0] ? Number(result.rows[0].token_version) : null;
+  }
+
+  static async markEmailBounced(email: string): Promise<boolean> {
+    const result = await db.query(
+      `UPDATE users
+       SET email_bounced_at = COALESCE(email_bounced_at, CURRENT_TIMESTAMP)
+       WHERE email = $1;`,
+      [email.toLowerCase().trim()],
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   static async deleteUser(id: string | number): Promise<boolean> {

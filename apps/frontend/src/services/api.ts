@@ -1,8 +1,12 @@
-import axios from 'axios';
+import axios, { AxiosHeaders, AxiosRequestConfig } from 'axios';
 
 // Defaults to live Render backend, or local dev if specified in .env
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'https://safora-backend.onrender.com/api';
+
+export const TOKEN_KEY = 'safora_admin_token';
+export const REFRESH_TOKEN_KEY = 'safora_admin_refresh_token';
+export const USER_KEY = 'safora_admin_user';
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -12,19 +16,46 @@ export const apiClient = axios.create({
   },
 });
 
+let tokenRefreshedCallback: ((token: string, user?: unknown) => void) | null = null;
+let sessionClearedCallback: (() => void) | null = null;
+let refreshPromise: Promise<RefreshResult> | null = null;
+
+type RefreshResult =
+  | { status: 'ok'; token: string }
+  | { status: 'invalid' }
+  | { status: 'transient' };
+
+export function setAuthCallbacks(callbacks: {
+  onTokenRefreshed?: (token: string, user?: unknown) => void;
+  onSessionCleared?: () => void;
+}): void {
+  tokenRefreshedCallback = callbacks.onTokenRefreshed || null;
+  sessionClearedCallback = callbacks.onSessionCleared || null;
+}
+
 // Request interceptor: Attach operator's JWT token
 apiClient.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('safora_admin_token');
+    const token = localStorage.getItem(TOKEN_KEY);
     if (token && config.headers) {
-      config.headers.Authorization = `Bearer ${token}`;
+      const headers = AxiosHeaders.from(config.headers as any);
+      headers.set('Authorization', `Bearer ${token}`);
+      config.headers = headers;
     }
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-const AUTH_401_EXCLUDED_PATHS = ['/auth/login', '/auth/google', '/auth/change-password'];
+const AUTH_401_EXCLUDED_PATHS = [
+  '/auth/login',
+  '/auth/google',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/change-password',
+];
 
 function isExcludedAuthRequest(url?: string): boolean {
   if (!url) return false;
@@ -35,17 +66,131 @@ function isExcludedAuthRequest(url?: string): boolean {
   );
 }
 
-// Response interceptor: Handle unauthorized/expired tokens
+function clearStoredSession(): void {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+  if (sessionClearedCallback) {
+    sessionClearedCallback();
+    return;
+  }
+  if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+    window.location.assign('/login');
+  }
+}
+
+async function runLockedRefresh(failedToken?: string | null): Promise<RefreshResult> {
+  // If another tab already rotated the token while we waited for the lock, reuse it!
+  const currentToken = localStorage.getItem(TOKEN_KEY);
+  if (currentToken && failedToken && currentToken !== failedToken) {
+    return { status: 'ok', token: currentToken };
+  }
+
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!refreshToken) return { status: 'invalid' };
+
+  try {
+    const res = await axios.post<{
+      success: boolean;
+      token?: string;
+      refreshToken?: string;
+      user?: unknown;
+    }>(
+      `${API_BASE_URL}/auth/refresh`,
+      { refreshToken },
+      { timeout: 30000, headers: { 'Content-Type': 'application/json' } }
+    );
+    const nextToken = res.data?.token;
+    const nextRefresh = res.data?.refreshToken;
+    if (!nextToken || typeof nextToken !== 'string') {
+      return { status: 'invalid' };
+    }
+    localStorage.setItem(TOKEN_KEY, nextToken);
+    if (nextRefresh && typeof nextRefresh === 'string') {
+      localStorage.setItem(REFRESH_TOKEN_KEY, nextRefresh);
+    }
+    if (res.data?.user) {
+      localStorage.setItem(USER_KEY, JSON.stringify(res.data.user));
+    }
+    tokenRefreshedCallback?.(nextToken, res.data?.user);
+    return { status: 'ok', token: nextToken };
+  } catch (err: any) {
+    const status = err?.response?.status;
+    if (status === 401 || status === 403) {
+      const code = err?.response?.data?.code;
+      // 10s grace retryable rotation race across tabs: reuse latest token if present
+      if (code === 'TOKEN_ALREADY_ROTATED') {
+        const latest = localStorage.getItem(TOKEN_KEY);
+        if (latest && (!failedToken || latest !== failedToken)) {
+          return { status: 'ok', token: latest };
+        }
+        return { status: 'transient' };
+      }
+      return { status: 'invalid' };
+    }
+    // Offline, timeout, DNS failure, or Render 5xx cold start: keep session alive!
+    return { status: 'transient' };
+  }
+}
+
+async function performSingleFlightRefresh(
+  failedToken?: string | null
+): Promise<RefreshResult> {
+  if (refreshPromise) return refreshPromise;
+
+  const execute = async (): Promise<RefreshResult> => {
+    const locks = typeof navigator !== 'undefined' ? (navigator as any).locks : undefined;
+    if (locks && typeof locks.request === 'function') {
+      return locks.request('safora_admin_auth_refresh', () =>
+        runLockedRefresh(failedToken)
+      );
+    }
+    return runLockedRefresh(failedToken);
+  };
+
+  refreshPromise = execute().finally(() => {
+    refreshPromise = null;
+  });
+
+  return refreshPromise;
+}
+
+// Response interceptor: Single-flight refresh once on 401, retry original request
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401 && !isExcludedAuthRequest(error.config?.url)) {
-      localStorage.removeItem('safora_admin_token');
-      localStorage.removeItem('safora_admin_user');
-      // If not on login page, redirect
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+  async (error) => {
+    const originalRequest = error.config as
+      | (AxiosRequestConfig & { _retry?: boolean })
+      | undefined;
+
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !isExcludedAuthRequest(originalRequest.url)
+    ) {
+      const failedAuth = AxiosHeaders.from(originalRequest.headers as any).get(
+        'Authorization'
+      );
+      const failedToken =
+        typeof failedAuth === 'string' && failedAuth.startsWith('Bearer ')
+          ? failedAuth.slice(7)
+          : null;
+
+      if (!originalRequest._retry && localStorage.getItem(REFRESH_TOKEN_KEY)) {
+        originalRequest._retry = true;
+        const result = await performSingleFlightRefresh(failedToken);
+        if (result.status === 'ok') {
+          const headers = AxiosHeaders.from(originalRequest.headers as any);
+          headers.set('Authorization', `Bearer ${result.token}`);
+          originalRequest.headers = headers;
+          return apiClient(originalRequest);
+        }
+        if (result.status === 'transient') {
+          return Promise.reject(error);
+        }
       }
+
+      clearStoredSession();
     }
     return Promise.reject(error);
   }

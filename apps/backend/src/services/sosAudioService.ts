@@ -1,3 +1,4 @@
+import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
 import { SosRepository } from "../repositories/sosRepository";
 import { broadcastSosLiveAudioChunk } from "../sockets/journeySocket";
@@ -53,11 +54,30 @@ export async function processSosAudioChunk(
     `[AudioStream] Ingested live audio slice #${data.seq} for alert ${alertIdNum} (${data.durationSec || 5}s, isLast=${Boolean(data.isLast)})`,
   );
 
-  // Never leak test drill audio to real guardians (staff only)
+  // For drills, only notified accepted guardians (never staff); for real SOS, accepted guardians + staff
   const isTest = Boolean(alert.is_test);
-  const guardianUserIds = isTest
-    ? []
-    : await SosRepository.findGuardianUserIds(alert.user_id);
+  let guardianUserIds: (string | number)[] = [];
+  if (alert.user_id != null) {
+    if (isTest) {
+      const notifiedRes = await db
+        .query(
+          `SELECT DISTINCT tc.guardian_user_id AS id
+           FROM alert_deliveries ad
+           JOIN trusted_contacts tc ON tc.id = ad.contact_id
+           JOIN users u ON u.id = tc.guardian_user_id
+           WHERE ad.sos_id = $1
+             AND tc.status = 'accepted'
+             AND tc.guardian_user_id IS NOT NULL
+             AND u.is_active IS NOT FALSE
+             AND u.email_verified_at IS NOT NULL;`,
+          [alertIdNum],
+        )
+        .catch(() => ({ rows: [] as any[] }));
+      guardianUserIds = notifiedRes.rows.map((r: any) => r.id);
+    } else {
+      guardianUserIds = await SosRepository.findGuardianUserIds(alert.user_id);
+    }
+  }
 
   // 1. Instantly forward live audio slice to alert room, staff, and (for real SOS) accepted guardians
   broadcastSosLiveAudioChunk({
@@ -73,19 +93,21 @@ export async function processSosAudioChunk(
   });
 
   // 2. Disk staging & server watchdog management (auto-stitch fallback if client dies)
-  AudioStitcherService.handleIncomingChunk({
-    alertId: alertIdNum,
-    userId: alert.user_id,
-    seq: data.seq,
-    dataBase64: data.data,
-    isLast: Boolean(data.isLast),
-    sampleRate: data.sampleRate,
-  }).catch((err) => {
-    console.warn(
-      `[AudioStream] Error staging audio chunk for alert ${alertIdNum}:`,
-      err,
-    );
-  });
+  if (alert.user_id != null) {
+    AudioStitcherService.handleIncomingChunk({
+      alertId: alertIdNum,
+      userId: alert.user_id,
+      seq: data.seq,
+      dataBase64: data.data,
+      isLast: Boolean(data.isLast),
+      sampleRate: data.sampleRate,
+    }).catch((err) => {
+      console.warn(
+        `[AudioStream] Error staging audio chunk for alert ${alertIdNum}:`,
+        err,
+      );
+    });
+  }
 
   return {
     success: true,

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | V2 – planned |
+| **Version** | V2 – **Implemented** (`PUB-1..5` legal/external ops remain pending before wide public launch) |
 | **Updated** | 21 Sep 2026 for a public product, reporter display names, an emergency medical card, staged chat and the all-ages request |
 | **Important** | **This is not legal advice.** It is an engineering summary to support discussions with the project supervisor and the university. Retention periods and legal readings marked "proposal" or 🔬 must be confirmed |
 | **Status tags** | ✅ verified · 📄 documented only · 🔬 needs confirmation · 🗓 planned |
@@ -146,16 +146,15 @@ Location-sharing apps can become tools of digital coercive control, and research
 
 - `.env` files are git-ignored ✅. `.env.example` lists every variable without values.
 - **Never ship a secret inside the APK.** Anything in the APK is public. Map, routing, geocoding, e-mail and bot keys live only on the backend, and the phone calls the backend.
-- Server-side keys: `JWT_SECRET`, Cloudinary, the Firebase service account, Brevo SMTP and API keys, Stadia, OpenRouteService and MapTiler keys, and the internal tick secret.
-- History: earlier credentials sit in two or three old commits and were revoked ✅. Run `gitleaks` over the full history once, then on every push (CI) and before every commit (Husky is already present ✅).
-- CI additions (ENG-4): CodeQL, Dependabot, lint, an Android build and a coverage threshold. Keep `npm audit` clean.
+- **Server-side keys:** `JWT_SECRET`, `OTP_HMAC_SECRET`, `MEDICAL_CARD_ENC_KEY`, `BREVO_SMTP_USER`, `BREVO_SMTP_PASS`, `BREVO_API_KEY`, `BREVO_WEBHOOK_SECRET`, `SENDER_EMAIL` (fallback `EMAIL_FROM`), Cloudinary, Firebase service account, `STADIA_API_KEY`, `ORS_API_KEY`, `MAPTILER_API_KEY`, and `INTERNAL_TICK_SECRET`.
+- **History & CI:** `gitleaks` runs in CI on every push/PR; `.github/dependabot.yml` updates `npm` and `github-actions` weekly; CI runs an informational `npm audit --omit=dev --audit-level=high` check and no longer passes `--passWithNoTests` for backend tests.
 - Rotate every key when a team member leaves.
 
 ## 7. APK Distribution Security
 
 - **Release signing key.** Generated once, stored offline (with two team members) and never committed. Losing it means users must uninstall to update.
 - Publish APKs only on the repository's **GitHub Releases** with the SHA-256 checksum and a short verification note in the README, and tell users to install nothing else.
-- R8 and ProGuard are enabled ✅; check that `android:allowBackup` is `false` and that cleartext HTTP is disabled 🔬.
+- R8/ProGuard enabled for release builds; `usesCleartextTraffic` is `"false"` in release builds (`android/app/build.gradle`); verify `android:allowBackup="false"` in release audit checks.
 - An in-app **update check** against the Releases API (ENG-7), with a "critical update" flag for safety fixes.
 - Onboarding warns about the extra step on Android 13 and later for sideloaded apps that enable accessibility features 🔬.
 

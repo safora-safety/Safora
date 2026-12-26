@@ -7,6 +7,7 @@ import { SystemLogService } from "./services/systemLogService";
 import { setupJourneySockets } from "./sockets/journeySocket";
 import { WatchdogService } from "./services/watchdogService";
 import { AudioStitcherService } from "./services/audioStitcherService";
+import { MailService } from "./mail/mailService";
 
 const PORT = process.env.PORT || 5000;
 
@@ -60,6 +61,9 @@ async function startServer(): Promise<void> {
     console.warn("[WARN] Watchdog initialization deferred:", watchdogErr);
   }
 
+  // Start transactional email outbox worker (15s poll)
+  MailService.startWorker(15000);
+
   server.listen(PORT, async () => {
     console.log(`[INFO] SAFORA Server running on port ${PORT}`);
     console.log(`[INFO] Health check: http://localhost:${PORT}/api/health`);
@@ -87,6 +91,7 @@ function handleShutdown(signal: string): void {
   isShuttingDown = true;
   console.log(`[INFO] Received ${signal}. Gracefully closing server...`);
   WatchdogService.stopTick();
+  MailService.stopWorker();
   AudioStitcherService.clearAllSessions();
 
   const forceExitTimer = setTimeout(() => {
@@ -97,6 +102,9 @@ function handleShutdown(signal: string): void {
 
   io.close(() => {
     server.close(async () => {
+      try {
+        await MailService.waitForIdle();
+      } catch {}
       try {
         await pool.end();
       } catch (poolErr) {

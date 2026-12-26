@@ -7,16 +7,19 @@ import {
   Footprints,
   BarChart3,
   Users,
+  Flag,
   Server,
   Terminal,
   Settings,
   Shield,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
 import { useAuth } from '../../context/AuthContext';
 import { sosService } from '../../services/sosService';
 import { reportService } from '../../services/reportService';
+import { abuseFlagService } from '../../services/abuseFlagService';
 
 interface SidebarProps {
   activeSosCount?: number;
@@ -36,6 +39,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { activeEmergency, isConnected } = useSocket();
   const [internalSosCount, setInternalSosCount] = useState<number>(0);
   const [internalHazardsCount, setInternalHazardsCount] = useState<number>(0);
+  const [internalFlaggedCount, setInternalFlaggedCount] = useState<number>(0);
   const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -53,9 +57,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const fetchLiveBadgeCounts = async () => {
     try {
-      const [alerts, pendingReports] = await Promise.allSettled([
+      const [alerts, pendingReports, openFlags] = await Promise.allSettled([
         sosService.getAdminAlerts(),
         reportService.getReportsPaginated(1, 1, 'active'),
+        isAdmin ? abuseFlagService.getAbuseFlags('open') : Promise.resolve(null),
       ]);
       if (alerts.status === 'fulfilled') {
         const active = alerts.value.filter((a) => a.status !== 'resolved').length;
@@ -67,6 +72,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           pendingReports.value.reports.filter((r) => r.status === 'active').length;
         setInternalHazardsCount(total);
       }
+      if (isAdmin && openFlags.status === 'fulfilled' && openFlags.value) {
+        setInternalFlaggedCount(
+          openFlags.value.counts?.open ?? openFlags.value.flags.length
+        );
+      }
     } catch {
       // Background count fetch failure handled gracefully
     }
@@ -75,8 +85,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   useEffect(() => {
     fetchLiveBadgeCounts();
     const timer = setInterval(fetchLiveBadgeCounts, 30000);
-    return () => clearInterval(timer);
-  }, [activeEmergency]);
+    const onFlagsUpdated = () => {
+      if (isAdmin) fetchLiveBadgeCounts();
+    };
+    window.addEventListener('safora:abuse-flags-updated', onFlagsUpdated);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('safora:abuse-flags-updated', onFlagsUpdated);
+    };
+  }, [activeEmergency, isAdmin]);
 
   const effectiveSosCount = activeEmergency
     ? Math.max(1, internalSosCount, activeSosCount)
@@ -124,6 +141,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: null,
     },
     {
+      to: '/flagged-accounts',
+      label: 'Flagged Accounts',
+      icon: Flag,
+      badge: isAdmin && internalFlaggedCount > 0 ? internalFlaggedCount : null,
+      badgeVariant: 'danger',
+      adminOnly: true,
+    },
+    {
       to: '/diagnostics',
       label: 'System Diagnostics',
       icon: Server,
@@ -134,6 +159,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       to: '/logs',
       label: 'Crash & System Logs',
       icon: Terminal,
+      badge: null,
+      adminOnly: true,
+    },
+    {
+      to: '/safety-ops',
+      label: 'Safety Ops & Audit',
+      icon: ShieldAlert,
       badge: null,
       adminOnly: true,
     },

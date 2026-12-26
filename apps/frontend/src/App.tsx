@@ -36,8 +36,14 @@ const LogsPage = React.lazy(() =>
 const UsersPage = React.lazy(() =>
   import('./pages/UsersPage').then((m) => ({ default: m.UsersPage }))
 );
+const FlaggedAccountsPage = React.lazy(() =>
+  import('./pages/FlaggedAccountsPage').then((m) => ({ default: m.FlaggedAccountsPage }))
+);
 const SettingsPage = React.lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const SafetyOpsPage = React.lazy(() =>
+  import('./pages/SafetyOpsPage').then((m) => ({ default: m.SafetyOpsPage }))
 );
 
 // High-visibility Error Boundary
@@ -210,6 +216,14 @@ const AppRoutes: React.FC = () => {
         <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route
+          path="flagged-accounts"
+          element={
+            <AdminOnlyRoute>
+              <FlaggedAccountsPage />
+            </AdminOnlyRoute>
+          }
+        />
+        <Route
           path="diagnostics"
           element={
             <AdminOnlyRoute>
@@ -222,6 +236,14 @@ const AppRoutes: React.FC = () => {
           element={
             <AdminOnlyRoute>
               <LogsPage />
+            </AdminOnlyRoute>
+          }
+        />
+        <Route
+          path="safety-ops"
+          element={
+            <AdminOnlyRoute>
+              <SafetyOpsPage />
             </AdminOnlyRoute>
           }
         />

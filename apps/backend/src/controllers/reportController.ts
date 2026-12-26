@@ -13,6 +13,17 @@ function parseFiniteFloat(raw: unknown, fallback: number): number {
 }
 
 function parsePositiveIntId(raw: unknown, label = "report ID"): number {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      throw new AppError(`Invalid ${label}`, 400);
+    }
+    const n = Number(trimmed);
+    if (!Number.isSafeInteger(n) || n <= 0) {
+      throw new AppError(`Invalid ${label}`, 400);
+    }
+    return n;
+  }
   const n = Number(raw);
   if (!Number.isSafeInteger(n) || n <= 0) {
     throw new AppError(`Invalid ${label}`, 400);
@@ -36,6 +47,19 @@ export async function createReport(
       latitude: body.latitude,
       longitude: body.longitude,
       photo_url: body.photo_url,
+      showReporterName: body.showReporterName,
+      exif: body.exif
+        ? {
+            hasExif: Boolean(
+              body.exif.hasExif ??
+                (body.exif.lat !== undefined ||
+                  body.exif.takenAt !== undefined),
+            ),
+            lat: body.exif.lat,
+            lng: body.exif.lng,
+            takenAt: body.exif.takenAt,
+          }
+        : null,
       source:
         body.source ||
         (req.user?.role === "admin"
@@ -195,13 +219,28 @@ export async function confirmReport(
   next: NextFunction,
 ): Promise<void> {
   try {
+    if (!req.user?.id) {
+      throw new AppError("Authentication required", 401);
+    }
     const id = parsePositiveIntId(req.params.id, "report ID");
-    const count = await ReportService.confirmReport(id);
+    const vote =
+      req.body?.vote === "cleared"
+        ? ("cleared" as const)
+        : ("present" as const);
+    const result = await ReportService.confirmReport(id, req.user.id, vote);
     res.status(200).json({
       success: true,
-      message: "Report confirmed",
-      confirmations_count: count,
-      confirmationsCount: count,
+      message: result.autoResolved
+        ? "Report marked as resolved by community consensus"
+        : result.alreadyConfirmed
+          ? "Vote already recorded"
+          : "Report confirmed",
+      confirmations_count: result.confirmationsCount,
+      confirmationsCount: result.confirmationsCount,
+      alreadyConfirmed: result.alreadyConfirmed,
+      vote: result.vote,
+      clearedCount: result.clearedCount,
+      autoResolved: result.autoResolved,
     });
   } catch (err) {
     next(err);
@@ -233,12 +272,25 @@ export async function moderateReport(
   }
 }
 
-const CATEGORY_META: Record<string, { label: string; color: string }> = {
+const CATEGORY_META: Record<
+  string,
+  { label: string; color: string; severityGuidance?: string }
+> = {
   lighting: { label: "Poor Lighting", color: "#F59E0B" },
   road_hazard: { label: "Road Hazard", color: "#EF4444" },
   waterlogging: { label: "Waterlogging", color: "#06B6D4" },
   isolated_area: { label: "Isolated Area", color: "#8B5CF6" },
   traffic: { label: "Heavy Traffic", color: "#EC4899" },
+  harassment: { label: "Harassment / Suspicious", color: "#E11D48" },
+  landslide: { label: "Landslide / Blocked Road", color: "#92400E" },
+  wildlife: { label: "Wildlife Sighting", color: "#16A34A" },
+  poor_coverage: { label: "Poor Mobile Coverage", color: "#475569" },
+  damaged_bridge: {
+    label: "Damaged Bridge / Culvert",
+    color: "#B45309",
+    severityGuidance:
+      "Severity 4-5 if structurally unsafe, cracked pier, washed-out approach, or impassable; 2-3 for partial railing/surface damage.",
+  },
   other: { label: "Other Hazard", color: "#64748B" },
 };
 

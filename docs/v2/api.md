@@ -1,6 +1,6 @@
 # API Reference – V2 Additions
 
-> New and changed endpoints introduced in V2, on top of V1 ([`../v1/api.md`](../v1/api.md)). Request and response shapes, rules and rate limits are in the linked specification sections. This file is the index.
+> **Status: Implemented (V2 Phases 0–8, version `2.0.0`).** Full request/response schemas live in [`apps/backend/src/docs/openapi.yaml`](../../apps/backend/src/docs/openapi.yaml) (served at `/api/docs`). This file is the concise endpoint index. Deferred items: `TRK-6` web tracking link and `ADM-5` municipal CAD connector.
 
 ## 1. Authentication and Accounts
 
@@ -14,9 +14,11 @@
 | POST | `/api/auth/logout` and `/api/auth/logout-all` | §3 |
 | DELETE | `/api/auth/account` | §3 (SEC-6, account deletion) |
 | POST | `/api/webhooks/brevo` | §1 (bounce handling) |
-| GET, PUT, DELETE | `/api/me/medical-card` | §9 (MED-1) |
-| POST | `/api/abuse-flags` | §8 (SEC-10) |
+| GET, PUT, DELETE | `/api/medical-card` | §9 (MED-1); `GET /api/medical-card/audit-log` (admin), `GET /api/sos/:id/medical-card` (SOS-scoped) |
+| POST, GET | `/api/abuse-flags` | §8 (SEC-10; `POST` staff, `GET` admin) |
 | PATCH | `/api/abuse-flags/:id` | §8 (admin only) |
+| GET | `/api/users/me/visibility` | Privacy transparency (who can see me) |
+| POST | `/api/users/me/safe-exit` | Anti-coercion safe exit (remove guardians & end links) |
 
 ## 2. Guardians
 
@@ -34,12 +36,16 @@ These extend the minimal V1 versions.
 | Method | Path | Specification |
 |---|---|---|
 | GET | `/api/journeys/:id/status` | §4 |
-| POST | `/api/journeys/:id/tracking-links` | §5 (guardian web link, deferred) |
-| DELETE | `/api/tracking-links/:id` | §5 |
-| GET | `/api/track/:token` | §5 (public, rate limited) |
-| POST | `/api/checkins` | §6 (Safety Check timer) |
-| POST | `/api/checkins/:id/extend` and `/:id/resolve` | §6 |
+| POST | `/api/journeys/:id/extend` | Extend active Safe Walk |
+| POST | `/api/journeys/:id/battery-warning` | §6b (TRK-10) |
+| POST | `/api/journeys/:id/tracking-links` | §5 (guardian web link, **deferred**) |
+| DELETE | `/api/tracking-links/:id` | §5 (**deferred**) |
+| GET | `/api/track/:token` | §5 (public, rate limited, **deferred**) |
+| GET, POST, DELETE | `/api/checkins` | §6 (Safety Check timer) |
+| POST | `/api/checkins/:id/extend` and `/:id/ok` | §6 (`/:id/ok` confirms safe for active & escalated check-ins) |
+| POST | `/api/sos/:id/ack` | §2 (TRK-11 escalation ladder ack) |
 | POST | `/api/sos/:id/sms-status` | §8 (on-device SMS delivery report) |
+| GET | `/api/sos/:id/deliveries` | §2 (per-channel delivery status) |
 | POST | `/api/journeys/start` with `type = walk_with_me` | §6c (TRK-12) |
 | CRUD | `/api/scheduled-walks` | §6d (TRK-13) |
 
@@ -49,9 +55,12 @@ Battery warnings (TRK-10) ride on the existing location-update payload and need 
 
 | Method | Path | Specification |
 |---|---|---|
-| GET | `/api/geo/search` | [`map-routing-search.md`](./map-routing-search.md) §3 |
+| GET | `/api/geo/config` | Remote-configurable map style URLs |
+| GET | `/api/geo/search` and `/api/geo/reverse` | [`map-routing-search.md`](./map-routing-search.md) §3 |
 | POST | `/api/route` | §4 |
-| GET | `/api/safe-places` (nearby) | §7 |
+| GET | `/api/safe-places/nearby` | §7 (returns OSM `places` + verified `safeStops`) |
+| POST, PATCH | `/api/safe-places/stops` and `/stops/:id` | §7 (admin verified safe stops) |
+| POST | `/api/place-audits` | SafetiPin-style 9-factor place safety audits (`GET /api/place-audits/nearby`, `GET /api/place-audits/summary`) |
 
 ## 5. Chat (staged, CHT-1 to CHT-3)
 
@@ -66,10 +75,12 @@ Battery warnings (TRK-10) ride on the existing location-update payload and need 
 
 | Method | Path | Specification |
 |---|---|---|
-| POST | `/api/sos/:id/assign`, `/notes`, `/callback` | [`accounts-email-local.md`](./accounts-email-local.md) §7 (ADM-1) |
-| GET | `/api/analytics/response-times` | §7 (ADM-3) |
-| GET | `/api/sos/:id/evidence-packet` (PDF) | §7 and [`safety-and-tracking.md`](./safety-and-tracking.md) §12 (ADM-4) |
-| POST | `/api/cad/dispatch-feed` (CAP v1.2 or web-hook) | [`safety-and-tracking.md`](./safety-and-tracking.md) §12 (ADM-5) |
+| POST | `/api/sos/:id/assign`, `/notes`, `/callback`, `/false-alarm` | [`accounts-email-local.md`](./accounts-email-local.md) §7 (ADM-1) |
+| GET | `/api/sos/:id/timeline` | §7 (ADM-1 append-only timeline) |
+| GET | `/api/analytics/response-times` | §7 (ADM-3; supports `?format=csv`) |
+| GET | `/api/sos/:id/evidence-packet` | §7 and §12 (ADM-4; JSON default, `?format=pdf` for PDF; non-certified disclaimer) |
+| GET | `/api/app/version` | Public version gate (ENG-7) |
+| POST | `/api/cad/dispatch-feed` | [`safety-and-tracking.md`](./safety-and-tracking.md) §12 (ADM-5, **deferred**) |
 
 ## 7. Environmental Hazards and Advisories
 
@@ -84,7 +95,9 @@ Battery warnings (TRK-10) ride on the existing location-update payload and need 
 
 | Method | Path | Specification |
 |---|---|---|
-| POST | `/api/internal/tick` | Exists since V1. V2 extends the watchdog logic it triggers with the lost-contact, overdue and check-in rules |
+| POST | `/api/internal/tick` | Watchdog heartbeat tick (60 s cron, `X-Internal-Secret`) |
+| POST | `/api/internal/quake-check` | USGS earthquake poller (10 min cron, `X-Internal-Secret`) |
+| POST | `/api/internal/retention` | Breadcrumb & chat retention purge (daily cron, `X-Internal-Secret`, dry-run default) |
 
 ## 9. Socket.IO Additions
 

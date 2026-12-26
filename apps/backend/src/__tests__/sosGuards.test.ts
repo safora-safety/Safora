@@ -3,6 +3,7 @@ import { triggerSOS } from "../controllers/sosController";
 import { SosService } from "../services/sosService";
 import { SosRepository } from "../repositories/sosRepository";
 import { UserRepository } from "../repositories/userRepository";
+import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
 import { sosAlertSchema } from "../validation/schemas";
 
@@ -11,13 +12,13 @@ describe("SOS Guards & Authorization Security", () => {
     jest.clearAllMocks();
   });
 
-  describe("is_test Staff-Only Enforcement", () => {
-    it("should force isTest to false when a standard citizen user sends is_test: true", async () => {
+  describe("is_test Drill Isolation Enforcement (V2 Phase 3)", () => {
+    it("should preserve isTest: true and force source: 'test' when a citizen runs an isolated drill (never coercing into a real SOS)", async () => {
       const triggerSpy = jest
         .spyOn(SosService, "triggerSOS")
         .mockResolvedValueOnce({
-          alert: { id: 1, userId: 42, isTest: false } as any,
-          contactsNotified: 3,
+          alert: { id: 1, userId: 42, isTest: true, source: "test" } as any,
+          contactsNotified: 1,
         });
 
       const req: any = {
@@ -26,6 +27,7 @@ describe("SOS Guards & Authorization Security", () => {
           latitude: 30.3165,
           longitude: 78.0322,
           is_test: true,
+          source: "watchdog",
         },
       };
 
@@ -40,7 +42,8 @@ describe("SOS Guards & Authorization Security", () => {
       expect(triggerSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: 42,
-          isTest: false, // Forced to false for non-staff
+          isTest: true,
+          source: "test",
         }),
       );
       expect(res.status).toHaveBeenCalledWith(201);
@@ -339,16 +342,24 @@ describe("SOS Guards & Authorization Security", () => {
           phone: "9876543210",
           email: "sister@safora.safety",
           relationship: "Sister",
+          status: "accepted",
+          guardian_user_id: 77,
           created_at: new Date(),
         } as any,
       ]);
 
-      jest.spyOn(SosRepository, "findUserByEmail").mockResolvedValueOnce({
-        id: 77,
-        name: "Sister Account",
-        email: "sister@safora.safety",
-        fcm_token: "mock-token",
-      } as any);
+      (jest.spyOn(db, "query") as any).mockResolvedValueOnce({
+        rows: [
+          {
+            id: 77,
+            name: "Sister Account",
+            email: "sister@safora.safety",
+            is_active: true,
+            email_verified_at: new Date(),
+            fcm_token: "mock-token",
+          },
+        ],
+      });
 
       jest
         .spyOn(SosRepository, "createNotification")

@@ -16,6 +16,7 @@ export interface CreateReportPayload {
   longitude: number;
   photo_url?: string | null;
   photo_urls?: string[];
+  showReporterName?: boolean;
   is_anonymous?: boolean;
 }
 
@@ -108,14 +109,28 @@ export class ReportService {
     return [];
   }
 
+  static async createReport(
+    payload: CreateReportPayload,
+  ): Promise<HazardReport> {
+    return this.create(payload);
+  }
+
   /**
    * Submit a new hazard report with offline queueing support
    */
   static async create(payload: CreateReportPayload): Promise<HazardReport> {
+    const effectiveShowReporterName =
+      payload.category === 'harassment'
+        ? false
+        : Boolean(payload.showReporterName);
+    const requestPayload: CreateReportPayload = {
+      ...payload,
+      showReporterName: effectiveShowReporterName,
+    };
     try {
       const res = await apiClient.post<
         ApiResponse<{ report: HazardReport }> & { report: HazardReport }
-      >('/reports', payload, { timeout: 6000 });
+      >('/reports', requestPayload, { timeout: 6000 });
       const report = res.data.report || (res.data as any).data?.report;
 
       // Update local cache with newly created report
@@ -181,7 +196,7 @@ export class ReportService {
           }
         }
         const entry: QueuedReportEntry = {
-          ...payload,
+          ...requestPayload,
           _localId: uniqueLocalId,
           _retryCount: 0,
         };
@@ -342,34 +357,73 @@ export class ReportService {
   }
 
   /**
-   * Upvote / Confirm an existing hazard
+   * Upvote / Confirm or vote cleared on an existing hazard
    */
   static async confirm(
     reportId: string | number,
-  ): Promise<{ confirmationsCount: number }> {
-    const res = await apiClient.patch<
-      ApiResponse<{
-        confirmationsCount: number;
-        confirmations_count?: number;
-      }> & {
-        confirmationsCount?: number;
-        confirmations_count?: number;
+    vote: 'present' | 'cleared' = 'present',
+  ): Promise<{
+    confirmationsCount: number;
+    alreadyConfirmed: boolean;
+    vote: 'present' | 'cleared';
+    clearedCount: number;
+    autoResolved: boolean;
+  }> {
+    try {
+      const res = await apiClient.patch<
+        ApiResponse<{
+          confirmationsCount: number;
+          confirmations_count?: number;
+          alreadyConfirmed?: boolean;
+          vote?: 'present' | 'cleared';
+          clearedCount?: number;
+          autoResolved?: boolean;
+        }> & {
+          confirmationsCount?: number;
+          confirmations_count?: number;
+          alreadyConfirmed?: boolean;
+          vote?: 'present' | 'cleared';
+          clearedCount?: number;
+          autoResolved?: boolean;
+        }
+      >(`/reports/${reportId}/confirm`, { vote });
+      const payload: any = res.data;
+      const count =
+        payload?.confirmationsCount ??
+        payload?.confirmations_count ??
+        payload?.data?.confirmationsCount ??
+        payload?.data?.confirmations_count;
+      if (
+        count === undefined ||
+        count === null ||
+        !Number.isFinite(Number(count))
+      ) {
+        throw new Error('Invalid confirmation response from server');
       }
-    >(`/reports/${reportId}/confirm`);
-    const payload: any = res.data;
-    const count =
-      payload?.confirmationsCount ??
-      payload?.confirmations_count ??
-      payload?.data?.confirmationsCount ??
-      payload?.data?.confirmations_count;
-    if (
-      count === undefined ||
-      count === null ||
-      !Number.isFinite(Number(count))
-    ) {
-      throw new Error('Invalid confirmation response from server');
+      return {
+        confirmationsCount: Number(count),
+        alreadyConfirmed: Boolean(
+          payload?.alreadyConfirmed ?? payload?.data?.alreadyConfirmed,
+        ),
+        vote: (payload?.vote ?? payload?.data?.vote ?? vote) as
+          'present' | 'cleared',
+        clearedCount: Number(
+          payload?.clearedCount ?? payload?.data?.clearedCount ?? 0,
+        ),
+        autoResolved: Boolean(
+          payload?.autoResolved ?? payload?.data?.autoResolved,
+        ),
+      };
+    } catch (err: any) {
+      const serverMessage = err?.response?.data?.message;
+      if (
+        typeof serverMessage === 'string' &&
+        serverMessage.trim().length > 0
+      ) {
+        throw new Error(serverMessage.trim());
+      }
+      throw err;
     }
-    return { confirmationsCount: Number(count) };
   }
 
   /**

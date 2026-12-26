@@ -16,11 +16,22 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   OpenMapView,
   OpenMapViewRef,
   MapMarkerItem,
+  SafePlaceMarkerItem,
 } from '../components/map/OpenMapView';
+import {
+  AdvisoryItem,
+  HazardReport,
+  RouteMode,
+  RouteStep,
+  WeatherConditions,
+} from '@safora/shared-types';
+import { EnvironmentService } from '../services/environmentService';
+import { PlaceAuditModal } from '../components/safety/PlaceAuditModal';
 import { FloatingSearchCapsule } from '../components/map/FloatingSearchCapsule';
 import {
   HazardFilterChips,
@@ -34,18 +45,35 @@ import { useTheme } from '../theme/ThemeContext';
 import { useAuthStore } from '../store/authStore';
 import {
   getCurrentCoordinates,
+  watchUserLocation,
   LocationCoordinates,
   CAMPUS_COORDINATES,
 } from '../services/locationService';
+import {
+  evaluateNavigationTick,
+  getDefaultNavPrefs,
+} from '../services/navigationService';
+import {
+  formatVoiceInstruction,
+  isHeadphonesConnected,
+  speakDirection,
+  stopSpeaking,
+} from '../services/ttsService';
+import { AppLanguage } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import { Vibration } from 'react-native';
 import { ReportService } from '../services/reportService';
-import { HazardReport } from '@safora/shared-types';
 import { ReportHazardModal } from '../components/hazards/ReportHazardModal';
 import {
   searchPlaces,
+  saveRecentSearch,
+  getRecentSearches,
+  clearRecentSearches,
   PlaceSearchResult,
   fetchMultiModalRoute,
   MultiModalTravelTimes,
   RouteCoord,
+  calculateDistanceMeters,
 } from '../services/routingService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 import { formatDistance, formatDuration as formatDurationText } from '../utils';
@@ -77,10 +105,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   );
   const navigation = useNavigation<any>();
   const { colors, isDark } = useTheme();
+  const { t, language: appLanguage } = useLanguage();
   const { isGuest } = useAuthStore();
   const mapRef = useRef<OpenMapViewRef | null>(null);
   const searchSeqRef = useRef(0);
   const routeSeqRef = useRef(0);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [coords, setCoords] = useState<LocationCoordinates>(CAMPUS_COORDINATES);
   const [userLivePos, setUserLivePos] =
     useState<LocationCoordinates>(CAMPUS_COORDINATES);
@@ -103,6 +133,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [isSirenActive, setIsSirenActive] = useState(false);
   const [showFakeCall, setShowFakeCall] = useState(false);
   const [showDecoyCalculator, setShowDecoyCalculator] = useState(false);
+  const [hazardAlertsEnabled, setHazardAlertsEnabled] = useState(true);
+  const [dismissedHazardBannerIds, setDismissedHazardBannerIds] = useState<
+    Set<string>
+  >(new Set());
 
   // Multi-Modal Path Routing State (Car, 2-Wheeler, Walk)
   const [activeRoute, setActiveRoute] = useState<{
@@ -111,20 +145,172 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     coordinates: RouteCoord[];
     distanceMeters: number;
     travelTimes: MultiModalTravelTimes;
+    steps?: RouteStep[];
+    safetyScore?: number;
   } | null>(null);
-  const [travelMode, setTravelMode] = useState<'car' | 'bike' | 'walk'>('car');
+  const [travelMode, setTravelMode] = useState<RouteMode>('car');
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
+  const [weather, setWeather] = useState<WeatherConditions | null>(null);
+  const [advisories, setAdvisories] = useState<AdvisoryItem[]>([]);
+  const [dismissedAdvisoryIds, setDismissedAdvisoryIds] = useState<Set<number>>(
+    new Set(),
+  );
+  const [safePlaceMarkers, setSafePlaceMarkers] = useState<
+    SafePlaceMarkerItem[]
+  >([]);
+  const [showSafePlaces, setShowSafePlaces] = useState(false);
+  const [showPlaceAuditModal, setShowPlaceAuditModal] = useState(false);
 
   // Google Maps-style Location Search State
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<PlaceSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<PlaceSearchResult[]>([]);
+  const [voiceNavEnabled, setVoiceNavEnabled] = useState(false);
+  const [navStepIndex, setNavStepIndex] = useState(0);
+  const [navDistanceToTurnM, setNavDistanceToTurnM] = useState<number | null>(
+    null,
+  );
+  const [navLanguage, setNavLanguage] = useState<AppLanguage>('en');
+  const navAnnouncedKeysRef = useRef<Set<string>>(new Set());
+  const navOffRouteSinceRef = useRef<number | null>(null);
 
   useEffect(() => {
     loadMapData();
+    getRecentSearches()
+      .then(setRecentSearches)
+      .catch(() => {});
+    return () => {
+      if (blurTimerRef.current) {
+        clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+    };
   }, []);
 
-  // Debounced search for places
+  useEffect(() => {
+    if (!isFocused) return;
+    AsyncStorage.getItem('@safora_pref_hazard_alerts')
+      .then(val => {
+        setHazardAlertsEnabled(val !== 'false');
+      })
+      .catch(() => {});
+  }, [isFocused]);
+
+  useEffect(() => {
+    setNavLanguage(appLanguage);
+  }, [appLanguage]);
+
+  // Load saved language preference for live TTS voice directions
+  useEffect(() => {
+    AsyncStorage.getItem('@safora_pref_language')
+      .then(val => {
+        if (val === 'hi' || val === 'en') setNavLanguage(val);
+      })
+      .catch(() => {});
+  }, [isFocused]);
+
+  // Reset voice navigation state whenever active route changes or clears
+  useEffect(() => {
+    navAnnouncedKeysRef.current = new Set();
+    navOffRouteSinceRef.current = null;
+    setNavStepIndex(0);
+    setNavDistanceToTurnM(null);
+    if (!activeRoute) {
+      setVoiceNavEnabled(false);
+      stopSpeaking().catch(() => {});
+    }
+  }, [activeRoute]);
+
+  // Stop speech cleanly on unmount
+  useEffect(() => {
+    return () => {
+      stopSpeaking().catch(() => {});
+    };
+  }, []);
+
+  // Live GPS turn-by-turn voice direction engine (only subscribes while voice nav is active)
+  useEffect(() => {
+    if (!voiceNavEnabled || !activeRoute || !activeRoute.coordinates.length) {
+      return;
+    }
+    const steps = activeRoute.steps || [];
+    if (steps.length === 0) return;
+
+    const unsubscribe = watchUserLocation(async pos => {
+      setUserLivePos(pos);
+      const headphones = await isHeadphonesConnected();
+      const basePrefs = getDefaultNavPrefs(travelMode);
+      // User explicitly tapped speaker ON -> honor voice toggle even without headphones
+      const prefs = { ...basePrefs, voiceEnabled: true, earphoneOnly: false };
+      const tick = evaluateNavigationTick({
+        position: { latitude: pos.latitude, longitude: pos.longitude },
+        polyline: activeRoute.coordinates,
+        steps,
+        mode: travelMode,
+        nowMs: Date.now(),
+        prevOffRouteSinceMs: navOffRouteSinceRef.current,
+        announcedKeys: navAnnouncedKeysRef.current,
+        prefs,
+        headphonesConnected: headphones,
+      });
+
+      navAnnouncedKeysRef.current = tick.announcedKeys;
+      navOffRouteSinceRef.current = tick.offRouteSinceMs;
+      setNavStepIndex(tick.currentStepIndex);
+      setNavDistanceToTurnM(tick.distanceToNextTurnM);
+
+      const targetStep = tick.nextStep ?? tick.currentStep;
+      if (tick.shouldAnnounce && targetStep) {
+        const phrase = formatVoiceInstruction(
+          targetStep,
+          tick.distanceToNextTurnM,
+          navLanguage,
+        );
+        if (phrase) {
+          speakDirection(phrase, navLanguage).catch(() => {});
+        }
+      }
+      if (tick.hapticPattern) {
+        try {
+          Vibration.vibrate(tick.hapticPattern, false);
+        } catch {
+          // Ignore devices without vibrator
+        }
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [voiceNavEnabled, activeRoute, travelMode, navLanguage]);
+
+  const handleToggleVoiceNav = async () => {
+    if (!activeRoute) return;
+    if (voiceNavEnabled) {
+      setVoiceNavEnabled(false);
+      await stopSpeaking();
+      return;
+    }
+    setVoiceNavEnabled(true);
+    const activeStep =
+      activeRoute.steps?.[navStepIndex] ?? activeRoute.steps?.[0];
+    const spoken = activeStep
+      ? formatVoiceInstruction(
+          activeStep,
+          navDistanceToTurnM ?? activeStep.distanceM ?? 0,
+          navLanguage,
+        )
+      : navLanguage === 'hi'
+        ? `${activeRoute.destinationName} की ओर आगे बढ़ें।`
+        : `Head toward ${activeRoute.destinationName}.`;
+    if (spoken) {
+      await speakDirection(spoken, navLanguage);
+    }
+  };
+
+  // Debounced search for places with AbortController cancellation
   useEffect(() => {
     if (!searchQuery.trim() || searchQuery.length < 2) {
       searchSeqRef.current++;
@@ -133,25 +319,33 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       const mySeq = ++searchSeqRef.current;
       setIsSearching(true);
       try {
-        const results = await searchPlaces(searchQuery, {
-          latitude: userLivePos.latitude,
-          longitude: userLivePos.longitude,
-        });
-        if (mySeq === searchSeqRef.current) {
+        const results = await searchPlaces(
+          searchQuery,
+          {
+            latitude: userLivePos.latitude,
+            longitude: userLivePos.longitude,
+          },
+          controller.signal,
+        );
+        if (mySeq === searchSeqRef.current && !controller.signal.aborted) {
           setSearchResults(results);
         }
       } finally {
-        if (mySeq === searchSeqRef.current) {
+        if (mySeq === searchSeqRef.current && !controller.signal.aborted) {
           setIsSearching(false);
         }
       }
-    }, 400);
+    }, 280);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [searchQuery, userLivePos.latitude, userLivePos.longitude]);
 
   // Handle incoming deep navigation route params (e.g. Report Hazard from Home or Heatmap trigger)
@@ -173,9 +367,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   useEffect(() => {
     if (!isFocused) return;
     const onBackPress = () => {
-      if (searchResults.length > 0 || searchQuery.length > 0) {
+      if (isSearchFocused || searchResults.length > 0 || searchQuery.length > 0) {
         searchSeqRef.current++;
         setIsSearching(false);
+        setIsSearchFocused(false);
         setSearchResults([]);
         setSearchQuery('');
         return true;
@@ -198,7 +393,14 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       onBackPress,
     );
     return () => backSub.remove();
-  }, [isFocused, searchResults, searchQuery, selectedHazard, activeRoute]);
+  }, [
+    isFocused,
+    isSearchFocused,
+    searchResults,
+    searchQuery,
+    selectedHazard,
+    activeRoute,
+  ]);
 
   const loadMapData = async () => {
     setLoading(true);
@@ -220,6 +422,41 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       ReportService.getSafetyScore(userPos.latitude, userPos.longitude)
         .then(scoreRes => setSafetyScore(scoreRes.safetyScore))
         .catch(() => setSafetyScore(null));
+
+      // WX-1 / WX-2 / MAP-7: Load weather, advisories, and safe places softly
+      EnvironmentService.getWeather(userPos.latitude, userPos.longitude)
+        .then(w => setWeather(w))
+        .catch(() => {});
+      EnvironmentService.getAdvisories()
+        .then(list => setAdvisories(list))
+        .catch(() => {});
+      EnvironmentService.getNearbySafePlaces(userPos.latitude, userPos.longitude)
+        .then(({ places, safeStops }) => {
+          const combined: SafePlaceMarkerItem[] = [
+            ...safeStops.map(s => ({
+              id: `stop-${s.id}`,
+              name: s.name,
+              latitude: s.latitude,
+              longitude: s.longitude,
+              type: s.category || 'safe_stop',
+              isVerifiedStop: true,
+              phone: s.phone,
+              openingHours: s.openingHours,
+            })),
+            ...places.map(p => ({
+              id: `place-${p.id}`,
+              name: p.name,
+              latitude: p.latitude,
+              longitude: p.longitude,
+              type: p.type,
+              isVerifiedStop: false,
+              phone: p.phone,
+              openingHours: p.openingHours,
+            })),
+          ];
+          setSafePlaceMarkers(combined);
+        })
+        .catch(() => {});
 
       // Check offline reports pending sync & auto-sync when online (Item 5.10)
       ReportService.getPendingCount()
@@ -264,11 +501,15 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     }
   };
 
-  const plotRouteTo = async (destination: {
-    latitude: number;
-    longitude: number;
-    name: string;
-  }) => {
+  const plotRouteTo = async (
+    destination: {
+      latitude: number;
+      longitude: number;
+      name: string;
+    },
+    modeOverride?: RouteMode,
+  ) => {
+    const activeMode = modeOverride ?? travelMode;
     const mySeq = ++routeSeqRef.current;
     setIsCalculatingRoute(true);
     try {
@@ -280,7 +521,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         latitude: destination.latitude,
         longitude: destination.longitude,
       };
-      const result = await fetchMultiModalRoute(start, end);
+      const result = await fetchMultiModalRoute(start, end, activeMode);
       if (mySeq !== routeSeqRef.current) return;
       setActiveRoute({
         destinationName: destination.name,
@@ -288,6 +529,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         coordinates: result.coordinates,
         distanceMeters: result.distanceMeters,
         travelTimes: result.travelTimes,
+        steps: result.steps || [],
+        safetyScore: result.safetyScore,
       });
 
       if (mapRef.current) {
@@ -313,8 +556,13 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   };
 
   const handleSelectSearchResult = async (item: PlaceSearchResult) => {
+    saveRecentSearch(item)
+      .then(() => getRecentSearches())
+      .then(setRecentSearches)
+      .catch(() => {});
     setSearchQuery(item.name);
     setSearchResults([]);
+    setIsSearchFocused(false);
     setCoords(prev => ({
       ...prev,
       latitude: item.latitude,
@@ -371,7 +619,37 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     }
   };
 
+  const handleClearRecentSearches = async () => {
+    await clearRecentSearches();
+    setRecentSearches([]);
+  };
+
+  const getManeuverIcon = (maneuver?: string) => {
+    const m = (maneuver || '').toLowerCase();
+    if (m.includes('left')) return 'corner-up-left';
+    if (m.includes('right')) return 'corner-up-right';
+    if (m.includes('arrive') || m.includes('destination')) return 'flag';
+    if (m.includes('uturn') || m.includes('u-turn')) return 'rotate-ccw';
+    return 'arrow-up';
+  };
+
+  const getActiveRouteEtaSeconds = () => {
+    if (!activeRoute) return 0;
+    if (travelMode === 'walk') return activeRoute.travelTimes.walkSeconds;
+    if (travelMode === 'bike') return activeRoute.travelTimes.bikeSeconds;
+    if (travelMode === 'scooter') {
+      return (
+        activeRoute.travelTimes.scooterSeconds ??
+        activeRoute.travelTimes.bikeSeconds
+      );
+    }
+    return activeRoute.travelTimes.carSeconds;
+  };
+
   const handleMapPress = (coord: { latitude: number; longitude: number }) => {
+    if (isSearchFocused) {
+      setIsSearchFocused(false);
+    }
     plotRouteTo({
       latitude: coord.latitude,
       longitude: coord.longitude,
@@ -413,26 +691,71 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         );
       }
       Alert.alert(
-        'Hazard Confirmed',
-        'Thank you! Your verification increases community safety confidence.',
+        res.alreadyConfirmed ? 'Already Confirmed' : 'Hazard Confirmed',
+        res.alreadyConfirmed
+          ? 'You have already recorded this vote for this hazard.'
+          : 'Thank you! Your verification increases community safety confidence.',
       );
-    } catch {
-      Alert.alert(
-        'Verification Failed',
-        'Could not verify this hazard right now. Please check your internet connection and try again.',
-      );
+    } catch (err: any) {
+      const msg =
+        err instanceof Error &&
+        err.message &&
+        !err.message.startsWith('Request failed') &&
+        !err.message.startsWith('Network Error')
+          ? err.message
+          : 'Could not verify this hazard right now. Please check your internet connection and try again.';
+      Alert.alert('Verification Failed', msg);
     }
   };
 
-  const handleResolveHazard = (_reportId: string | number) => {
+  const handleResolveHazard = async (reportId: string | number) => {
     if (isGuest) {
       setShowGuestGuardModal(true);
       return;
     }
-    Alert.alert(
-      'Resolution Not Yet Supported',
-      'Citizen-side hazard resolution is managed by moderators to prevent accidental removal. If this hazard is still active, tap "Still Present (+1)".',
-    );
+    try {
+      const res = await ReportService.confirm(reportId, 'cleared');
+      if (res.autoResolved) {
+        setHazards(prev => prev.filter(h => h.id !== reportId));
+        if (selectedHazard?.id === reportId) {
+          setSelectedHazard(null);
+        }
+        Alert.alert(
+          'Hazard Cleared',
+          'Community consensus reached! This hazard has been marked as resolved.',
+        );
+      } else {
+        setHazards(prev =>
+          prev.map(h =>
+            h.id === reportId
+              ? { ...h, confirmationsCount: res.confirmationsCount }
+              : h,
+          ),
+        );
+        if (selectedHazard?.id === reportId) {
+          setSelectedHazard(prev =>
+            prev
+              ? { ...prev, confirmationsCount: res.confirmationsCount }
+              : null,
+          );
+        }
+        Alert.alert(
+          res.alreadyConfirmed ? 'Already Voted Cleared' : 'Voted Cleared',
+          res.alreadyConfirmed
+            ? `Your cleared vote is already recorded (${res.clearedCount}/2 needed to auto-resolve).`
+            : `Thanks! ${res.clearedCount}/2 unique cleared votes recorded to auto-resolve this hazard.`,
+        );
+      }
+    } catch (err: any) {
+      const msg =
+        err instanceof Error &&
+        err.message &&
+        !err.message.startsWith('Request failed') &&
+        !err.message.startsWith('Network Error')
+          ? err.message
+          : 'Could not submit cleared vote right now. Please check your internet connection and try again.';
+      Alert.alert('Action Failed', msg);
+    }
   };
 
   const getPinColor = (sev: number) => {
@@ -453,10 +776,39 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         return 'eye-off';
       case 'traffic':
         return 'navigation';
+      case 'harassment':
+        return 'shield-off';
+      case 'landslide':
+        return 'alert-octagon';
+      case 'wildlife':
+        return 'compass';
+      case 'poor_coverage':
+        return 'wifi-off';
       default:
         return 'alert-circle';
     }
   };
+
+  const nearbyHighSeverityHazard = React.useMemo(() => {
+    if (!hazardAlertsEnabled || hazards.length === 0) return null;
+    let closest: { hazard: HazardReport; distance: number } | null = null;
+    for (const h of hazards) {
+      if (h.severity < 4) continue;
+      const dist = calculateDistanceMeters(
+        { latitude: userLivePos.latitude, longitude: userLivePos.longitude },
+        { latitude: h.latitude, longitude: h.longitude },
+      );
+      if (dist <= 500 && (!closest || dist < closest.distance)) {
+        closest = { hazard: h, distance: dist };
+      }
+    }
+    return closest;
+  }, [
+    hazardAlertsEnabled,
+    hazards,
+    userLivePos.latitude,
+    userLivePos.longitude,
+  ]);
 
   const mapMarkers: MapMarkerItem[] = [
     {
@@ -502,6 +854,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     h.category === 'road_hazard' ||
                     h.category === 'waterlogging' ||
                     h.category === 'traffic' ||
+                    h.category === 'harassment' ||
+                    h.category === 'landslide' ||
+                    h.category === 'wildlife' ||
+                    h.category === 'poor_coverage' ||
                     h.category === 'other',
                 )
     ).map(item => ({
@@ -531,6 +887,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         h.category === 'road_hazard' ||
         h.category === 'waterlogging' ||
         h.category === 'traffic' ||
+        h.category === 'harassment' ||
+        h.category === 'landslide' ||
+        h.category === 'wildlife' ||
+        h.category === 'poor_coverage' ||
         h.category === 'other',
     ).length,
     high_risk: hazards.filter(h => h.severity >= 3).length,
@@ -588,16 +948,19 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           isDark={isDark}
           markers={mapMarkers}
           clusters={showHeatmap ? clusters : []}
+          safePlaces={showSafePlaces ? safePlaceMarkers : []}
           polyline={activeRoute ? activeRoute.coordinates : undefined}
           polylineColor={
             travelMode === 'car'
               ? '#3B82F6'
               : travelMode === 'bike'
                 ? '#10B981'
-                : '#6366F1'
+                : travelMode === 'scooter'
+                  ? '#F59E0B'
+                  : '#6366F1'
           }
           polylineDash={false}
-          layerSwitcherTop={topInset + 104}
+          layerSwitcherTop={topInset + (activeRoute ? 210 : 152)}
           onMapPress={handleMapPress}
           onMarkerPress={markerId => {
             const found = hazards.find(h => String(h.id) === String(markerId));
@@ -614,7 +977,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           pointerEvents="box-none"
         >
           <FloatingSearchCapsule
-            placeholder="Where are you walking to?"
+            placeholder={t('map_search_placeholder')}
             safetyScore={safetyScore}
             onScorePress={() => {
               if (safetyScore !== null) {
@@ -627,11 +990,32 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             }}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
+            onFocus={() => {
+              if (blurTimerRef.current) {
+                clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = null;
+              }
+              setIsSearchFocused(true);
+              getRecentSearches()
+                .then(setRecentSearches)
+                .catch(() => {});
+            }}
+            onBlur={() => {
+              // Slight delay so taps on dropdown rows register before closing
+              if (blurTimerRef.current) {
+                clearTimeout(blurTimerRef.current);
+              }
+              blurTimerRef.current = setTimeout(() => {
+                setIsSearchFocused(false);
+                blurTimerRef.current = null;
+              }, 180);
+            }}
             onClear={() => {
               searchSeqRef.current++;
               routeSeqRef.current++;
               setIsSearching(false);
               setIsCalculatingRoute(false);
+              setIsSearchFocused(false);
               setSearchQuery('');
               setSearchResults([]);
               setActiveRoute(null);
@@ -640,6 +1024,111 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             hasActiveDestination={activeRoute !== null}
             isLoading={isSearching}
           />
+
+          {/* Recent Searches Dropdown (when focused & query empty) */}
+          {isSearchFocused &&
+            searchQuery.trim().length < 2 &&
+            searchResults.length === 0 &&
+            recentSearches.length > 0 && (
+              <View
+                style={[
+                  styles.searchResultsBox,
+                  {
+                    backgroundColor: colors.backgroundCard,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.recentHeaderRow,
+                    { borderBottomColor: colors.border },
+                  ]}
+                >
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <Feather name="clock" size={12} color={colors.textMuted} />
+                    <Text
+                      style={[
+                        styles.recentHeaderTitle,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      {t('map_recent_searches')}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={handleClearRecentSearches}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear recent searches"
+                  >
+                    <Text
+                      style={[
+                        styles.recentClearText,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      {t('map_clear')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <ScrollView
+                  nestedScrollEnabled
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                  style={{ maxHeight: 210 }}
+                >
+                  {recentSearches.map(item => (
+                    <TouchableOpacity
+                      key={`recent-${item.id}`}
+                      style={[
+                        styles.searchResultItem,
+                        { borderBottomColor: colors.border },
+                      ]}
+                      onPress={() => handleSelectSearchResult(item)}
+                    >
+                      <Feather
+                        name="clock"
+                        size={14}
+                        color={colors.textMuted}
+                        style={{ marginRight: 10 }}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={[
+                            styles.resultName,
+                            { color: colors.textPrimary },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item.name}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.resultSub,
+                            { color: colors.textSecondary },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item.placeName}
+                        </Text>
+                      </View>
+                      <Feather
+                        name="arrow-up-left"
+                        size={14}
+                        color={colors.textMuted}
+                      />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
 
           {/* Search Results Dropdown (Floating below Capsule) */}
           {searchResults.length > 0 && (
@@ -704,11 +1193,260 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             onSelectCategory={setSelectedCategoryFilter}
             categoryCounts={categoryCounts}
           />
+
+          {/* Compact Single-Row Weather Chip (WX-1), Safe Stops & Rate Area */}
+          {!activeRoute && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginTop: 6 }}
+              contentContainerStyle={{
+                paddingHorizontal: 16,
+                gap: 6,
+                alignItems: 'center',
+              }}
+            >
+              {weather && (
+                <View
+                  style={[
+                    styles.mapUtilityPill,
+                    {
+                      backgroundColor: weather.cautionBanner
+                        ? 'rgba(245, 158, 11, 0.94)'
+                        : 'rgba(15, 23, 42, 0.88)',
+                      borderColor: weather.cautionBanner
+                        ? '#FBBF24'
+                        : 'rgba(255,255,255,0.16)',
+                    },
+                  ]}
+                >
+                  <Feather
+                    name={weather.cautionBanner ? 'cloud-rain' : 'cloud'}
+                    size={12}
+                    color={weather.cautionBanner ? '#0F172A' : '#38BDF8'}
+                  />
+                  <Text
+                    style={[
+                      styles.mapUtilityPillText,
+                      {
+                        color: weather.cautionBanner ? '#0F172A' : '#F8FAFC',
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {weather.temperatureC != null
+                      ? `${Math.round(weather.temperatureC)}°C `
+                      : ''}
+                    {weather.conditionLabel}
+                  </Text>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={[
+                  styles.mapUtilityPill,
+                  {
+                    backgroundColor: showSafePlaces
+                      ? '#10B981'
+                      : 'rgba(15, 23, 42, 0.88)',
+                    borderColor: showSafePlaces
+                      ? '#34D399'
+                      : 'rgba(255,255,255,0.16)',
+                  },
+                ]}
+                onPress={() => setShowSafePlaces(prev => !prev)}
+                activeOpacity={0.85}
+              >
+                <Feather
+                  name="shield"
+                  size={12}
+                  color={showSafePlaces ? '#FFFFFF' : '#10B981'}
+                />
+                <Text style={styles.mapUtilityPillText} numberOfLines={1}>
+                  {showSafePlaces
+                    ? `${t('map_safe_stops')} (${safePlaceMarkers.length})`
+                    : t('map_safe_stops')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.mapUtilityPill,
+                  {
+                    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+                    borderColor: 'rgba(255,255,255,0.16)',
+                  },
+                ]}
+                onPress={() => {
+                  if (isGuest) {
+                    setShowGuestGuardModal(true);
+                    return;
+                  }
+                  setShowPlaceAuditModal(true);
+                }}
+                activeOpacity={0.85}
+              >
+                <Feather name="star" size={12} color="#F59E0B" />
+                <Text style={styles.mapUtilityPillText} numberOfLines={1}>
+                  {t('map_rate_area')}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          )}
+
+          {/* Turn-by-Turn Next Direction Banner (Google Maps obsidian/emerald style) */}
+          {activeRoute && !selectedHazard && searchResults.length === 0 && !isSearchFocused && (() => {
+            const shownStep =
+              activeRoute.steps?.[navStepIndex] ?? activeRoute.steps?.[0];
+            const shownDist =
+              navDistanceToTurnM ?? shownStep?.distanceM ?? 0;
+            return (
+              <View style={styles.nextStepBanner}>
+                <View style={styles.nextStepIconBox}>
+                  <Feather
+                    name={getManeuverIcon(shownStep?.maneuver)}
+                    size={20}
+                    color="#34D399"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.nextStepInstruction} numberOfLines={2}>
+                    {shownStep?.instruction ||
+                      `Head toward ${activeRoute.destinationName}`}
+                  </Text>
+                  <Text style={styles.nextStepMeta} numberOfLines={1}>
+                    {shownDist > 0 ? `In ${formatDistance(shownDist)} • ` : ''}
+                    {formatDistance(activeRoute.distanceMeters)} •{' '}
+                    {formatDurationText(getActiveRouteEtaSeconds())}
+                    {voiceNavEnabled ? ` • ${t('map_voice_on')}` : ''}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={[
+                    styles.nextStepVoiceBtn,
+                    voiceNavEnabled && styles.nextStepVoiceBtnActive,
+                  ]}
+                  onPress={handleToggleVoiceNav}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    voiceNavEnabled
+                      ? 'Mute voice directions'
+                      : 'Start live voice directions'
+                  }
+                >
+                  <Feather
+                    name={voiceNavEnabled ? 'volume-2' : 'volume-x'}
+                    size={16}
+                    color={voiceNavEnabled ? '#FFFFFF' : '#E2E8F0'}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.nextStepCloseBtn}
+                  onPress={() => {
+                    routeSeqRef.current++;
+                    setIsCalculatingRoute(false);
+                    setVoiceNavEnabled(false);
+                    stopSpeaking().catch(() => {});
+                    setActiveRoute(null);
+                  }}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close route directions"
+                >
+                  <Feather name="x" size={16} color="#E2E8F0" />
+                </TouchableOpacity>
+              </View>
+            );
+          })()}
+
+          {!activeRoute && weather?.cautionBanner ? (
+            <View
+              style={{
+                marginHorizontal: 16,
+                marginTop: 6,
+                backgroundColor: 'rgba(120, 53, 15, 0.94)',
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: '#F59E0B',
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Feather name="alert-triangle" size={13} color="#FDE68A" />
+              <Text
+                style={{
+                  flex: 1,
+                  color: '#FEF3C7',
+                  fontSize: 11,
+                  fontWeight: '700',
+                  lineHeight: 15,
+                }}
+                numberOfLines={2}
+              >
+                {weather.cautionBanner}
+              </Text>
+            </View>
+          ) : null}
+
+          {!activeRoute && (() => {
+            const activeAdv = advisories.find(
+              a => !dismissedAdvisoryIds.has(a.id),
+            );
+            if (!activeAdv) return null;
+            return (
+              <View
+                style={{
+                  marginHorizontal: 16,
+                  marginTop: 6,
+                  backgroundColor: 'rgba(127, 29, 29, 0.94)',
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: '#EF4444',
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Feather name="alert-octagon" size={13} color="#FCA5A5" />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: '#FEE2E2',
+                    fontSize: 11,
+                    fontWeight: '700',
+                    lineHeight: 15,
+                  }}
+                  numberOfLines={2}
+                >
+                  {activeAdv.headline}
+                </Text>
+                <TouchableOpacity
+                  onPress={() =>
+                    setDismissedAdvisoryIds(prev => {
+                      const next = new Set(prev);
+                      next.add(activeAdv.id);
+                      return next;
+                    })
+                  }
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityLabel="Dismiss advisory"
+                >
+                  <Feather name="x" size={14} color="#FCA5A5" />
+                </TouchableOpacity>
+              </View>
+            );
+          })()}
         </View>
 
         {/* Offline Queued Hazard Reports Sync Banner */}
         {pendingSyncCount > 0 && (
-          <View style={[styles.offlineSyncBanner, { top: topInset + 104 }]}>
+          <View style={[styles.offlineSyncBanner, { top: topInset + 154 }]}>
             <View
               style={{
                 flexDirection: 'row',
@@ -737,6 +1475,60 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             </TouchableOpacity>
           </View>
         )}
+
+        {/* Nearby High-Severity Hazard Alert Banner (controlled by Settings toggle) */}
+        {hazardAlertsEnabled &&
+          nearbyHighSeverityHazard &&
+          !dismissedHazardBannerIds.has(
+            String(nearbyHighSeverityHazard.hazard.id),
+          ) &&
+          !selectedHazard &&
+          !activeRoute && (
+            <TouchableOpacity
+              style={[
+                styles.offlineSyncBanner,
+                {
+                  top: pendingSyncCount > 0 ? topInset + 206 : topInset + 154,
+                  backgroundColor: '#7F1D1D',
+                  borderColor: '#EF4444',
+                },
+              ]}
+              activeOpacity={0.85}
+              onPress={() => setSelectedHazard(nearbyHighSeverityHazard.hazard)}
+            >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  flex: 1,
+                  paddingRight: 8,
+                }}
+              >
+                <Feather name="alert-octagon" size={14} color="#FCA5A5" />
+                <Text
+                  style={[styles.offlineSyncText, { color: '#FEE2E2' }]}
+                  numberOfLines={1}
+                >
+                  High-risk nearby (
+                  {formatDistance(nearbyHighSeverityHazard.distance)}):{' '}
+                  {nearbyHighSeverityHazard.hazard.title}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() =>
+                  setDismissedHazardBannerIds(prev => {
+                    const next = new Set(prev);
+                    next.add(String(nearbyHighSeverityHazard.hazard.id));
+                    return next;
+                  })
+                }
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Feather name="x" size={14} color="#FCA5A5" />
+              </TouchableOpacity>
+            </TouchableOpacity>
+          )}
 
         {/* Heatmap Toggle Floating Button */}
         <TouchableOpacity
@@ -788,7 +1580,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             style={[
               styles.loadingPill,
               {
-                top: topInset + 104,
+                top: topInset + (activeRoute ? 220 : 154),
                 backgroundColor: colors.backgroundCard,
                 borderColor: colors.border,
               },
@@ -1010,7 +1802,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Transport Mode Options: Car, 2-Wheeler, Walk */}
+          {/* Transport Mode Options: Car, Bike, Scooter, Walk */}
           <View style={styles.modeTabsRow}>
             {/* Car Mode */}
             <TouchableOpacity
@@ -1018,12 +1810,24 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 styles.modeTab,
                 travelMode === 'car' && styles.modeTabActiveCar,
               ]}
-              onPress={() => setTravelMode('car')}
+              onPress={() => {
+                setTravelMode('car');
+                if (activeRoute) {
+                  plotRouteTo(
+                    {
+                      latitude: activeRoute.destinationCoord.latitude,
+                      longitude: activeRoute.destinationCoord.longitude,
+                      name: activeRoute.destinationName,
+                    },
+                    'car',
+                  );
+                }
+              }}
               activeOpacity={0.8}
             >
               <FontAwesome5
                 name="car"
-                size={18}
+                size={16}
                 color={travelMode === 'car' ? '#3B82F6' : '#94A3B8'}
               />
               <Text
@@ -1044,18 +1848,30 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               </Text>
             </TouchableOpacity>
 
-            {/* 2-Wheeler Mode */}
+            {/* 2-Wheeler / Bike Mode */}
             <TouchableOpacity
               style={[
                 styles.modeTab,
                 travelMode === 'bike' && styles.modeTabActiveBike,
               ]}
-              onPress={() => setTravelMode('bike')}
+              onPress={() => {
+                setTravelMode('bike');
+                if (activeRoute) {
+                  plotRouteTo(
+                    {
+                      latitude: activeRoute.destinationCoord.latitude,
+                      longitude: activeRoute.destinationCoord.longitude,
+                      name: activeRoute.destinationName,
+                    },
+                    'bike',
+                  );
+                }
+              }}
               activeOpacity={0.8}
             >
               <FontAwesome5
-                name="motorcycle"
-                size={18}
+                name="bicycle"
+                size={16}
                 color={travelMode === 'bike' ? '#10B981' : '#94A3B8'}
               />
               <Text
@@ -1064,7 +1880,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                   travelMode === 'bike' && styles.modeTabTitleActive,
                 ]}
               >
-                2-Wheeler
+                Bike
               </Text>
               <Text
                 style={[
@@ -1076,18 +1892,80 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               </Text>
             </TouchableOpacity>
 
+            {/* Scooter Mode */}
+            <TouchableOpacity
+              style={[
+                styles.modeTab,
+                travelMode === 'scooter' && {
+                  backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                  borderColor: '#F59E0B',
+                },
+              ]}
+              onPress={() => {
+                setTravelMode('scooter');
+                if (activeRoute) {
+                  plotRouteTo(
+                    {
+                      latitude: activeRoute.destinationCoord.latitude,
+                      longitude: activeRoute.destinationCoord.longitude,
+                      name: activeRoute.destinationName,
+                    },
+                    'scooter',
+                  );
+                }
+              }}
+              activeOpacity={0.8}
+            >
+              <FontAwesome5
+                name="motorcycle"
+                size={16}
+                color={travelMode === 'scooter' ? '#F59E0B' : '#94A3B8'}
+              />
+              <Text
+                style={[
+                  styles.modeTabTitle,
+                  travelMode === 'scooter' && styles.modeTabTitleActive,
+                ]}
+              >
+                Scooter
+              </Text>
+              <Text
+                style={[
+                  styles.modeTabEta,
+                  travelMode === 'scooter' && styles.modeTabEtaActive,
+                ]}
+              >
+                {formatDurationText(
+                  activeRoute.travelTimes.scooterSeconds ??
+                    activeRoute.travelTimes.bikeSeconds,
+                )}
+              </Text>
+            </TouchableOpacity>
+
             {/* Walk Mode */}
             <TouchableOpacity
               style={[
                 styles.modeTab,
                 travelMode === 'walk' && styles.modeTabActiveWalk,
               ]}
-              onPress={() => setTravelMode('walk')}
+              onPress={() => {
+                setTravelMode('walk');
+                if (activeRoute) {
+                  plotRouteTo(
+                    {
+                      latitude: activeRoute.destinationCoord.latitude,
+                      longitude: activeRoute.destinationCoord.longitude,
+                      name: activeRoute.destinationName,
+                    },
+                    'walk',
+                  );
+                }
+              }}
               activeOpacity={0.8}
             >
               <FontAwesome5
                 name="walking"
-                size={18}
+                size={16}
                 color={travelMode === 'walk' ? '#6366F1' : '#94A3B8'}
               />
               <Text
@@ -1167,6 +2045,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           setHazards(prev => [newRep, ...prev.filter(h => h.id !== newRep.id)]);
           setSelectedHazard(newRep);
         }}
+      />
+
+      {/* LOC-4: SafetiPin 9-Factor Place Audit Modal */}
+      <PlaceAuditModal
+        visible={showPlaceAuditModal}
+        coordinates={{
+          latitude: userLivePos.latitude,
+          longitude: userLivePos.longitude,
+        }}
+        onClose={() => setShowPlaceAuditModal(false)}
       />
 
       {/* Guest Mode Guard Modal */}
@@ -1334,6 +2222,97 @@ const styles = StyleSheet.create({
   resultIcon: { fontSize: 16 },
   resultName: { fontSize: 13, fontWeight: '700' },
   resultSub: { fontSize: 11, marginTop: 1 },
+  recentHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderBottomWidth: 1,
+  },
+  recentHeaderTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
+  recentClearText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  mapUtilityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderWidth: 1,
+    minHeight: 30,
+  },
+  mapUtilityPillText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  nextStepBanner: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    backgroundColor: '#064E3B',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#10B981',
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.32,
+    shadowRadius: 8,
+  },
+  nextStepIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nextStepInstruction: {
+    color: '#F8FAFC',
+    fontSize: 13.5,
+    fontWeight: '800',
+    lineHeight: 18,
+  },
+  nextStepMeta: {
+    color: '#A7F3D0',
+    fontSize: 11.5,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  nextStepVoiceBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
+  },
+  nextStepVoiceBtnActive: {
+    backgroundColor: '#10B981',
+  },
+  nextStepCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 
   // Category Filter Chips styles
   categoryFilterRow: {

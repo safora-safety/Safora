@@ -8,6 +8,8 @@ export interface CreateJourneyData {
   plannedRoute?: [number, number][];
   expectedDurationMinutes: number;
   trustedContactIds: (string | number)[] | null;
+  type?: "safe_walk" | "walk_with_me";
+  mode?: "walk" | "bike" | "scooter" | "car";
 }
 
 export class JourneyRepository {
@@ -16,14 +18,15 @@ export class JourneyRepository {
       `INSERT INTO journeys (
          user_id, origin_lat, origin_lng, dest_lat, dest_lng,
          origin, destination, planned_route, trusted_contact_ids,
+         type, mode,
          status, started_at, expected_arrival_at
        )
        VALUES (
          $1, $2, $3, $4, $5,
          ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography,
          ST_SetSRID(ST_MakePoint($5, $4), 4326)::geography,
-         $6, $7, 'active', CURRENT_TIMESTAMP,
-         CURRENT_TIMESTAMP + ($8 || ' minutes')::interval
+         $6, $7, $8, $9, 'active', CURRENT_TIMESTAMP,
+         CURRENT_TIMESTAMP + make_interval(mins => $10::int)
        )
        RETURNING *;`,
       [
@@ -34,6 +37,8 @@ export class JourneyRepository {
         data.destination.longitude,
         JSON.stringify(data.plannedRoute || []),
         data.trustedContactIds,
+        data.type || "safe_walk",
+        data.mode || "walk",
         data.expectedDurationMinutes,
       ],
     );
@@ -121,10 +126,28 @@ export class JourneyRepository {
     await db.query(
       `UPDATE journeys
        SET last_location = ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography,
-           last_seen_at = now()
+           last_seen_at = now(),
+           lost_contact_warned_at = NULL,
+           lost_contact_soft_notified_at = NULL
        WHERE id = $1;`,
       [journeyId, lat, lng],
     );
+  }
+
+  static async extendExpectedArrival(
+    journeyId: number,
+    minutes: number,
+  ): Promise<JourneyRow | null> {
+    const result = await db.query(
+      `UPDATE journeys
+       SET expected_arrival_at = GREATEST(COALESCE(expected_arrival_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + make_interval(mins => $2::int),
+           overdue_warned_at = NULL,
+           overdue_soft_notified_at = NULL
+       WHERE id = $1 AND status IN ('active', 'deviated') AND escalated_at IS NULL
+       RETURNING *;`,
+      [journeyId, Math.round(minutes)],
+    );
+    return result.rows[0] || null;
   }
 
   // --- Watchdog state ---
@@ -150,40 +173,97 @@ export class JourneyRepository {
     ]);
   }
 
-  static async claimEscalation(journeyId: number): Promise<boolean> {
+  static async claimEscalation(
+    journeyId: number,
+    reason: "deviation" | "lost_contact" | "overdue" = "deviation",
+  ): Promise<boolean> {
+    const extraClause =
+      reason === "deviation"
+        ? "AND deviated_at IS NOT NULL AND deviated_at <= NOW() - INTERVAL '60 seconds'"
+        : reason === "lost_contact"
+          ? "AND COALESCE(last_seen_at, started_at) <= NOW() - INTERVAL '12 minutes'"
+          : "AND expected_arrival_at IS NOT NULL AND expected_arrival_at <= NOW() - INTERVAL '20 minutes'";
     const result = await db.query(
       `UPDATE journeys
-       SET escalated_at = CURRENT_TIMESTAMP
+       SET escalated_at = CURRENT_TIMESTAMP,
+           escalation_reason = $2
        WHERE id = $1
          AND escalated_at IS NULL
-         AND deviated_at IS NOT NULL
          AND status IN ('active', 'deviated')
+         AND COALESCE(type, 'safe_walk') = 'safe_walk'
+         ${extraClause}
+       RETURNING id;`,
+      [journeyId, reason],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  static async releaseEscalation(journeyId: number): Promise<void> {
+    await db.query(
+      `UPDATE journeys SET escalated_at = NULL, escalation_reason = NULL WHERE id = $1;`,
+      [journeyId],
+    );
+  }
+
+  static async claimWatchdogFlag(
+    journeyId: number,
+    column:
+      | "lost_contact_warned_at"
+      | "lost_contact_soft_notified_at"
+      | "overdue_warned_at"
+      | "overdue_soft_notified_at",
+  ): Promise<boolean> {
+    const timeGuards: Record<typeof column, string> = {
+      lost_contact_warned_at:
+        "AND COALESCE(last_seen_at, started_at) <= NOW() - INTERVAL '3 minutes'",
+      lost_contact_soft_notified_at:
+        "AND COALESCE(last_seen_at, started_at) <= NOW() - INTERVAL '6 minutes'",
+      overdue_warned_at:
+        "AND expected_arrival_at IS NOT NULL AND expected_arrival_at <= NOW() - INTERVAL '10 minutes'",
+      overdue_soft_notified_at:
+        "AND expected_arrival_at IS NOT NULL AND expected_arrival_at <= NOW() - INTERVAL '15 minutes'",
+    };
+    const guard = timeGuards[column];
+    if (!guard) return false;
+    const result = await db.query(
+      `UPDATE journeys
+       SET ${column} = CURRENT_TIMESTAMP
+       WHERE id = $1
+         AND ${column} IS NULL
+         AND escalated_at IS NULL
+         AND status IN ('active', 'deviated')
+         AND COALESCE(type, 'safe_walk') = 'safe_walk'
+         ${guard}
        RETURNING id;`,
       [journeyId],
     );
     return (result.rowCount ?? 0) > 0;
   }
 
-  static async releaseEscalation(journeyId: number): Promise<void> {
-    await db.query(`UPDATE journeys SET escalated_at = NULL WHERE id = $1;`, [
-      journeyId,
-    ]);
-  }
-
   /**
-   * Lightweight query for watchdog boot — only returns id + deviated_at
-   * for active journeys, no joins needed.
+   * Lightweight query for watchdog boot — returns active/deviated journeys with timing flags.
    */
   static async findActiveForWatchdog(): Promise<
     Array<{
       id: number;
+      user_id?: number;
+      type?: string | null;
       deviated_at: Date | null;
+      last_seen_at?: Date | null;
+      started_at?: Date | null;
+      expected_arrival_at?: Date | null;
+      lost_contact_warned_at?: Date | null;
+      lost_contact_soft_notified_at?: Date | null;
+      overdue_warned_at?: Date | null;
+      overdue_soft_notified_at?: Date | null;
       last_lat: number | null;
       last_lng: number | null;
     }>
   > {
     const result = await db.query(
-      `SELECT id, deviated_at,
+      `SELECT id, user_id, type, deviated_at, last_seen_at, started_at, expected_arrival_at,
+              lost_contact_warned_at, lost_contact_soft_notified_at,
+              overdue_warned_at, overdue_soft_notified_at,
               ST_Y(last_location::geometry) AS last_lat,
               ST_X(last_location::geometry) AS last_lng
        FROM journeys
@@ -295,19 +375,18 @@ export class JourneyRepository {
        JOIN users u ON j.user_id = u.id
        WHERE j.status IN ('active', 'deviated')
          AND (
-           (
-             j.trusted_contact_ids IS NOT NULL
-             AND $1 = ANY(j.trusted_contact_ids)
-           )
-           OR (
-             j.trusted_contact_ids IS NULL
-             AND EXISTS (
-               SELECT 1 FROM trusted_contacts tc
-               WHERE tc.user_id = j.user_id
-                 AND tc.guardian_user_id = $1
-                 AND tc.status = 'accepted'
-             )
-           )
+           j.trusted_contact_ids IS NULL
+           OR $1 = ANY(j.trusted_contact_ids)
+         )
+         AND EXISTS (
+           SELECT 1
+           FROM trusted_contacts tc
+           JOIN users gu ON gu.id = tc.guardian_user_id
+           WHERE tc.user_id = j.user_id
+             AND tc.guardian_user_id = $1
+             AND tc.status = 'accepted'
+             AND gu.is_active IS NOT FALSE
+             AND gu.email_verified_at IS NOT NULL
          )
        ORDER BY j.started_at DESC
        LIMIT 1;`,

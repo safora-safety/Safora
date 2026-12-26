@@ -51,6 +51,11 @@ export const HazardFilters: React.FC<HazardFiltersProps> = ({
           <option value="waterlogging">Waterlogging</option>
           <option value="isolated_area">Isolated Area</option>
           <option value="traffic">Heavy Traffic</option>
+          <option value="harassment">Harassment / Suspicious</option>
+          <option value="landslide">Landslide / Blocked Road</option>
+          <option value="damaged_bridge">Damaged Bridge</option>
+          <option value="wildlife">Wildlife Sighting</option>
+          <option value="poor_coverage">Poor Mobile Coverage</option>
           <option value="other">Other</option>
         </select>
 

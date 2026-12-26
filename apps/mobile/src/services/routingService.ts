@@ -1,23 +1,60 @@
-import Config from 'react-native-config';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { apiClient } from './apiClient';
+import {
+  ComputedRoute,
+  RouteMode,
+  RouteResponse,
+  RouteStep,
+} from '@safora/shared-types';
 
-const MAPTILER_KEY =
-  (Config as any)?.MAPTILER_API_KEY || (Config as any)?.MAPTILER_KEY || '';
-const DEHRADUN_CENTER = { latitude: 30.3165, longitude: 78.0322 };
-const FETCH_TIMEOUT_MS = 8000;
+const RECENT_PLACES_KEY = '@safora_recent_places';
+const MAX_RECENT_PLACES = 8;
 
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit = {},
-  timeoutMs = FETCH_TIMEOUT_MS,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+export async function getRecentSearches(): Promise<PlaceSearchResult[]> {
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
+    const raw = await AsyncStorage.getItem(RECENT_PLACES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (p: any) =>
+          p &&
+          typeof p.name === 'string' &&
+          Number.isFinite(Number(p.latitude)) &&
+          Number.isFinite(Number(p.longitude)),
+      )
+      .slice(0, MAX_RECENT_PLACES);
+  } catch {
+    return [];
   }
 }
+
+export async function saveRecentSearch(
+  place: PlaceSearchResult,
+): Promise<void> {
+  try {
+    const existing = await getRecentSearches();
+    const key = place.name.trim().toLowerCase();
+    const filtered = existing.filter(
+      p => p.name.trim().toLowerCase() !== key,
+    );
+    const next = [place, ...filtered].slice(0, MAX_RECENT_PLACES);
+    await AsyncStorage.setItem(RECENT_PLACES_KEY, JSON.stringify(next));
+  } catch {
+    // Non-blocking convenience cache
+  }
+}
+
+export async function clearRecentSearches(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(RECENT_PLACES_KEY);
+  } catch {
+    // Non-blocking
+  }
+}
+
+const DEHRADUN_CENTER = { latitude: 30.3165, longitude: 78.0322 };
 
 export interface RouteCoord {
   latitude: number;
@@ -28,6 +65,7 @@ export interface FootRouteResult {
   coordinates: RouteCoord[];
   distanceMeters: number;
   durationSeconds: number;
+  steps?: RouteStep[];
 }
 
 export interface PlaceSearchResult {
@@ -62,6 +100,7 @@ export const calculateDistanceMeters = (
 export interface MultiModalTravelTimes {
   walkSeconds: number;
   bikeSeconds: number;
+  scooterSeconds: number;
   carSeconds: number;
 }
 
@@ -69,12 +108,16 @@ export interface MultiModalRouteResult {
   coordinates: RouteCoord[];
   distanceMeters: number;
   travelTimes: MultiModalTravelTimes;
+  mode: RouteMode;
+  steps?: RouteStep[];
+  safetyScore?: number;
 }
 
 /**
  * Calculates realistic urban travel times:
  * - Walking: ~5.8 km/h (1.60 m/s) -> Exactly ~10 mins per 1 km (normal human brisk walk)
- * - 2-Wheeler (Bike/Scooter): ~32 km/h (8.88 m/s + 20s buffer for agile traffic filtering)
+ * - 2-Wheeler (Bike): ~32 km/h (8.88 m/s + 20s buffer for agile traffic filtering)
+ * - Scooter: ~28 km/h (7.78 m/s + 25s buffer for city scooter speed)
  * - Car: ~26 km/h (7.22 m/s + 45s buffer for signals, traffic, parking)
  */
 export const calculateTravelTimes = (
@@ -85,71 +128,89 @@ export const calculateTravelTimes = (
   const walkSeconds = Math.max(60, Math.round(d / 1.6));
   // 1,000m / 8.88 m/s + 20s = 132s = ~2.2 mins
   const bikeSeconds = Math.max(60, Math.round(d / 8.88) + 20);
+  // 1,000m / 7.78 m/s + 25s = 154s = ~2.6 mins
+  const scooterSeconds = Math.max(60, Math.round(d / 7.78) + 25);
   // 1,000m / 7.22 m/s + 45s = 183s = ~3.0 mins
   const carSeconds = Math.max(90, Math.round(d / 7.22) + 45);
 
   return {
     walkSeconds,
     bikeSeconds,
+    scooterSeconds,
     carSeconds,
   };
 };
 
 /**
- * Generates an interpolated line of waypoints between start and end when routing is offline
+ * V2 Phase 4 (MAP-4 / MAP-6): Fetch per-mode routes with turn steps and safety score from backend /api/route.
+ * Zero provider API keys or direct OSM/OSRM demo calls on the client.
  */
-const generateInterpolatedLine = (
-  start: RouteCoord,
-  end: RouteCoord,
-  steps: number = 5,
-): RouteCoord[] => {
-  const points: RouteCoord[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const fraction = i / steps;
-    points.push({
-      latitude: start.latitude + (end.latitude - start.latitude) * fraction,
-      longitude: start.longitude + (end.longitude - start.longitude) * fraction,
-    });
-  }
-  return points;
+export const fetchSmartRoutes = async (params: {
+  start: RouteCoord;
+  end: RouteCoord;
+  mode: RouteMode;
+  alternatives?: boolean;
+  prefer?: 'fastest' | 'safest';
+  language?: 'en' | 'hi';
+}): Promise<RouteResponse> => {
+  const res = await apiClient.post<RouteResponse>('/route', {
+    from: { lat: params.start.latitude, lng: params.start.longitude },
+    to: { lat: params.end.latitude, lng: params.end.longitude },
+    mode: params.mode,
+    alternatives: params.alternatives ?? true,
+    prefer: params.prefer ?? 'fastest',
+    language: params.language ?? 'en',
+  });
+  return res.data;
 };
 
 /**
- * Fetch real street route geometry and accurate travel times for Car, 2-Wheeler, and Walk
+ * Fetch real street route geometry and accurate travel times for Car, Bike, Scooter, and Walk via /api/route
  */
 export const fetchMultiModalRoute = async (
   start: RouteCoord,
   end: RouteCoord,
+  mode: RouteMode = 'car',
 ): Promise<MultiModalRouteResult> => {
   try {
-    const url = `https://router.project-osrm.org/route/v1/driving/${start.longitude},${start.latitude};${end.longitude},${end.latitude}?overview=full&geometries=geojson`;
-    const res = await fetchWithTimeout(url);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.routes && data.routes.length > 0) {
-        const route = data.routes[0];
-        const rawCoords: [number, number][] = route.geometry.coordinates;
-        const coordinates: RouteCoord[] = rawCoords
-          .map(([lng, lat]) => ({
-            latitude: lat,
-            longitude: lng,
-          }))
-          .filter(
-            pt => Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude),
-          );
-        const distanceMeters = Math.round(route.distance);
-        if (coordinates.length >= 2 && Number.isFinite(distanceMeters)) {
-          return {
-            coordinates,
-            distanceMeters,
-            travelTimes: calculateTravelTimes(distanceMeters),
-          };
-        }
-      }
+    const data = await fetchSmartRoutes({
+      start,
+      end,
+      mode,
+      alternatives: false,
+      prefer: mode === 'walk' ? 'safest' : 'fastest',
+    });
+    const route = data?.routes?.[0];
+    if (route && route.coordinates && route.coordinates.length >= 2) {
+      const distanceMeters = Math.round(route.distanceM);
+      const calculated = calculateTravelTimes(distanceMeters);
+      const modeDuration = route.durationS || 0;
+      return {
+        coordinates: route.coordinates,
+        distanceMeters,
+        mode,
+        steps: Array.isArray(route.steps) ? route.steps : [],
+        safetyScore: route.safety?.score,
+        travelTimes: {
+          ...calculated,
+          ...(mode === 'car' && modeDuration > 0
+            ? { carSeconds: modeDuration }
+            : {}),
+          ...(mode === 'bike' && modeDuration > 0
+            ? { bikeSeconds: modeDuration }
+            : {}),
+          ...(mode === 'scooter' && modeDuration > 0
+            ? { scooterSeconds: modeDuration }
+            : {}),
+          ...(mode === 'walk' && modeDuration > 0
+            ? { walkSeconds: modeDuration }
+            : {}),
+        },
+      };
     }
   } catch (err) {
     console.warn(
-      '[RoutingService] OSRM multi-modal routing fetch failed:',
+      `[RoutingService] Backend /api/route multi-modal (${mode}) failed:`,
       err,
     );
   }
@@ -160,43 +221,35 @@ export const fetchMultiModalRoute = async (
 };
 
 /**
- * Fetch real street/pedestrian foot routing using OSRM /foot/ profile with accurate pedestrian walk time
+ * Fetch real pedestrian foot routing via backend /api/route (mode='walk')
  */
 export const fetchFootRoute = async (
   start: RouteCoord,
   end: RouteCoord,
 ): Promise<FootRouteResult> => {
   try {
-    const url = `https://router.project-osrm.org/route/v1/foot/${start.longitude},${start.latitude};${end.longitude},${end.latitude}?overview=full&geometries=geojson`;
-    const res = await fetchWithTimeout(url);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.routes && data.routes.length > 0) {
-        const route = data.routes[0];
-        const coordinates: RouteCoord[] = route.geometry.coordinates
-          .map(([lng, lat]: [number, number]) => ({
-            latitude: lat,
-            longitude: lng,
-          }))
-          .filter(
-            (pt: RouteCoord) =>
-              Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude),
-          );
-        const distanceMeters = Math.round(route.distance);
-        if (coordinates.length >= 2 && Number.isFinite(distanceMeters)) {
-          return {
-            coordinates,
-            distanceMeters,
-            durationSeconds: calculateTravelTimes(distanceMeters).walkSeconds,
-          };
-        }
-      }
+    const data = await fetchSmartRoutes({
+      start,
+      end,
+      mode: 'walk',
+      alternatives: false,
+      prefer: 'safest',
+    });
+    const route = data?.routes?.[0];
+    if (route && route.coordinates && route.coordinates.length >= 2) {
+      return {
+        coordinates: route.coordinates,
+        distanceMeters: Math.round(route.distanceM),
+        durationSeconds:
+          route.durationS ||
+          calculateTravelTimes(route.distanceM).walkSeconds,
+        steps: Array.isArray(route.steps) ? route.steps : undefined,
+      };
     }
   } catch (err) {
-    console.warn('[RoutingService] OSRM foot routing fetch failed:', err);
+    console.warn('[RoutingService] Backend /api/route walk failed:', err);
   }
 
-  // Fallback to driving geometry if foot endpoint is unavailable
   const multiModal = await fetchMultiModalRoute(start, end);
   return {
     coordinates: multiModal.coordinates,
@@ -208,92 +261,67 @@ export const fetchFootRoute = async (
 export interface DualWalkingRoutesResult {
   mainRoad: FootRouteResult;
   shortcut: FootRouteResult;
+  safestRoute?: ComputedRoute;
+  warning?: string | null;
 }
 
 /**
- * Fetch 2 dedicated walking paths:
- * 1. Main Road (Well-Lit Corridor) - primary illuminated streets
- * 2. Direct Shortcut - fastest pedestrian path cutting minutes
+ * Fetch 2 dedicated walking paths via backend /api/route (MAP-4 / MAP-6):
+ * 1. Safest / Main Road (lowest hazard risk within 1.3x duration)
+ * 2. Direct Shortcut (fastest pedestrian route)
  */
 export const fetchWalkingPaths = async (
   start: RouteCoord,
   end: RouteCoord,
+  mode: RouteMode = 'walk',
 ): Promise<DualWalkingRoutesResult> => {
   try {
-    const url = `https://router.project-osrm.org/route/v1/foot/${start.longitude},${start.latitude};${end.longitude},${end.latitude}?overview=full&geometries=geojson&alternatives=true`;
-    const res = await fetchWithTimeout(url);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.routes && data.routes.length >= 2) {
-        const r1 = data.routes[0];
-        const r2 = data.routes[1];
-        const coords1: RouteCoord[] = Array.isArray(r1.geometry?.coordinates)
-          ? r1.geometry.coordinates
-              .map(([lng, lat]: [number, number]) => ({
-                latitude: lat,
-                longitude: lng,
-              }))
-              .filter(
-                (pt: RouteCoord) =>
-                  Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude),
-              )
-          : [];
-        const coords2: RouteCoord[] = Array.isArray(r2.geometry?.coordinates)
-          ? r2.geometry.coordinates
-              .map(([lng, lat]: [number, number]) => ({
-                latitude: lat,
-                longitude: lng,
-              }))
-              .filter(
-                (pt: RouteCoord) =>
-                  Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude),
-              )
-          : [];
-        const d1 = Math.round(r1.distance);
-        const d2 = Math.round(r2.distance);
-
-        if (
-          coords1.length >= 2 &&
-          coords2.length >= 2 &&
-          Number.isFinite(d1) &&
-          Number.isFinite(d2)
-        ) {
-          // Ensure mainRoad is the slightly more thorough path and shortcut is the direct one
-          if (d1 >= d2) {
-            return {
-              mainRoad: {
-                coordinates: coords1,
-                distanceMeters: d1,
-                durationSeconds: Math.max(60, Math.round(d1 / 1.6)),
-              },
-              shortcut: {
-                coordinates: coords2,
-                distanceMeters: d2,
-                durationSeconds: Math.max(60, Math.round(d2 / 1.6)),
-              },
-            };
-          } else {
-            return {
-              mainRoad: {
-                coordinates: coords2,
-                distanceMeters: d2,
-                durationSeconds: Math.max(60, Math.round(d2 / 1.6)),
-              },
-              shortcut: {
-                coordinates: coords1,
-                distanceMeters: d1,
-                durationSeconds: Math.max(60, Math.round(d1 / 1.6)),
-              },
-            };
-          }
-        }
-      }
+    const data = await fetchSmartRoutes({
+      start,
+      end,
+      mode,
+      alternatives: true,
+      prefer: 'safest',
+    });
+    const routes = data?.routes || [];
+    if (routes.length >= 2) {
+      const first = routes[0];
+      const second = routes[1];
+      return {
+        mainRoad: {
+          coordinates: first.coordinates,
+          distanceMeters: Math.round(first.distanceM),
+          durationSeconds: Math.round(first.durationS),
+          steps: Array.isArray(first.steps) ? first.steps : undefined,
+        },
+        shortcut: {
+          coordinates: second.coordinates,
+          distanceMeters: Math.round(second.distanceM),
+          durationSeconds: Math.round(second.durationS),
+          steps: Array.isArray(second.steps) ? second.steps : undefined,
+        },
+        safestRoute: first,
+        warning: data.warning,
+      };
+    }
+    if (routes.length === 1) {
+      const only: FootRouteResult = {
+        coordinates: routes[0].coordinates,
+        distanceMeters: Math.round(routes[0].distanceM),
+        durationSeconds: Math.round(routes[0].durationS),
+        steps: Array.isArray(routes[0].steps) ? routes[0].steps : undefined,
+      };
+      return {
+        mainRoad: only,
+        shortcut: only,
+        safestRoute: routes[0],
+        warning: data.warning,
+      };
     }
   } catch (err) {
     console.warn('[RoutingService] Dual walking routes fetch error:', err);
   }
 
-  // Base primary route — return the honest single route rather than fabricating a fake shortcut
   const base = await fetchFootRoute(start, end);
   return {
     mainRoad: base,
@@ -381,13 +409,14 @@ const CAMPUS_PRESET_POIS = [
  * Highly Accurate Local Place Search Engine:
  * 1. Matches instant local campus landmarks with zero latency.
  * 2. Queries OpenStreetMap Photon API with user proximity coordinates (lat/lng bias).
- * 3. Falls back to MapTiler Geocoding API (proximity-ranked without restrictive bbox).
+ * 3. Falls back to backend geocoding proxy (/api/geo/search).
  * 4. Falls back to OpenStreetMap Nominatim.
  * 5. Generates local waypoint fallback so entered destination is never dropped.
  */
 export const searchPlaces = async (
   query: string,
   proximity?: RouteCoord,
+  signal?: AbortSignal,
 ): Promise<PlaceSearchResult[]> => {
   const trimmed = query.trim();
   if (!trimmed || trimmed.length < 2) return [];
@@ -403,10 +432,12 @@ export const searchPlaces = async (
     return ` • ${(d / 1000).toFixed(1)} km`;
   };
 
+  // V2 Phase 4 (MAP-3): All geocoding goes through backend /api/geo/search (curated + tiered Photon + MapTiler fallback)
   const localMatches: PlaceSearchResult[] = [];
   const qLower = trimmed.toLowerCase();
   const isNearDehradun =
-    !proximity || calculateDistanceMeters(proximity, DEHRADUN_CENTER) <= 50000;
+    Boolean(proximity) &&
+    calculateDistanceMeters(proximity!, DEHRADUN_CENTER) <= 100000;
 
   if (isNearDehradun) {
     for (const poi of CAMPUS_PRESET_POIS) {
@@ -414,18 +445,14 @@ export const searchPlaces = async (
         poi.name.toLowerCase().includes(qLower) ||
         poi.placeName.toLowerCase().includes(qLower)
       ) {
-        let distStr = '';
-        if (proximity) {
-          const d = calculateDistanceMeters(proximity, {
-            latitude: poi.latitude,
-            longitude: poi.longitude,
-          });
-          distStr = formatDistanceBadge(d);
-        }
+        const d = calculateDistanceMeters(proximity!, {
+          latitude: poi.latitude,
+          longitude: poi.longitude,
+        });
         localMatches.push({
           id: `preset-${poi.name.replace(/\s+/g, '-').toLowerCase()}`,
           name: poi.name,
-          placeName: poi.placeName + distStr,
+          placeName: poi.placeName + formatDistanceBadge(d),
           latitude: poi.latitude,
           longitude: poi.longitude,
         });
@@ -433,203 +460,73 @@ export const searchPlaces = async (
     }
   }
 
-  // 1. Try Photon (OpenStreetMap Autocomplete with Proximity Bias)
   try {
-    let photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(
-      trimmed,
-    )}&limit=12`;
+    const queryParams = new URLSearchParams({ q: trimmed });
     if (proximity) {
-      photonUrl += `&lat=${proximity.latitude}&lon=${proximity.longitude}&location_bias_scale=1.0`;
+      queryParams.set('lat', String(proximity.latitude));
+      queryParams.set('lng', String(proximity.longitude));
     }
+    const res = await apiClient.get<{
+      success: boolean;
+      results?: any[];
+    }>(`/geo/search?${queryParams.toString()}`, { timeout: 15000, signal });
+    const rawList = res.data?.results || [];
+    if (Array.isArray(rawList) && rawList.length > 0) {
+      const mapped: PlaceSearchResult[] = rawList
+        .map((item: any, idx: number) => {
+          const lat = Number(item.latitude ?? item.lat);
+          const lng = Number(item.longitude ?? item.lng ?? item.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+          const rawPlaceName =
+            item.address || item.placeName || item.name || trimmed;
+          const name =
+            item.name || String(rawPlaceName).split(',')[0] || 'Location';
 
-    const photonRes = await fetchWithTimeout(photonUrl);
-    if (photonRes.ok) {
-      const data = await photonRes.json();
-      if (data.features && data.features.length > 0) {
-        const mapped: PlaceSearchResult[] = data.features
-          .map((f: any, idx: number) => {
-            const p = f.properties || {};
-            const title =
-              p.name || p.street || p.housenumber || p.city || 'Location';
-            const details = [
-              p.name !== title ? p.name : null,
-              p.street,
-              p.city || p.county || p.district,
-              p.state,
-            ]
-              .filter(Boolean)
-              .join(', ');
-
-            const lat = Number(f.geometry?.coordinates?.[1]);
-            const lng = Number(f.geometry?.coordinates?.[0]);
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-
-            let distStr = '';
-            let distanceM = 999999;
-            if (proximity) {
-              distanceM = calculateDistanceMeters(proximity, {
-                latitude: lat,
-                longitude: lng,
-              });
-              distStr = formatDistanceBadge(distanceM);
-            }
-
-            return {
-              id: `photon-${idx}-${lng}-${lat}`,
-              name: title,
-              placeName: (details || title) + distStr,
-              latitude: lat,
-              longitude: lng,
-              _dist: distanceM,
-            };
-          })
-          .filter(Boolean) as any[];
-
-        if (proximity) {
-          mapped.sort((a: any, b: any) => (a._dist || 0) - (b._dist || 0));
-        }
-
-        const onlineResults = mapped.map(({ _dist, ...rest }: any) => rest);
-        const combined = [...localMatches];
-        for (const item of onlineResults) {
-          if (
-            !combined.some(
-              c => c.name.toLowerCase() === item.name.toLowerCase(),
-            )
-          ) {
-            combined.push(item);
-          }
-        }
-        return combined;
-      }
-    }
-  } catch (err) {
-    console.warn(
-      '[RoutingService] Photon search failed, trying MapTiler:',
-      err,
-    );
-  }
-
-  // 2. Fallback: MapTiler Geocoding API with Proximity (only if key configured)
-  if (MAPTILER_KEY) {
-    try {
-      let url = `https://api.maptiler.com/geocoding/${encodeURIComponent(
-        trimmed,
-      )}.json?country=in&limit=10&key=${MAPTILER_KEY}`;
-
-      if (proximity) {
-        url += `&proximity=${proximity.longitude},${proximity.latitude}`;
-      }
-
-      const res = await fetchWithTimeout(url);
-      if (res.ok) {
-        const data = await res.json();
-        if (
-          data.features &&
-          Array.isArray(data.features) &&
-          data.features.length > 0
-        ) {
-          const mapped: PlaceSearchResult[] = data.features
-            .map((f: any) => {
-              const lat = Number(f.center?.[1]);
-              const lng = Number(f.center?.[0]);
-              if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-              let distStr = '';
-              let distanceM = 999999;
-              if (proximity) {
-                distanceM = calculateDistanceMeters(proximity, {
-                  latitude: lat,
-                  longitude: lng,
-                });
-                distStr = formatDistanceBadge(distanceM);
-              }
-
-              return {
-                id: f.id || `${lng}-${lat}`,
-                name: f.text || f.place_name?.split(',')[0] || 'Location',
-                placeName: (f.place_name || f.text) + distStr,
-                latitude: lat,
-                longitude: lng,
-                _dist: distanceM,
-              };
-            })
-            .filter(Boolean) as any[];
-
+          let distStr = '';
           if (proximity) {
-            mapped.sort((a: any, b: any) => (a._dist || 0) - (b._dist || 0));
-          }
-
-          const onlineResults = mapped.map(({ _dist, ...rest }: any) => rest);
-          const combined = [...localMatches];
-          for (const item of onlineResults) {
-            if (
-              !combined.some(
-                c => c.name.toLowerCase() === item.name.toLowerCase(),
-              )
-            ) {
-              combined.push(item);
-            }
-          }
-          return combined;
-        }
-      }
-    } catch (err) {
-      console.warn('[RoutingService] MapTiler search fallback failed:', err);
-    }
-  }
-
-  // 3. Fallback: OpenStreetMap Nominatim
-  try {
-    const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-      trimmed,
-    )}&countrycodes=in&limit=8`;
-    const nomRes = await fetchWithTimeout(nomUrl, {
-      headers: { 'User-Agent': 'SAFORA-Safety-Mobile-App/1.0' },
-    });
-    if (nomRes.ok) {
-      const nomData = await nomRes.json();
-      if (Array.isArray(nomData) && nomData.length > 0) {
-        const nomMapped: PlaceSearchResult[] = nomData
-          .map((item: any, idx: number) => {
-            const lat = parseFloat(item.lat);
-            const lng = parseFloat(item.lon);
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-            const name =
-              item.name || item.display_name?.split(',')[0] || trimmed;
-            let distStr = '';
-            if (proximity) {
-              const d = calculateDistanceMeters(proximity, {
-                latitude: lat,
-                longitude: lng,
-              });
-              distStr = formatDistanceBadge(d);
-            }
-            return {
-              id: `nom-${idx}-${item.place_id || idx}`,
-              name,
-              placeName: item.display_name + distStr,
+            const distanceM = calculateDistanceMeters(proximity, {
               latitude: lat,
               longitude: lng,
-            };
-          })
-          .filter(Boolean) as PlaceSearchResult[];
-        const combined = [...localMatches];
-        for (const item of nomMapped) {
-          if (
-            !combined.some(
-              c => c.name.toLowerCase() === item.name.toLowerCase(),
-            )
-          ) {
-            combined.push(item);
+            });
+            distStr = formatDistanceBadge(distanceM);
+          }
+
+          return {
+            id: item.id || `geo-${idx}-${lng}-${lat}`,
+            name,
+            placeName: String(rawPlaceName) + distStr,
+            latitude: lat,
+            longitude: lng,
+          };
+        })
+        .filter(Boolean) as PlaceSearchResult[];
+
+      if (mapped.length > 0) {
+        // Prefer backend curated results & deduplicate by coordinate proximity (<150m)
+        const combined: PlaceSearchResult[] = [...mapped];
+        for (const local of localMatches) {
+          const isDup = combined.some(
+            c =>
+              c.name.toLowerCase() === local.name.toLowerCase() ||
+              calculateDistanceMeters(
+                { latitude: c.latitude, longitude: c.longitude },
+                { latitude: local.latitude, longitude: local.longitude },
+              ) < 150,
+          );
+          if (!isDup) {
+            combined.push(local);
           }
         }
         return combined;
       }
     }
-  } catch (nomErr) {
-    console.warn('[RoutingService] Nominatim fallback failed:', nomErr);
+  } catch (err: any) {
+    if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') {
+      return [];
+    }
+    console.warn('[RoutingService] Backend /api/geo/search failed:', err);
   }
 
-  // 4. If local matches exist, return them honestly; otherwise return []
+  // Offline fallback: return local campus presets only
   return localMatches;
 };

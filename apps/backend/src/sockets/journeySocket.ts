@@ -1,11 +1,18 @@
 import { Server, Socket } from "socket.io";
 import jwt from "jsonwebtoken";
+import { db } from "../config/database";
 import { UserRepository } from "../repositories/userRepository";
 import { JourneyRepository } from "../repositories/journeyRepository";
 import { SosRepository } from "../repositories/sosRepository";
 import { processSosAudioChunk } from "../services/sosAudioService";
+import { ChatService } from "../services/chatService";
 
 const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET && process.env.NODE_ENV === "production") {
+  throw new Error(
+    "FATAL: JWT_SECRET environment variable is not defined. Refusing to start Socket.IO with insecure fallbacks.",
+  );
+}
 
 let socketServerInstance: Server | null = null;
 
@@ -25,11 +32,70 @@ export function disconnectUserSockets(userId: string | number): void {
   socketServerInstance.in(`user:${userId}`).disconnectSockets(true);
 }
 
+export function broadcastChatMessage(threadId: string, message: any): void {
+  if (!socketServerInstance) return;
+  socketServerInstance.to(`chat:${threadId}`).emit("chat:message", {
+    threadId,
+    message,
+  });
+}
+
+export function broadcastChatRead(
+  threadId: string,
+  readerId: number,
+): void {
+  if (!socketServerInstance) return;
+  socketServerInstance.to(`chat:${threadId}`).emit("chat:read", {
+    threadId,
+    readerId,
+    readAt: new Date().toISOString(),
+  });
+}
+
+export function broadcastChatDeleted(
+  threadId: string,
+  messageId: number,
+): void {
+  if (!socketServerInstance) return;
+  socketServerInstance.to(`chat:${threadId}`).emit("chat:deleted", {
+    threadId,
+    messageId,
+  });
+}
+
+export async function evictUserFromChatRooms(
+  userId: string | number,
+  threadIds?: string[],
+): Promise<void> {
+  if (!socketServerInstance) return;
+  try {
+    const sockets = await socketServerInstance
+      .in(`user:${userId}`)
+      .fetchSockets();
+    for (const s of sockets) {
+      if (threadIds && threadIds.length > 0) {
+        for (const tid of threadIds) {
+          s.leave(`chat:${tid}`);
+        }
+      } else {
+        for (const room of s.rooms) {
+          if (room.startsWith("chat:")) {
+            s.leave(room);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[Socket.IO] Failed evicting user from chat rooms:", err);
+  }
+}
+
 export function broadcastSosStatus(data: {
   alertId: string | number;
-  userId: string | number;
+  userId: string | number | null;
   status: string;
   isTest?: boolean;
+  guardianUserIds?: (string | number)[];
 }): void {
   if (!socketServerInstance) return;
   const payload = {
@@ -39,11 +105,20 @@ export function broadcastSosStatus(data: {
     isTest: Boolean(data.isTest),
     timestamp: new Date().toISOString(),
   };
-  socketServerInstance.to("staff").emit("sos:status", payload);
+  if (!data.isTest) {
+    socketServerInstance.to("staff").emit("sos:status", payload);
+  }
   socketServerInstance
     .to(`sos:alert:${data.alertId}`)
     .emit("sos:status", payload);
-  socketServerInstance.to(`user:${data.userId}`).emit("sos:status", payload);
+  if (data.userId != null) {
+    socketServerInstance.to(`user:${data.userId}`).emit("sos:status", payload);
+  }
+  if (data.guardianUserIds && data.guardianUserIds.length > 0) {
+    for (const gid of data.guardianUserIds) {
+      socketServerInstance.to(`user:${gid}`).emit("sos:status", payload);
+    }
+  }
 }
 
 export function broadcastSosAlert(data: {
@@ -58,6 +133,7 @@ export function broadcastSosAlert(data: {
   source?: string;
   timestamp?: string;
   guardianUserIds?: (string | number)[];
+  skipStaff?: boolean;
 }): void {
   if (socketServerInstance) {
     const payload = {
@@ -66,32 +142,65 @@ export function broadcastSosAlert(data: {
       timestamp: data.timestamp || new Date().toISOString(),
     };
 
-    // 1. Emit to operations staff command center
-    socketServerInstance.to("staff").emit("sos:alert", payload);
+    // 1. Emit to operations staff command center (skipped for isolated drills)
+    if (!data.skipStaff) {
+      socketServerInstance.to("staff").emit("sos:alert", payload);
+    }
 
     // 2. Emit to the user's own personal channel
     socketServerInstance.to(`user:${data.userId}`).emit("sos:alert", payload);
 
-    // 3. Emit specifically to confirmed guardian user channels (SKIP if it's a test drill)
-    if (
-      !data.isTest &&
-      data.guardianUserIds &&
-      data.guardianUserIds.length > 0
-    ) {
+    // 3. Emit specifically to confirmed guardian user channels
+    if (data.guardianUserIds && data.guardianUserIds.length > 0) {
       for (const gid of data.guardianUserIds) {
         socketServerInstance.to(`user:${gid}`).emit("sos:alert", payload);
       }
     }
 
     console.log(
-      `[Socket.IO] Verified SOS broadcast (isTest=${Boolean(data.isTest)}) scoped to 'staff' and ${data.isTest ? 0 : data.guardianUserIds?.length || 0} guardians for user ${data.userId}`,
+      `[Socket.IO] Verified SOS broadcast (isTest=${Boolean(data.isTest)}, skipStaff=${Boolean(data.skipStaff)}) to ${data.guardianUserIds?.length || 0} guardians for user ${data.userId}`,
     );
+  }
+}
+
+export function broadcastSosAcked(data: {
+  alertId: string | number;
+  userId: string | number | null;
+  ackedByUserId: string | number;
+  ackedByName?: string;
+  tier?: number;
+  isTest?: boolean;
+  guardianUserIds?: (string | number)[];
+}): void {
+  if (!socketServerInstance) return;
+  const payload = {
+    alertId: data.alertId,
+    userId: data.userId,
+    ackedByUserId: data.ackedByUserId,
+    ackedByName: data.ackedByName,
+    tier: data.tier,
+    isTest: Boolean(data.isTest),
+    ackedAt: new Date().toISOString(),
+  };
+  if (!data.isTest) {
+    socketServerInstance.to("staff").emit("sos:acked", payload);
+  }
+  socketServerInstance
+    .to(`sos:alert:${data.alertId}`)
+    .emit("sos:acked", payload);
+  if (data.userId != null) {
+    socketServerInstance.to(`user:${data.userId}`).emit("sos:acked", payload);
+  }
+  if (data.guardianUserIds && data.guardianUserIds.length > 0) {
+    for (const gid of data.guardianUserIds) {
+      socketServerInstance.to(`user:${gid}`).emit("sos:acked", payload);
+    }
   }
 }
 
 export function broadcastSosAudio(data: {
   alertId: string | number;
-  userId: string | number;
+  userId: string | number | null;
   audioUrl: string;
   isTest?: boolean;
   guardianUserIds?: (string | number)[];
@@ -105,23 +214,43 @@ export function broadcastSosAudio(data: {
       timestamp: new Date().toISOString(),
     };
 
-    // 1. Emit audio update to operations staff command center without re-alerting
-    socketServerInstance.to("staff").emit("sos:audio", payload);
+    // 1. Emit audio update to operations staff command center (SKIP for drills)
+    if (!data.isTest) {
+      socketServerInstance.to("staff").emit("sos:audio", payload);
+    }
 
     // 2. Emit to alert room
     socketServerInstance
       .to(`sos:alert:${data.alertId}`)
       .emit("sos:audio", payload);
 
-    // 3. Emit to user's own channel
-    socketServerInstance.to(`user:${data.userId}`).emit("sos:audio", payload);
+    // 3. Emit to user's own channel (skip if anonymized)
+    if (data.userId != null) {
+      socketServerInstance.to(`user:${data.userId}`).emit("sos:audio", payload);
+    }
 
-    // 4. Emit to confirmed guardians (SKIP for test drills)
-    if (!data.isTest) {
+    // 4. Emit to confirmed guardians (skip if anonymized)
+    if (data.userId != null) {
       const gids = data.guardianUserIds;
       if (!gids || gids.length === 0) {
-        SosRepository.findGuardianUserIds(data.userId)
-          .then((foundGids) => {
+        const lookupPromise = data.isTest
+          ? db
+              .query(
+                `SELECT DISTINCT tc.guardian_user_id AS id
+                 FROM alert_deliveries ad
+                 JOIN trusted_contacts tc ON tc.id = ad.contact_id
+                 JOIN users u ON u.id = tc.guardian_user_id
+                 WHERE ad.sos_id = $1
+                   AND tc.status = 'accepted'
+                   AND tc.guardian_user_id IS NOT NULL
+                   AND u.is_active IS NOT FALSE
+                   AND u.email_verified_at IS NOT NULL;`,
+                [data.alertId],
+              )
+              .then((r: any) => r.rows.map((row: any) => row.id))
+          : SosRepository.findGuardianUserIds(data.userId);
+        lookupPromise
+          .then((foundGids: (string | number)[]) => {
             if (foundGids && foundGids.length > 0 && socketServerInstance) {
               for (const gid of foundGids) {
                 socketServerInstance
@@ -174,15 +303,13 @@ export function broadcastSosLiveAudioChunk(data: {
       .to(`sos:alert:${data.alertId}`)
       .emit("sos:live_audio_chunk", payload);
 
-    // 2. Staff operations command room
-    socketServerInstance.to("staff").emit("sos:live_audio_chunk", payload);
+    // 2. Staff operations command room (SKIP for isolated drills)
+    if (!data.isTest) {
+      socketServerInstance.to("staff").emit("sos:live_audio_chunk", payload);
+    }
 
-    // 3. Registered guardian user personal channels (SKIP for test drills)
-    if (
-      !data.isTest &&
-      data.guardianUserIds &&
-      data.guardianUserIds.length > 0
-    ) {
+    // 3. Registered guardian user personal channels
+    if (data.guardianUserIds && data.guardianUserIds.length > 0) {
       for (const gid of data.guardianUserIds) {
         socketServerInstance
           .to(`user:${gid}`)
@@ -306,16 +433,32 @@ export function setupJourneySockets(io: Server): void {
       const decoded = jwt.verify(token, JWT_SECRET, {
         algorithms: ["HS256"],
       }) as {
-        id: number;
+        id?: number;
+        sub?: number;
         email: string;
         role?: string;
+        tv?: number;
         iat?: number;
       };
 
-      const user = await UserRepository.findById(decoded.id);
+      const userId = decoded.id ?? decoded.sub;
+      if (!userId || typeof decoded.tv !== "number") {
+        return next(
+          new Error("Authentication error: Session expired. Please sign in again."),
+        );
+      }
+
+      const user = await UserRepository.findById(userId);
       if (!user || user.is_active === false) {
         return next(
           new Error("Authentication error: User inactive or suspended"),
+        );
+      }
+
+      const currentTv = Number(user.token_version ?? 0);
+      if (decoded.tv !== currentTv) {
+        return next(
+          new Error("Authentication error: Session revoked. Please sign in again."),
         );
       }
 
@@ -345,7 +488,7 @@ export function setupJourneySockets(io: Server): void {
   io.on("connection", (socket: Socket) => {
     const user = socket.data.user;
     console.log(
-      `[Socket.IO] Authenticated client connected: ${socket.id} (User: ${user?.email})`,
+      `[Socket.IO] Authenticated client connected: ${socket.id} (User ID: ${user?.id})`,
     );
 
     // 1. Join user's individual room for personal notifications & guardian alerts
@@ -354,7 +497,7 @@ export function setupJourneySockets(io: Server): void {
     // 2. Join staff operations room if admin or moderator
     if (user.role === "admin" || user.role === "moderator") {
       socket.join("staff");
-      console.log(`[Socket.IO] User ${user.email} joined 'staff' channel`);
+      console.log(`[Socket.IO] User ID ${user.id} joined 'staff' channel`);
     }
 
     // Join a scoped room for an active journey session (Owner, accepted Guardian, or Staff only)
@@ -378,9 +521,8 @@ export function setupJourneySockets(io: Server): void {
         const isAcceptedGuardian =
           !isOwner &&
           !isStaff &&
-          (hasExplicitAllowlist
-            ? isListedGuardian
-            : await SosRepository.isUserGuardian(journey.user_id, user.id));
+          (!hasExplicitAllowlist || isListedGuardian) &&
+          (await SosRepository.isUserGuardian(journey.user_id, user.id));
 
         if (!isOwner && !isStaff && !isAcceptedGuardian) {
           socket.emit("error", {
@@ -489,15 +631,39 @@ export function setupJourneySockets(io: Server): void {
           return;
         }
 
-        const isOwner = String(alert.user_id) === String(user.id);
+        const isOwner =
+          alert.user_id != null && String(alert.user_id) === String(user.id);
         const isStaff = user.role === "admin" || user.role === "moderator";
-        const isGuardian =
-          !isOwner &&
-          !isStaff &&
-          !alert.is_test &&
-          (await SosRepository.isUserGuardian(alert.user_id, user.id));
+        const isTest = Boolean(alert.is_test);
 
-        if (!isOwner && !isStaff && !isGuardian) {
+        let allowed = false;
+        if (isOwner) {
+          allowed = true;
+        } else if (isTest) {
+          // V2 drills are isolated from staff; only owner & notified accepted guardians may join
+          if (alert.user_id != null) {
+            const notifiedRes = await db.query(
+              `SELECT 1
+               FROM alert_deliveries ad
+               JOIN trusted_contacts tc ON tc.id = ad.contact_id
+               JOIN users u ON u.id = tc.guardian_user_id
+               WHERE ad.sos_id = $1
+                 AND tc.guardian_user_id = $2
+                 AND tc.status = 'accepted'
+                 AND u.is_active IS NOT FALSE
+                 AND u.email_verified_at IS NOT NULL
+               LIMIT 1;`,
+              [alertIdNum, user.id],
+            );
+            allowed = notifiedRes.rows.length > 0;
+          }
+        } else if (isStaff) {
+          allowed = true;
+        } else if (alert.user_id != null) {
+          allowed = await SosRepository.isUserGuardian(alert.user_id, user.id);
+        }
+
+        if (!allowed) {
           socket.emit("error", {
             message: "Forbidden: Not authorized to join this SOS channel",
           });
@@ -619,6 +785,37 @@ export function setupJourneySockets(io: Server): void {
         }
       },
     );
+
+    // ---- V2 Phase 7: Chat room join/leave (CHT-1 / CHT-2) ----
+    const STRICT_UUID_RE =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    socket.on("chat:join", async (data: { threadId?: string }) => {
+      try {
+        const threadId =
+          typeof data?.threadId === "string" ? data.threadId.trim() : "";
+        if (!STRICT_UUID_RE.test(threadId)) {
+          socket.emit("error", { message: "Invalid chat threadId" });
+          return;
+        }
+        await ChatService.assertThreadAccess(threadId, user.id, user.role);
+        socket.join(`chat:${threadId}`);
+        socket.emit("chat:joined", { threadId });
+      } catch (err: any) {
+        const isKnown =
+          err && typeof err.statusCode === "number" && err.statusCode < 500;
+        socket.emit("error", {
+          message: isKnown
+            ? err.message
+            : "Not authorized to join this chat",
+        });
+      }
+    });
+
+    socket.on("chat:leave", (data: { threadId?: string }) => {
+      const threadId =
+        typeof data?.threadId === "string" ? data.threadId.trim() : "";
+      if (STRICT_UUID_RE.test(threadId)) socket.leave(`chat:${threadId}`);
+    });
 
     socket.on("disconnect", () => {
       console.log(

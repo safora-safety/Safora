@@ -14,6 +14,7 @@ export interface NotificationRow {
   battery_percentage?: number | null;
   audio_url?: string | null;
   sos_alert_id?: number | null;
+  sos_status?: string | null;
   is_test: boolean;
   is_read: boolean;
   created_at: Date | string;
@@ -44,6 +45,7 @@ export class NotificationModel {
           : undefined,
       audioUrl: row.audio_url || undefined,
       sosAlertId: row.sos_alert_id ?? null,
+      sosStatus: (row.sos_status as any) || null,
       isTest: Boolean(row.is_test),
       isRead: Boolean(row.is_read),
       createdAt:

@@ -1,7 +1,7 @@
 import { PermissionsAndroid, Platform } from 'react-native';
 import Geolocation from '@react-native-community/geolocation';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Config from 'react-native-config';
+import { API_BASE_URL } from './apiClient';
 
 export interface LocationCoordinates {
   latitude: number;
@@ -12,8 +12,6 @@ export interface LocationCoordinates {
   isLive: boolean;
 }
 
-const MAPTILER_KEY =
-  (Config as any)?.MAPTILER_API_KEY || (Config as any)?.MAPTILER_KEY || '';
 const LAST_KNOWN_LOCATION_KEY = '@safora_last_known_location';
 
 // Default universal fallback
@@ -32,30 +30,36 @@ export async function reverseGeocode(
   latitude: number,
   longitude: number,
 ): Promise<string> {
-  if (!MAPTILER_KEY) {
-    return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-  }
+  const fallbackLabel = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(
-      `https://api.maptiler.com/geocoding/${longitude},${latitude}.json?key=${MAPTILER_KEY}`,
+      `${API_BASE_URL}/geo/reverse?lat=${latitude}&lng=${longitude}`,
       { signal: controller.signal },
     );
-    if (!res.ok) return 'Live GPS Location';
+    if (!res.ok) return fallbackLabel;
     const data = await res.json();
-    if (data.features && data.features.length > 0) {
-      const primary = data.features[0];
-      const placeName = primary.place_name || primary.text;
-      const parts = placeName.split(',');
+    const rawName: string | undefined =
+      data?.address ||
+      data?.placeName ||
+      data?.place_name ||
+      data?.displayName ||
+      data?.data?.address ||
+      data?.data?.placeName ||
+      data?.data?.place_name ||
+      data?.features?.[0]?.place_name ||
+      data?.features?.[0]?.text;
+    if (typeof rawName === 'string' && rawName.trim().length > 0) {
+      const parts = rawName.split(',');
       if (parts.length > 2) {
         return `${parts[0].trim()}, ${parts[1].trim()}`;
       }
-      return placeName;
+      return rawName.trim();
     }
-    return 'Live GPS Location';
+    return fallbackLabel;
   } catch {
-    return 'Live GPS Location';
+    return fallbackLabel;
   } finally {
     clearTimeout(timeout);
   }

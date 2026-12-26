@@ -16,6 +16,7 @@ import { initializeApp, getApps, getApp, cert } from "firebase-admin/app";
 import { execFileSync } from "child_process";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Pool } = require("pg");
+import { MailService } from "../mail/mailService";
 
 export interface ServiceStatus {
   database: {
@@ -28,6 +29,14 @@ export interface ServiceStatus {
   firebase: { initialized: boolean; message: string; projectId?: string };
   mapTiler: { valid: boolean; message: string };
   nominatim: { reachable: boolean; message: string };
+  emailQuota?: {
+    sentTodayUtc: number;
+    dailyCap: number;
+    warnThreshold: number;
+    warningActive: boolean;
+    capReached: boolean;
+    queuedCount: number;
+  } | null;
 }
 
 // Helper: HTTPS GET as Promise
@@ -46,17 +55,19 @@ function httpsGet(
         ...customHeaders,
       },
     };
-    https
-      .get(options, (res) => {
-        let data = "";
-        res.on("data", (chunk) => {
-          data += chunk;
-        });
-        res.on("end", () =>
-          resolve({ statusCode: res.statusCode || 0, body: data }),
-        );
-      })
-      .on("error", reject);
+    const req = https.get(options, (res) => {
+      let data = "";
+      res.on("data", (chunk) => {
+        data += chunk;
+      });
+      res.on("end", () =>
+        resolve({ statusCode: res.statusCode || 0, body: data }),
+      );
+    });
+    req.setTimeout(5000, () => {
+      req.destroy(new Error("Request timed out after 5s"));
+    });
+    req.on("error", reject);
   });
 }
 
@@ -280,14 +291,15 @@ export async function runSystemDiagnostics(): Promise<ServiceStatus> {
           credential: cert({
             projectId: firebaseProjectId,
             clientEmail: firebaseClientEmail,
-            privateKey: firebasePrivateKey.replace(/\\n/g, "\n"),
+            privateKey: firebasePrivateKey.replace(/\\n/g, "\n").trim(),
           }),
           projectId: firebaseProjectId,
         });
       }
       status.firebase.initialized = true;
       const defaultApp = getApp();
-      status.firebase.projectId = defaultApp.options.projectId;
+      status.firebase.projectId =
+        defaultApp.options.projectId || firebaseProjectId;
       status.firebase.message = `Initialized for project '${status.firebase.projectId}'`;
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
@@ -354,6 +366,16 @@ export async function runSystemDiagnostics(): Promise<ServiceStatus> {
           reachable: true,
           message: status.nominatim.message,
         };
+      } else if (res.statusCode === 629) {
+        // 629 indicates shared cloud IP throttling/block on Nominatim
+        status.nominatim.reachable = true;
+        status.nominatim.message =
+          "Reachable (Throttled / Cloud IP limited: HTTP 629)";
+        cachedNominatimStatus = {
+          timestamp: Date.now(),
+          reachable: true,
+          message: status.nominatim.message,
+        };
       } else {
         status.nominatim.message = `HTTP ${res.statusCode}`;
       }
@@ -361,6 +383,17 @@ export async function runSystemDiagnostics(): Promise<ServiceStatus> {
       const errorMsg = err instanceof Error ? err.message : String(err);
       status.nominatim.message = `Unreachable: ${errorMsg}`;
     }
+  }
+
+  // ── 6. Email Quota (Brevo daily cap) ──
+  if (status.database.connected) {
+    try {
+      status.emailQuota = await MailService.getQuotaStatus();
+    } catch {
+      status.emailQuota = null;
+    }
+  } else {
+    status.emailQuota = null;
   }
 
   // ── Print Terminal Summary ──

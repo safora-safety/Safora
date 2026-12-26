@@ -1,6 +1,6 @@
 # Safora Documentation – Version 2 (Product)
 
-> V2 builds on [`../v1/`](../v1/README.md), the completed college release. It is the roadmap for turning the submission build into a product that can be trusted and offered to the public.
+> **Status: Implemented (V2 Phases 0–8, version `2.0.0`).** V2 builds on [`../v1/`](../v1/README.md), the frozen V1 baseline. All core V2 phases are implemented in the repository; the deferred/external items are `TRK-6` (web tracking link), `ADM-5` (municipal CAD connector), `MAP-2` (hosted PMTiles packs), `AGE-2` (dormant `parent_links` awaiting legal review), and `PUB-1..5` (legal docs, grievance officer, paid hosting, backups, legal review).
 >
 > **Updated 22 September 2026 and October 2026:** the moderator role with an abuse-flag queue (SEC-10), an escalation ladder (TRK-11), a battery dead-man's switch (TRK-10), "walk with me" (TRK-12), scheduled walks (TRK-13), a chat duress code word (CHT-4), verified "safe stops" (MAP-7b), a reporter trust score (MAP-9c), duplicate detection (MAP-9d), a photo EXIF check (MAP-9e), vibration-pattern accessibility (LOC-5), a `parent-of` relationship (AGE-2), a forensic PDF dossier (ADM-4), a 112 ERSS and campus CAD connector (ADM-5), and weather and earthquake data (WX-1 to WX-3). **Dropped:** the `volunteer_responder` role and all institution-scoped features.
 
@@ -39,6 +39,14 @@ flowchart LR
 | [`security-privacy-compliance.md`](./security-privacy-compliance.md) | Threat model, data inventory, DPDP mapping (including children's data), anti-coercion rules, public-launch checklist |
 | [`testing-and-beta.md`](./testing-and-beta.md) | Device matrix, scenario tests, CI gates, closed beta plan |
 | [`references.md`](./references.md) | Every external source, `[R1]` to `[R72]`, and what is still to verify |
+
+## Current Implementation Notes
+
+- **Migrations:** custom idempotent runner (`apps/backend/scripts/migrate.ts`, `001`–`009`, 32 tables).
+- **API contract:** live OpenAPI 3.0.3 spec in [`apps/backend/src/docs/openapi.yaml`](../../apps/backend/src/docs/openapi.yaml) (~132+ endpoints).
+- **Roles:** `'user' | 'moderator' | 'admin'`.
+- **Hazard categories:** 11 categories including `damaged_bridge`.
+- **Tests:** 30+ suites, 251+ tests passing (prior to the final completion sprint).
 
 ## Status Labels
 

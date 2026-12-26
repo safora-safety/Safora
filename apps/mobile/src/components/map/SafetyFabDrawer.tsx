@@ -303,7 +303,7 @@ export const SafetyFabDrawer: React.FC<SafetyFabDrawerProps> = ({
                     <Text
                       style={[styles.toolSub, { color: colors.textSecondary }]}
                     >
-                      Calculator PIN 9999
+                      Custom Duress PIN
                     </Text>
                   </TouchableOpacity>
 

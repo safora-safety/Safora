@@ -13,7 +13,11 @@ import { SettingsScreen } from '../screens/SettingsScreen';
 import { NotificationScreen } from '../screens/NotificationScreen';
 import { GuardianLiveScreen } from '../screens/GuardianLiveScreen';
 import { TermsScreen } from '../screens/TermsScreen';
+import { VerifyEmailScreen } from '../screens/VerifyEmailScreen';
+import { ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
+import { ResetPasswordScreen } from '../screens/ResetPasswordScreen';
 import { MainTabNavigator } from './MainTabNavigator';
+import { LanguageProvider } from '../i18n/LanguageContext';
 import { colors } from '../theme/colors';
 
 export type RootStackParamList = {
@@ -37,6 +41,9 @@ export type RootStackParamList = {
       }
     | undefined;
   Terms: undefined;
+  VerifyEmail: undefined;
+  ForgotPassword: { prefillEmail?: string } | undefined;
+  ResetPassword: { email?: string } | undefined;
 };
 
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
@@ -60,29 +67,43 @@ export const RootNavigator: React.FC = () => {
   const hasAcceptedTerms = Boolean(
     user?.terms_accepted_at || (user as any)?.termsAcceptedAt,
   );
-  const hasAckAge = Boolean(
-    user?.age_notice_ack || (user as any)?.ageNoticeAck,
+  const hasConfirmed18Plus = Boolean(
+    user?.ageConfirmed18Plus ||
+      user?.age_confirmed_18_plus ||
+      user?.age_notice_ack ||
+      (user as any)?.ageNoticeAck,
   );
 
-  // Show the Terms screen until the user actually submits it.
-  // Once submitted, the DB updates termsAcceptedAt/ageNoticeAck,
-  // which makes needsTerms permanently false — no extra flag needed.
+  // Show Terms until user explicitly confirms 18+ / age notice and accepts terms
   const needsTerms =
-    isAuthenticated && !isGuest && user && (!hasAcceptedTerms || !hasAckAge);
+    isAuthenticated && !isGuest && user && (!hasAcceptedTerms || !hasConfirmed18Plus);
 
   const prevAuthRef = useRef(isAuthenticated);
+  const prevNeedsTermsRef = useRef(needsTerms);
 
-  // When authentication state changes dynamically (e.g. Guest mode tapped, user logs out), switch immediately
+  // Handle auth state transitions and terms completion cleanly without double-reset races
   useEffect(() => {
     if (!isHydrated) return;
     if (navigationRef.isReady()) {
+      const currentRouteName = navigationRef.getCurrentRoute()?.name;
+      const onRecoveryRoute =
+        currentRouteName === 'ForgotPassword' ||
+        currentRouteName === 'ResetPassword' ||
+        currentRouteName === 'VerifyEmail';
+
       if (isAuthenticated) {
-        if (needsTerms) {
+        const authJustChanged = prevAuthRef.current !== true;
+        const termsJustCompleted =
+          prevNeedsTermsRef.current === true && needsTerms === false;
+        const termsJustRequired =
+          prevNeedsTermsRef.current === false && needsTerms === true;
+
+        if (needsTerms && (authJustChanged || termsJustRequired) && !onRecoveryRoute) {
           navigationRef.reset({
             index: 0,
             routes: [{ name: 'Terms' }],
           });
-        } else {
+        } else if (!needsTerms && (authJustChanged || termsJustCompleted)) {
           navigationRef.reset({
             index: 0,
             routes: [{ name: 'MainTabs' }],
@@ -96,6 +117,7 @@ export const RootNavigator: React.FC = () => {
         });
       }
       prevAuthRef.current = isAuthenticated;
+      prevNeedsTermsRef.current = needsTerms;
     }
   }, [isAuthenticated, isHydrated, needsTerms, hasSeenOnboarding]);
 
@@ -118,37 +140,54 @@ export const RootNavigator: React.FC = () => {
       : 'AccountSelect';
 
   return (
-    <NavigationContainer ref={navigationRef}>
-      <Stack.Navigator
-        id="root"
-        initialRouteName={initialRoute}
-        screenOptions={{
-          headerShown: false,
-          animation: 'fade',
-        }}
-      >
-        <Stack.Screen name="MainTabs" component={MainTabNavigator} />
-        <Stack.Screen name="Terms" component={TermsScreen} />
-        <Stack.Screen name="AccountSelect" component={AccountSelectScreen} />
-        <Stack.Screen name="Auth" component={AuthScreen} />
-        <Stack.Screen name="Onboarding" component={OnboardingScreen} />
-        <Stack.Screen
-          name="Settings"
-          component={SettingsScreen}
-          options={{ animation: 'slide_from_right' }}
-        />
-        <Stack.Screen
-          name="Notifications"
-          component={NotificationScreen}
-          options={{ animation: 'slide_from_right' }}
-        />
-        <Stack.Screen
-          name="GuardianLive"
-          component={GuardianLiveScreen}
-          options={{ animation: 'slide_from_right' }}
-        />
-      </Stack.Navigator>
-    </NavigationContainer>
+    <LanguageProvider>
+      <NavigationContainer ref={navigationRef}>
+        <Stack.Navigator
+          id="root"
+          initialRouteName={initialRoute}
+          screenOptions={{
+            headerShown: false,
+            animation: 'fade',
+          }}
+        >
+          <Stack.Screen name="MainTabs" component={MainTabNavigator} />
+          <Stack.Screen name="Terms" component={TermsScreen} />
+          <Stack.Screen name="AccountSelect" component={AccountSelectScreen} />
+          <Stack.Screen name="Auth" component={AuthScreen} />
+          <Stack.Screen name="Onboarding" component={OnboardingScreen} />
+          <Stack.Screen
+            name="Settings"
+            component={SettingsScreen}
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="Notifications"
+            component={NotificationScreen}
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="GuardianLive"
+            component={GuardianLiveScreen}
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="VerifyEmail"
+            component={VerifyEmailScreen}
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="ForgotPassword"
+            component={ForgotPasswordScreen}
+            options={{ animation: 'slide_from_right' }}
+          />
+          <Stack.Screen
+            name="ResetPassword"
+            component={ResetPasswordScreen}
+            options={{ animation: 'slide_from_right' }}
+          />
+        </Stack.Navigator>
+      </NavigationContainer>
+    </LanguageProvider>
   );
 };
 

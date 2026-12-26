@@ -1,0 +1,802 @@
+[
+  {
+    "id": "curated-clock-tower",
+    "name": "Clock Tower (Ghanta Ghar)",
+    "address": "Rajpur Road, Dehradun City Center, Uttarakhand",
+    "lat": 30.3244,
+    "lng": 78.0416,
+    "aliases": ["ghantaghar", "ghanta ghar", "clok tower", "clocktower", "city center"]
+  },
+  {
+    "id": "curated-isbt",
+    "name": "ISBT Dehradun Bus Terminal",
+    "address": "Haridwar Bypass Road, Turner Road, Dehradun",
+    "lat": 30.2869,
+    "lng": 78.0081,
+    "aliases": ["isbt", "bus stand", "bus terminal", "dehradun isbt"]
+  },
+  {
+    "id": "curated-railway",
+    "name": "Dehradun Railway Station",
+    "address": "Station Road, Dehradun Junction, Uttarakhand",
+    "lat": 30.3155,
+    "lng": 78.0345,
+    "aliases": ["railway station", "train station", "dehradun junction", "rly station"]
+  },
+  {
+    "id": "curated-dbuu-main",
+    "name": "Dev Bhoomi Uttarakhand University (Main Gate)",
+    "address": "DBUU Campus, Chakrata Road, Navgaon, Manduwala, Dehradun",
+    "lat": 30.390455,
+    "lng": 77.941822,
+    "aliases": ["dbuu", "dbgi", "dev bhoomi", "main gate", "campus gate", "manduwala"]
+  },
+  {
+    "id": "curated-dbuu-library",
+    "name": "DBUU Central Campus Library",
+    "address": "Academic Block 1, DBUU Campus, Manduwala, Dehradun",
+    "lat": 30.3908,
+    "lng": 77.9421,
+    "aliases": ["central library", "campus library", "library", "dbuu library"]
+  },
+  {
+    "id": "curated-dbuu-girls-a",
+    "name": "Girls Hostel Block A",
+    "address": "Girls Residential Complex, DBUU Campus, Manduwala, Dehradun",
+    "lat": 30.3901,
+    "lng": 77.9425,
+    "aliases": ["girls hostel", "hostel a", "girls residence"]
+  },
+  {
+    "id": "curated-dbuu-girls-b",
+    "name": "Girls Hostel Block B",
+    "address": "Kasturba Girls Residence, DBUU Campus, Manduwala, Dehradun",
+    "lat": 30.3898,
+    "lng": 77.9422,
+    "aliases": ["hostel b", "kasturba hostel"]
+  },
+  {
+    "id": "curated-dbuu-boys",
+    "name": "Boys Hostel Complex",
+    "address": "North Wing Student Hostels, DBUU Campus, Manduwala, Dehradun",
+    "lat": 30.3912,
+    "lng": 77.9415,
+    "aliases": ["boys hostel", "student hostel"]
+  },
+  {
+    "id": "curated-dbuu-health",
+    "name": "Campus Health Center",
+    "address": "Emergency Medical Unit, Block 3, DBUU Campus, Manduwala, Dehradun",
+    "lat": 30.3903,
+    "lng": 77.9414,
+    "aliases": ["health center", "medical room", "clinic", "dispensary"]
+  },
+  {
+    "id": "curated-dbuu-foodcourt",
+    "name": "Campus Food Court & Cafeteria",
+    "address": "Amenities Center, DBUU Campus, Manduwala, Dehradun",
+    "lat": 30.3906,
+    "lng": 77.9417,
+    "aliases": ["food court", "cafeteria", "canteen"]
+  },
+  {
+    "id": "curated-doon-hospital",
+    "name": "Doon Hospital (GDMC)",
+    "address": "New Road, Race Course, Dehradun",
+    "lat": 30.3193,
+    "lng": 78.0441,
+    "aliases": ["doon hospital", "gdmc", "government hospital", "civil hospital"]
+  },
+  {
+    "id": "curated-max-hospital",
+    "name": "Max Super Speciality Hospital",
+    "address": "Mussoorie Diversion Road, Malsi, Dehradun",
+    "lat": 30.3712,
+    "lng": 78.0756,
+    "aliases": ["max hospital", "max malsi"]
+  },
+  {
+    "id": "curated-kailash-hospital",
+    "name": "Kailash Hospital Dehradun",
+    "address": "Haridwar Road, Jogiwala, Dehradun",
+    "lat": 30.2951,
+    "lng": 78.0672,
+    "aliases": ["kailash hospital", "jogiwala hospital"]
+  },
+  {
+    "id": "curated-shri-mahant",
+    "name": "Shri Mahant Indiresh Hospital",
+    "address": "Patel Nagar, Dehradun",
+    "lat": 30.3059,
+    "lng": 78.0205,
+    "aliases": ["indiresh hospital", "smih", "patel nagar hospital"]
+  },
+  {
+    "id": "curated-rajpur-road",
+    "name": "Rajpur Road",
+    "address": "Rajpur Road, Jakhan, Dehradun",
+    "lat": 30.3541,
+    "lng": 78.0642,
+    "aliases": ["rajpur rd", "rajpur", "jakhan"]
+  },
+  {
+    "id": "curated-pacific-mall",
+    "name": "Pacific Mall Dehradun",
+    "address": "Rajpur Road, Jakhan, Dehradun",
+    "lat": 30.3652,
+    "lng": 78.0686,
+    "aliases": ["pacific mall", "pacific", "mall"]
+  },
+  {
+    "id": "curated-paltan-bazaar",
+    "name": "Paltan Bazaar",
+    "address": "Near Clock Tower, Dehradun",
+    "lat": 30.3216,
+    "lng": 78.0398,
+    "aliases": ["paltan bazar", "paltan market", "bazaar"]
+  },
+  {
+    "id": "curated-fri",
+    "name": "Forest Research Institute (FRI)",
+    "address": "Chakrata Road, New Forest, Dehradun",
+    "lat": 30.3435,
+    "lng": 77.9994,
+    "aliases": ["fri", "forest research", "new forest"]
+  },
+  {
+    "id": "curated-ima",
+    "name": "Indian Military Academy (IMA)",
+    "address": "Chakrata Road, Prem Nagar, Dehradun",
+    "lat": 30.3282,
+    "lng": 77.9746,
+    "aliases": ["ima", "military academy", "prem nagar ima"]
+  },
+  {
+    "id": "curated-prem-nagar",
+    "name": "Prem Nagar Chowk",
+    "address": "Chakrata Road, Prem Nagar, Dehradun",
+    "lat": 30.3338,
+    "lng": 77.9628,
+    "aliases": ["prem nagar", "premnagar", "chakrata road"]
+  },
+  {
+    "id": "curated-sudhowala",
+    "name": "Sudhowala Chowk",
+    "address": "Chakrata Road, Sudhowala, Dehradun",
+    "lat": 30.3519,
+    "lng": 77.9438,
+    "aliases": ["sudhowala", "suddhowala"]
+  },
+  {
+    "id": "curated-clement-town",
+    "name": "Clement Town",
+    "address": "Subhash Nagar, Dehradun",
+    "lat": 30.2683,
+    "lng": 78.0067,
+    "aliases": ["clement town", "clementtown", "subhash nagar"]
+  },
+  {
+    "id": "curated-geu",
+    "name": "Graphic Era University",
+    "address": "Bell Road, Clement Town, Dehradun",
+    "lat": 30.2681,
+    "lng": 77.9949,
+    "aliases": ["geu", "graphic era", "bell road"]
+  },
+  {
+    "id": "curated-upes",
+    "name": "UPES Bidholi Campus",
+    "address": "Energy Acres, Bidholi, Prem Nagar, Dehradun",
+    "lat": 30.4158,
+    "lng": 77.9688,
+    "aliases": ["upes", "bidholi", "energy acres"]
+  },
+  {
+    "id": "curated-dit",
+    "name": "DIT University",
+    "address": "Mussoorie Diversion Road, Makkawala, Dehradun",
+    "lat": 30.4004,
+    "lng": 78.0789,
+    "aliases": ["dit", "dit university", "makkawala"]
+  },
+  {
+    "id": "curated-ballupur",
+    "name": "Ballupur Chowk",
+    "address": "GMS Road, Ballupur, Dehradun",
+    "lat": 30.3347,
+    "lng": 78.0123,
+    "aliases": ["ballupur", "balupur", "gms road"]
+  },
+  {
+    "id": "curated-balliwala",
+    "name": "Balliwala Chowk",
+    "address": "GMS Road, Balliwala, Dehradun",
+    "lat": 30.3237,
+    "lng": 78.0079,
+    "aliases": ["balliwala", "baliwala"]
+  },
+  {
+    "id": "curated-rispana",
+    "name": "Rispana Bridge",
+    "address": "Haridwar Road, Rispana, Dehradun",
+    "lat": 30.3037,
+    "lng": 78.0574,
+    "aliases": ["rispana", "rispana pull", "rispana bridge"]
+  },
+  {
+    "id": "curated-parade-ground",
+    "name": "Parade Ground",
+    "address": "East Canal Road, Dehradun",
+    "lat": 30.3235,
+    "lng": 78.0465,
+    "aliases": ["parade ground", "paradeground"]
+  },
+  {
+    "id": "curated-survey-chowk",
+    "name": "Survey Chowk",
+    "address": "Rajpur Road, Dehradun",
+    "lat": 30.3282,
+    "lng": 78.0528,
+    "aliases": ["survey chowk", "survey of india"]
+  },
+  {
+    "id": "curated-police-hq",
+    "name": "Uttarakhand Police Headquarters",
+    "address": "Subhash Road, Dehradun",
+    "lat": 30.3249,
+    "lng": 78.0537,
+    "aliases": ["police hq", "police station", "subhash road police", "uttarakhand police"]
+  },
+  {
+    "id": "curated-kotwali",
+    "name": "Kotwali Nagar Police Station",
+    "address": "Near Clock Tower, Paltan Bazaar, Dehradun",
+    "lat": 30.3227,
+    "lng": 78.0402,
+    "aliases": ["kotwali", "nagar kotwali", "police clock tower"]
+  },
+  {
+    "id": "curated-mussoorie-div",
+    "name": "Mussoorie Diversion",
+    "address": "Rajpur Road, Dehradun",
+    "lat": 30.3717,
+    "lng": 78.0706,
+    "aliases": ["mussoorie diversion", "masoori diversion", "malsi"]
+  },
+  {
+    "id": "curated-sahastradhara",
+    "name": "Sahastradhara Crossing",
+    "address": "Sahastradhara Road, Dehradun",
+    "lat": 30.3547,
+    "lng": 78.0816,
+    "aliases": ["sahastradhara", "sahasradhara"]
+  },
+  {
+    "id": "curated-airport",
+    "name": "Jolly Grant Airport (Dehradun)",
+    "address": "Rishikesh Road, Jolly Grant, Dehradun",
+    "lat": 30.1897,
+    "lng": 78.1803,
+    "aliases": ["airport", "jolly grant", "jollygrant", "ded airport"]
+  },
+  {
+    "id": "curated-cmi-hospital",
+    "name": "Combined Medical Institute (CMI) Hospital",
+    "address": "54 Haridwar Road, Race Course, Dehradun",
+    "lat": 30.3106,
+    "lng": 78.0504,
+    "aliases": ["cmi", "cmi hospital", "haridwar road hospital"]
+  },
+  {
+    "id": "curated-synergy-hospital",
+    "name": "Synergy Institute of Medical Sciences",
+    "address": "Ballupur Canal Road, Dehradun",
+    "lat": 30.3335,
+    "lng": 78.0091,
+    "aliases": ["synergy", "synergy hospital"]
+  },
+  {
+    "id": "curated-coronation-hospital",
+    "name": "Coronation District Hospital",
+    "address": "Curzon Road, Dalanwala, Dehradun",
+    "lat": 30.3233,
+    "lng": 78.0574,
+    "aliases": ["coronation hospital", "district hospital", "curzon road hospital"]
+  },
+  {
+    "id": "curated-geims-hospital",
+    "name": "Graphic Era Hospital (GEIMS)",
+    "address": "Chakrata Road, Dhoolkot, Dehradun",
+    "lat": 30.3418,
+    "lng": 77.8825,
+    "aliases": ["geims", "graphic era hospital", "dhoolkot hospital"]
+  },
+  {
+    "id": "curated-velmed-hospital",
+    "name": "Velmed Hospital",
+    "address": "Turner Road, Clement Town, Dehradun",
+    "lat": 30.2815,
+    "lng": 78.0053,
+    "aliases": ["velmed", "velmed hospital"]
+  },
+  {
+    "id": "curated-dalanwala-ps",
+    "name": "Dalanwala Police Station",
+    "address": "EC Road, Dalanwala, Dehradun",
+    "lat": 30.3175,
+    "lng": 78.0558,
+    "aliases": ["dalanwala thana", "dalanwala police"]
+  },
+  {
+    "id": "curated-patel-nagar-ps",
+    "name": "Patel Nagar Police Station",
+    "address": "Saharanpur Road, Patel Nagar, Dehradun",
+    "lat": 30.3046,
+    "lng": 78.0175,
+    "aliases": ["patel nagar thana", "patel nagar police"]
+  },
+  {
+    "id": "curated-vasant-vihar-ps",
+    "name": "Vasant Vihar Police Station",
+    "address": "Vasant Vihar, Dehradun",
+    "lat": 30.3256,
+    "lng": 78.0068,
+    "aliases": ["vasant vihar thana", "vasant vihar police"]
+  },
+  {
+    "id": "curated-prem-nagar-ps",
+    "name": "Prem Nagar Police Station",
+    "address": "Chakrata Road, Prem Nagar, Dehradun",
+    "lat": 30.3333,
+    "lng": 77.9631,
+    "aliases": ["prem nagar thana", "prem nagar police"]
+  },
+  {
+    "id": "curated-clement-town-ps",
+    "name": "Clement Town Police Station",
+    "address": "Subhash Nagar, Clement Town, Dehradun",
+    "lat": 30.2689,
+    "lng": 78.0074,
+    "aliases": ["clement town thana", "clement town police"]
+  },
+  {
+    "id": "curated-rajpur-ps",
+    "name": "Rajpur Police Station",
+    "address": "Old Mussoorie Road, Rajpur, Dehradun",
+    "lat": 30.3865,
+    "lng": 78.0938,
+    "aliases": ["rajpur thana", "rajpur police"]
+  },
+  {
+    "id": "curated-raipur-ps",
+    "name": "Raipur Police Station",
+    "address": "Raipur Road, Dehradun",
+    "lat": 30.3121,
+    "lng": 78.0846,
+    "aliases": ["raipur thana", "raipur police"]
+  },
+  {
+    "id": "curated-mahila-thana",
+    "name": "Mahila Police Thana (Women Helpline)",
+    "address": "Survey Chowk, Dehradun",
+    "lat": 30.3252,
+    "lng": 78.0462,
+    "aliases": ["mahila thana", "women police station", "1090"]
+  },
+  {
+    "id": "curated-sahaspur-ps",
+    "name": "Sahaspur Police Station",
+    "address": "Chakrata Road, Sahaspur, Dehradun",
+    "lat": 30.3853,
+    "lng": 77.8132,
+    "aliases": ["sahaspur", "sahaspur thana", "sahaspur police"]
+  },
+  {
+    "id": "curated-uttaranchal-univ",
+    "name": "Uttaranchal University",
+    "address": "Arcadia Grant, Prem Nagar, Dehradun",
+    "lat": 30.3412,
+    "lng": 77.9547,
+    "aliases": ["uu", "uttaranchal university", "arcadia grant"]
+  },
+  {
+    "id": "curated-upes-kandoli",
+    "name": "UPES Kandoli Campus",
+    "address": "Knowledge Acres, Kandoli, Dehradun",
+    "lat": 30.3827,
+    "lng": 77.9708,
+    "aliases": ["upes kandoli", "kandoli campus"]
+  },
+  {
+    "id": "curated-doon-university",
+    "name": "Doon University",
+    "address": "Mothrowala Road, Kedarpur, Dehradun",
+    "lat": 30.2683,
+    "lng": 78.0452,
+    "aliases": ["doon university", "kedarpur", "mothrowala"]
+  },
+  {
+    "id": "curated-dav-college",
+    "name": "D.A.V. (PG) College",
+    "address": "Karanpur, Dehradun",
+    "lat": 30.3289,
+    "lng": 78.0545,
+    "aliases": ["dav college", "dav pg", "karanpur"]
+  },
+  {
+    "id": "curated-dbs-college",
+    "name": "D.B.S. (PG) College",
+    "address": "Karanpur, Dehradun",
+    "lat": 30.3304,
+    "lng": 78.0512,
+    "aliases": ["dbs college", "dbs pg"]
+  },
+  {
+    "id": "curated-mkp-college",
+    "name": "M.K.P. (PG) College",
+    "address": "New Road, Dehradun",
+    "lat": 30.3198,
+    "lng": 78.0468,
+    "aliases": ["mkp college", "girls college new road"]
+  },
+  {
+    "id": "curated-sgrru",
+    "name": "Shri Guru Ram Rai University (Patel Nagar)",
+    "address": "Patel Nagar, Dehradun",
+    "lat": 30.3065,
+    "lng": 78.0216,
+    "aliases": ["sgrru", "sgrr", "guru ram rai university"]
+  },
+  {
+    "id": "curated-gehu",
+    "name": "Graphic Era Hill University (GEHU)",
+    "address": "Society Area, Clement Town, Dehradun",
+    "lat": 30.2735,
+    "lng": 77.9994,
+    "aliases": ["gehu", "graphic era hill"]
+  },
+  {
+    "id": "curated-tula-institute",
+    "name": "Tula's Institute",
+    "address": "Dhoolkot, Chakrata Road, Dehradun",
+    "lat": 30.3422,
+    "lng": 77.8878,
+    "aliases": ["tulas", "tula institute", "dhoolkot"]
+  },
+  {
+    "id": "curated-jbit",
+    "name": "JB Institute of Technology (JBIT)",
+    "address": "Shankarpur, Chakrata Road, Dehradun",
+    "lat": 30.3694,
+    "lng": 77.8619,
+    "aliases": ["jbit", "shankarpur"]
+  },
+  {
+    "id": "curated-bfs-dehradun",
+    "name": "BFIT Group of Institutions",
+    "address": "Sudhowala, Chakrata Road, Dehradun",
+    "lat": 30.3484,
+    "lng": 77.9472,
+    "aliases": ["bfit", "baba farid"]
+  },
+  {
+    "id": "curated-ims-unison",
+    "name": "IMS Unison University",
+    "address": "Makkawala Greens, Mussoorie Diversion Road, Dehradun",
+    "lat": 30.3991,
+    "lng": 78.0751,
+    "aliases": ["ims unison", "ims", "unison university"]
+  },
+  {
+    "id": "curated-shivalik-college",
+    "name": "Shivalik College of Engineering",
+    "address": "Shimla Bypass Road, Sherpur, Dehradun",
+    "lat": 30.3267,
+    "lng": 77.8831,
+    "aliases": ["shivalik college", "sherpur", "shimla bypass"]
+  },
+  {
+    "id": "curated-wii",
+    "name": "Wildlife Institute of India (WII)",
+    "address": "Chandrabani, Dehradun",
+    "lat": 30.2836,
+    "lng": 77.9739,
+    "aliases": ["wii", "wildlife institute", "chandrabani"]
+  },
+  {
+    "id": "curated-ongc",
+    "name": "ONGC Head Office (Tel Bhawan)",
+    "address": "Kaulagarh Road, Dehradun",
+    "lat": 30.3422,
+    "lng": 78.0155,
+    "aliases": ["ongc", "tel bhawan", "kaulagarh road"]
+  },
+  {
+    "id": "curated-it-park",
+    "name": "IT Park Dehradun",
+    "address": "Sahastradhara Road, Dehradun",
+    "lat": 30.3602,
+    "lng": 78.0819,
+    "aliases": ["it park", "sidcul it park"]
+  },
+  {
+    "id": "curated-centrio-mall",
+    "name": "Centrio Mall",
+    "address": "New Cantt Road, Hathibarkala, Dehradun",
+    "lat": 30.3426,
+    "lng": 78.0545,
+    "aliases": ["centrio", "centrio mall", "hathibarkala"]
+  },
+  {
+    "id": "curated-crossroads-mall",
+    "name": "Crossroads Mall",
+    "address": "Old Survey Road, Dehradun",
+    "lat": 30.3292,
+    "lng": 78.0462,
+    "aliases": ["crossroads", "crossroads mall"]
+  },
+  {
+    "id": "curated-indira-market",
+    "name": "Indira Market",
+    "address": "Near Clock Tower, Dehradun",
+    "lat": 30.3238,
+    "lng": 78.0431,
+    "aliases": ["indira market", "clock tower market"]
+  },
+  {
+    "id": "curated-astley-hall",
+    "name": "Astley Hall",
+    "address": "Rajpur Road, Dehradun",
+    "lat": 30.3263,
+    "lng": 78.0442,
+    "aliases": ["astley hall", "rajpur road market"]
+  },
+  {
+    "id": "curated-race-course",
+    "name": "Race Course Chowk",
+    "address": "Race Course, Dehradun",
+    "lat": 30.3112,
+    "lng": 78.0434,
+    "aliases": ["race course", "racecourse"]
+  },
+  {
+    "id": "curated-dilaram-chowk",
+    "name": "Dilaram Chowk",
+    "address": "Rajpur Road, Dehradun",
+    "lat": 30.3358,
+    "lng": 78.0522,
+    "aliases": ["dilaram", "dilaram bazaar", "dilaram chowk"]
+  },
+  {
+    "id": "curated-kishan-nagar",
+    "name": "Kishan Nagar Chowk",
+    "address": "Chakrata Road, Dehradun",
+    "lat": 30.3338,
+    "lng": 78.0245,
+    "aliases": ["kishan nagar", "kishannagar"]
+  },
+  {
+    "id": "curated-bindal-bridge",
+    "name": "Bindal Bridge",
+    "address": "Chakrata Road, Bindal, Dehradun",
+    "lat": 30.3268,
+    "lng": 78.0308,
+    "aliases": ["bindal", "bindal pull", "bindal bridge"]
+  },
+  {
+    "id": "curated-prince-chowk",
+    "name": "Prince Chowk",
+    "address": "Haridwar Road, Dehradun",
+    "lat": 30.3168,
+    "lng": 78.0398,
+    "aliases": ["prince chowk", "darshan lal chowk"]
+  },
+  {
+    "id": "curated-darshan-lal",
+    "name": "Darshan Lal Chowk",
+    "address": "Gandhi Road, Dehradun",
+    "lat": 30.3212,
+    "lng": 78.0433,
+    "aliases": ["darshan lal", "darshan lal chowk"]
+  },
+  {
+    "id": "curated-fountain-chowk",
+    "name": "Fountain Chowk (Nehru Colony)",
+    "address": "Haridwar Bypass, Nehru Colony, Dehradun",
+    "lat": 30.2995,
+    "lng": 78.0628,
+    "aliases": ["fountain chowk", "nehru colony", "6 no puliya"]
+  },
+  {
+    "id": "curated-jogiwala",
+    "name": "Jogiwala Chowk",
+    "address": "Haridwar Road, Dehradun",
+    "lat": 30.2943,
+    "lng": 78.0684,
+    "aliases": ["jogiwala", "jogiwala chowk"]
+  },
+  {
+    "id": "curated-miyawan",
+    "name": "Miyanwala Chowk",
+    "address": "Haridwar Road, Dehradun",
+    "lat": 30.2788,
+    "lng": 78.0932,
+    "aliases": ["miyanwala", "miyawala"]
+  },
+  {
+    "id": "curated-doiwala",
+    "name": "Doiwala Chowk",
+    "address": "NH-7, Doiwala, Dehradun",
+    "lat": 30.1806,
+    "lng": 78.1173,
+    "aliases": ["doiwala", "doiwala town"]
+  },
+  {
+    "id": "curated-robbers-cave",
+    "name": "Robber's Cave (Guchhupani)",
+    "address": "Anarwala Village, Malsi, Dehradun",
+    "lat": 30.3762,
+    "lng": 78.0604,
+    "aliases": ["robbers cave", "guchhupani", "guchupani"]
+  },
+  {
+    "id": "curated-malsi-deer-park",
+    "name": "Dehradun Zoo (Malsi Deer Park)",
+    "address": "Mussoorie Diversion Road, Malsi, Dehradun",
+    "lat": 30.3806,
+    "lng": 78.0744,
+    "aliases": ["malsi deer park", "dehradun zoo", "zoo"]
+  },
+  {
+    "id": "curated-tapkeshwar",
+    "name": "Tapkeshwar Mahadev Temple",
+    "address": "Garhi Cantt, Dehradun",
+    "lat": 30.3574,
+    "lng": 78.0167,
+    "aliases": ["tapkeshwar", "tapkeshwar temple", "garhi cantt"]
+  },
+  {
+    "id": "curated-mindrolling",
+    "name": "Mindrolling Monastery (Buddha Temple)",
+    "address": "Clement Town, Dehradun",
+    "lat": 30.2614,
+    "lng": 78.0052,
+    "aliases": ["buddha temple", "mindrolling", "monastery"]
+  },
+  {
+    "id": "curated-secretariat",
+    "name": "Uttarakhand Secretariat (Sachivalaya)",
+    "address": "Subhash Road, Dehradun",
+    "lat": 30.3264,
+    "lng": 78.0543,
+    "aliases": ["sachivalaya", "secretariat", "uttarakhand secretariat"]
+  },
+  {
+    "id": "curated-vidhan-sabha",
+    "name": "Uttarakhand Vidhan Sabha",
+    "address": "Haridwar Road, Rispana, Dehradun",
+    "lat": 30.2966,
+    "lng": 78.0598,
+    "aliases": ["vidhan sabha", "assembly"]
+  },
+  {
+    "id": "curated-rajpura-bus",
+    "name": "Hill Bus Stand (Mussoorie Bus Stand)",
+    "address": "Near Dehradun Railway Station, Dehradun",
+    "lat": 30.3144,
+    "lng": 78.0355,
+    "aliases": ["mussoorie bus stand", "hill bus stand"]
+  },
+  {
+    "id": "curated-kargi-chowk",
+    "name": "Kargi Chowk",
+    "address": "Haridwar Bypass Road, Dehradun",
+    "lat": 30.2899,
+    "lng": 78.0279,
+    "aliases": ["kargi", "kargi chowk", "kargi grant"]
+  },
+  {
+    "id": "curated-shimla-bypass-chowk",
+    "name": "Transport Nagar / Shimla Bypass Chowk",
+    "address": "Saharanpur Road, Dehradun",
+    "lat": 30.2861,
+    "lng": 77.9977,
+    "aliases": ["transport nagar", "tp nagar", "shimla bypass chowk"]
+  },
+  {
+    "id": "curated-selaqui",
+    "name": "Selaqui Industrial Area (SIDCUL)",
+    "address": "Chakrata Road, Selaqui, Dehradun",
+    "lat": 30.3653,
+    "lng": 77.8569,
+    "aliases": ["selaqui", "selakui", "sidcul selaqui"]
+  },
+  {
+    "id": "curated-herbertpur",
+    "name": "Herbertpur Chowk",
+    "address": "Chakrata-Paonta Road, Herbertpur, Dehradun",
+    "lat": 30.4368,
+    "lng": 77.7429,
+    "aliases": ["herbertpur", "vikasnagar"]
+  },
+  {
+    "id": "curated-mussoorie-library",
+    "name": "Mussoorie Library Chowk (Gandhi Chowk)",
+    "address": "Mall Road, Mussoorie, Uttarakhand",
+    "lat": 30.4591,
+    "lng": 78.0644,
+    "aliases": ["mussoorie", "mall road mussoorie", "gandhi chowk mussoorie", "library chowk"]
+  },
+  {
+    "id": "curated-mussoorie-picture-palace",
+    "name": "Mussoorie Picture Palace",
+    "address": "Mall Road, Mussoorie, Uttarakhand",
+    "lat": 30.4534,
+    "lng": 78.0816,
+    "aliases": ["picture palace", "mussoorie bus stand"]
+  },
+  {
+    "id": "curated-kempty-falls",
+    "name": "Kempty Falls",
+    "address": "Yamunotri Road, Mussoorie, Uttarakhand",
+    "lat": 30.4876,
+    "lng": 78.0378,
+    "aliases": ["kempty", "kempty falls"]
+  },
+  {
+    "id": "curated-aiims-rishikesh",
+    "name": "AIIMS Rishikesh",
+    "address": "Virbhadra Road, Rishikesh, Uttarakhand",
+    "lat": 30.0771,
+    "lng": 78.2869,
+    "aliases": ["aiims", "aiims rishikesh", "virbhadra"]
+  },
+  {
+    "id": "curated-rishikesh-triveni",
+    "name": "Triveni Ghat (Rishikesh)",
+    "address": "Mayakund, Rishikesh, Uttarakhand",
+    "lat": 30.1041,
+    "lng": 78.2991,
+    "aliases": ["triveni ghat", "rishikesh"]
+  },
+  {
+    "id": "curated-lakshman-jhula",
+    "name": "Lakshman Jhula / Tapovan",
+    "address": "Tapovan, Rishikesh, Uttarakhand",
+    "lat": 30.1268,
+    "lng": 78.3292,
+    "aliases": ["lakshman jhula", "tapovan", "ram jhula"]
+  },
+  {
+    "id": "curated-rishikesh-station",
+    "name": "Yog Nagari Rishikesh Railway Station",
+    "address": "NH-58, Rishikesh, Uttarakhand",
+    "lat": 30.1112,
+    "lng": 78.2966,
+    "aliases": ["yog nagari", "rishikesh station"]
+  },
+  {
+    "id": "curated-har-ki-pauri",
+    "name": "Har Ki Pauri (Haridwar)",
+    "address": "Haridwar, Uttarakhand",
+    "lat": 29.9567,
+    "lng": 78.1709,
+    "aliases": ["har ki pauri", "haridwar", "harki pauri"]
+  },
+  {
+    "id": "curated-haridwar-station",
+    "name": "Haridwar Junction Railway Station",
+    "address": "Station Road, Haridwar, Uttarakhand",
+    "lat": 29.9481,
+    "lng": 78.1558,
+    "aliases": ["haridwar station", "haridwar junction"]
+  },
+  {
+    "id": "curated-roorkee-iit",
+    "name": "IIT Roorkee",
+    "address": "Roorkee, Haridwar District, Uttarakhand",
+    "lat": 29.8649,
+    "lng": 77.8965,
+    "aliases": ["iit roorkee", "roorkee"]
+  }
+]

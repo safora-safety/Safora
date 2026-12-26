@@ -1,68 +1,83 @@
 # Developer Setup Guide
 
-This guide takes a new developer from a clean machine to a running backend, admin console and Android app. Version-specific additions are listed in [`v1/setup.md`](v1/setup.md).
+This guide takes a new developer from a clean machine to a running backend, admin console, and Android app (`2.0.0`, V2 Phases 0–8).
 
 ## 1. Prerequisites
 
 | Tool | Version | Notes |
 |---|---|---|
 | Node.js | 22.11 or later | `node --version` |
-| npm | Bundled with Node | The repository is an npm workspace monorepo |
-| PostgreSQL | 15 or later with the **PostGIS** extension | A free Neon project is sufficient |
-| Android SDK | compileSdk 37 / targetSdk 36 (Android 16) | Install through Android Studio |
-| Android NDK | 27.1.12297006 | Required by React Native 0.87 |
+| npm | Bundled with Node | Workspace monorepo (`apps/*`, `packages/*`) |
+| PostgreSQL | 15+ with **PostGIS** | A Neon project works out of the box |
+| Android SDK | `compileSdk 37` / `targetSdk 36` | Install through Android Studio |
+| Android NDK | `27.1.12297006` | Required by React Native 0.87 |
 | JDK | OpenJDK 17 | `java -version` |
-| Android device or emulator | Android 10 or later | Use a physical device for location, audio and battery tests |
+| Android device or emulator | Android 10+ | Physical device recommended for GPS, audio, triggers, and battery tests |
 
-## 2. Get the Code and Install
+## 2. Install Dependencies
 
 ```bash
-git clone https://github.com/safora-safety/Safora.git
+git clone https://github.com/AmanSinghKunwar/Safora.git
 cd Safora
 npm install
 ```
 
-The root `package.json` defines the workspaces `apps/*` and `packages/*`. Husky installs the Git hooks during `npm install`.
+Husky installs Git hooks during `npm install`.
 
 ## 3. Configure the Environment
 
-Each application reads its configuration from a `.env` file that is **not** committed. Copy the `.env.example` file in the application folder, if present, and fill in the values.
+Each app provides a `.env.example` template. Never commit `.env` files, service accounts, or signing keys.
 
 ### 3.1 Backend (`apps/backend/.env`)
 
+Copy `apps/backend/.env.example` to `apps/backend/.env`. Key variables:
+
 | Variable | Purpose |
 |---|---|
-| Database connection string | PostgreSQL and PostGIS (Neon). The exact variable name is in `.env.example` |
-| `JWT_SECRET` | Signing key for access tokens. Use a long random string |
-| `JWT_EXPIRES_IN` | Optional. Default `7d` |
-| `INTERNAL_TICK_SECRET` | Authenticates `POST /api/internal/tick` (the watchdog trigger) |
-| `CORRIDOR_THRESHOLD_METERS` | Optional. Default corridor in metres, 20 to 1000. Default `100` |
-| Cloudinary credentials | Photo and audio storage |
-| Firebase service-account credentials | Push notifications |
-| Google OAuth client identifier | Verifies Google ID tokens |
-| MapTiler key | Geocoding fallback. **Server side only** |
+| `DATABASE_URL` / `DATABASE_URL_DIRECT` | Pooled and direct PostgreSQL/PostGIS connection strings |
+| `JWT_SECRET` | Signing key for access tokens (32+ chars) |
+| `JWT_EXPIRES_IN` | Access token lifetime (default `15m`) |
+| `REFRESH_TOKEN_DAYS` | Rotating refresh token lifetime (default `30`) |
+| `BREVO_SMTP_USER`, `BREVO_SMTP_PASS` | Primary transactional e-mail via Brevo SMTP |
+| `BREVO_API_KEY` | HTTPS API backup (`api.brevo.com/v3/smtp/email`) |
+| `SENDER_EMAIL` | Verified sender address (`EMAIL_FROM` supported as fallback) |
+| `OTP_HMAC_SECRET` | HMAC-SHA-256 secret for hashing OTP codes (64 hex chars) |
+| `BREVO_WEBHOOK_SECRET` | Shared secret for `POST /api/webhooks/brevo` bounce/spam webhook |
+| `MEDICAL_CARD_ENC_KEY` | 32-byte key (64 hex chars or base64) for AES-256-GCM `medical_cards` |
+| `MEDICAL_CARD_ENC_KEY_V2` | Optional rotated key for keyring-based re-encryption |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Hazard photos, SOS audio, and chat media |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase Admin push notifications |
+| `GOOGLE_CLIENT_IDS` | Comma-separated Google OAuth client IDs |
+| `MAPTILER_API_KEY` | Server-side geocoding fallback **only** (never in APK) |
+| `STADIA_API_KEY`, `ORS_API_KEY` | Optional routing providers (falls back to free FOSSGIS OSRM) |
+| `INTERNAL_TICK_SECRET` | Authenticates `POST /api/internal/{tick,quake-check,retention}` |
+| `CORRIDOR_THRESHOLD_METERS` | Safe Walk corridor default in metres (20–1000, default `150`) |
+| `RETENTION_DAYS` / `RETENTION_DRY_RUN` | Purge threshold (`90` on Render; `30` example default) and dry-run toggle (`true`) |
+| `USGS_RADIUS_KM` / `USGS_MIN_MAG` | Earthquake poller filters (`200` km, `3.5` magnitude) |
+| `APP_LATEST_VERSION`, `APP_MIN_SUPPORTED_VERSION`, `APP_CRITICAL_UPDATE`, `APP_RELEASES_URL` | Public version gate served at `GET /api/app/version` |
 
 ### 3.2 Admin console (`apps/frontend/.env`)
-The base URL of the API (and of the WebSocket gateway if separate). For local work use `http://localhost:5000`.
 
-### 3.3 Mobile (`apps/mobile`)
-`API_BASE_URL` points to the backend. For a physical device on the same network use the computer's LAN address; for the Android emulator use `http://10.0.2.2:5000`. The Firebase configuration file `google-services.json` and the Google Sign-In web client identifier are needed for push notifications and Google sign-in.
+Copy `apps/frontend/.env.example` to `apps/frontend/.env` and set `VITE_API_URL` and `VITE_SOCKET_URL`.
 
-> **Secrets.** Never commit `.env` files, service-account files or signing keys. Anything compiled into the APK is public, so map, routing and e-mail keys belong only on the backend.
+### 3.3 Mobile (`apps/mobile/.env`)
 
-## 4. Database
+Copy `apps/mobile/.env.example` to `apps/mobile/.env` and set `API_BASE_URL` (`http://10.0.2.2:5000/api` for Android emulator or your LAN URL for a physical device). Place `google-services.json` in `apps/mobile/android/app/` for FCM and Google Sign-In.
 
-`initDatabase()` creates all tables and indexes when the backend starts against an empty database. To prepare an existing database or to inspect the V1 schema changes, see [`v1/database.md`](v1/database.md#5-v1-migration-script). Confirm that PostGIS is enabled:
+## 4. Database Migrations
 
-```sql
-CREATE EXTENSION IF NOT EXISTS postgis;
-SELECT postgis_full_version();
-```
-
-## 5. Run
+Ensure PostGIS is enabled (`CREATE EXTENSION IF NOT EXISTS postgis;`), then run the custom idempotent migration runner:
 
 ```bash
-# Terminal 1 – backend (http://localhost:5000/api, health: /api/health)
+npm run migrate --workspace=apps/backend
+```
+
+`apps/backend/scripts/migrate.ts` tracks applied files in `schema_migrations` (`001_v2_phase0.sql` through `009_v2_completion.sql`, yielding 32 tables). Optionally seed an admin account with `npm run seed:admin --workspace=apps/backend`.
+
+## 5. Run Locally
+
+```bash
+# Terminal 1 – backend (http://localhost:5000/api, Swagger UI: /api/docs)
 cd apps/backend && npm run dev
 
 # Terminal 2 – admin console (http://localhost:5173)
@@ -71,48 +86,77 @@ cd apps/frontend && npm run dev
 # Terminal 3 – Metro bundler
 cd apps/mobile && npm start -- --reset-cache
 
-# Terminal 4 – install and launch on a connected device or emulator
+# Terminal 4 – install and launch on Android
 cd apps/mobile && npm run android
 ```
-
-The 30-second watchdog runs inside the backend process, so no extra worker is needed locally.
 
 ## 6. Test
 
 ```bash
-npm test                  # all workspaces: 15 suites, 104 tests
-npm run test:backend      # Jest and Supertest
-npm run test:frontend     # Vitest and Happy-DOM
-npm run test:mobile       # Jest and React Test Renderer
+npm test                  # 30+ suites, 251+ tests (prior to final completion sprint)
+npm run test --workspace=apps/backend
+npm run test --workspace=@safora/frontend
+npm run test --workspace=mobile
 ```
 
-Run `npm run lint` before committing. CI runs lint and the whole test suite for every push and pull request.
+CI (`.github/workflows/ci.yml`) builds `@safora/shared-types`, backend (no `--passWithNoTests`), frontend, mobile typecheck/tests, runs gitleaks, and emits an informational `npm audit --omit=dev --audit-level=high` report. Dependabot checks `npm` and `github-actions` weekly.
 
-## 7. Build Android Packages
+## 7. Android Flavors, Signing & Release Builds
+
+Safora uses two Gradle product flavors under `distribution`:
+- **`apk`** (`assembleApkRelease`): standalone signed APK with `SEND_SMS` and opt-in `AccessibilityService` volume trigger.
+- **`play`** (`bundlePlayRelease`): Google Play compliant AAB without `SEND_SMS` or `AccessibilityService`.
+
+Configure release signing via Gradle properties or environment variables (keep the keystore **outside** the repo):
+- `SAFORA_UPLOAD_STORE_FILE` (or `MYAPP_UPLOAD_STORE_FILE`)
+- `SAFORA_UPLOAD_STORE_PASSWORD` (or `MYAPP_UPLOAD_STORE_PASSWORD`)
+- `SAFORA_UPLOAD_KEY_ALIAS` (or `MYAPP_UPLOAD_KEY_ALIAS`)
+- `SAFORA_UPLOAD_KEY_PASSWORD` (or `MYAPP_UPLOAD_KEY_PASSWORD`)
+
+For local testing without a production keystore, pass `-PALLOW_DEBUG_SIGNING=true`.
 
 ```bash
 cd apps/mobile/android
-./gradlew assembleDebug        # debug APK: app/build/outputs/apk/debug/app-debug.apk
-./gradlew assembleRelease      # release APK: app/build/outputs/apk/release/app-release.apk
+./gradlew assembleApkRelease      # apps/mobile/android/app/build/outputs/apk/apk/release/
+./gradlew bundlePlayRelease       # apps/mobile/android/app/build/outputs/bundle/playRelease/
 ```
 
-Use `gradlew.bat` on Windows. The release build targets `arm64-v8a`, is about 34 MB and must be signed with the project's release key. Keep the key outside the repository.
+On Windows, use `.\gradlew.bat`.
 
-## 8. Deploy
+## 8. Secrets Rotation & Background Jobs
 
-`render.yaml` describes the Render services (backend web service and admin static site). Set the environment variables in the Render dashboard. After the first deployment:
+### Scheduled background jobs (external pinger / cron)
+All internal routes require header `X-Internal-Secret: <INTERNAL_TICK_SECRET>` (constant-time verified):
 
-1. Open `/api/health` and `/api/diagnostics` to check the services.
-2. Create a free scheduler job that calls `POST /api/internal/tick` every **60 seconds** with the header `X-Internal-Secret`. See [`v1/setup.md`](v1/setup.md#3-watchdog).
+| Endpoint | Cadence | Purpose |
+|---|---|---|
+| `POST /api/internal/tick` | Every **60 s** | Keeps free-tier instance warm and executes watchdog scan (deviation, lost contact, overdue, check-in miss, escalation ladder) |
+| `POST /api/internal/quake-check` | Every **10 min** | Polls USGS earthquake feed (`USGS_RADIUS_KM`, `USGS_MIN_MAG`) and inserts expiring advisories |
+| `POST /api/internal/retention` | **Daily** | Purges expired breadcrumbs and chat messages (defaults to `RETENTION_DRY_RUN=true`; pass `{ "dryRun": false }` only when ready) |
 
-## 9. Troubleshooting
+### Brevo bounce/spam webhook
+Configure Brevo to call `POST /api/webhooks/brevo` with header `X-Brevo-Secret: <BREVO_WEBHOOK_SECRET>` (or `X-Webhook-Secret`). Returns `503` if unset. Permanent bounce/complaint events mark `users.email_bounced_at` so future transactional mail is skipped.
+
+### Rotating secrets safely
+1. **`JWT_SECRET`:** rotate in Render env; existing short-lived 15-minute access tokens expire automatically, and bumping `users.token_version` revokes all active sessions immediately.
+2. **`MEDICAL_CARD_ENC_KEY`:** add the new key as `MEDICAL_CARD_ENC_KEY_V2`, re-encrypt rows with the new `key_version`, then promote it and remove the old key.
+3. **`OTP_HMAC_SECRET` / `INTERNAL_TICK_SECRET` / `BREVO_WEBHOOK_SECRET`:** update in Render and in the external cron/webhook caller together; OTPs expire within 10 minutes.
+4. **Third-party keys (`BREVO_*`, `CLOUDINARY_*`, `FIREBASE_*`, `STADIA_API_KEY`, `ORS_API_KEY`, `MAPTILER_API_KEY`):** regenerate in the provider dashboard, update Render, and revoke the previous key.
+
+## 9. Deployment
+
+`render.yaml` defines the `safora-backend` web service and `safora-admin` static site with all V2 env vars (`sync: false` for secrets). After deploying:
+1. Run `npm run migrate --workspace=apps/backend` against `DATABASE_URL_DIRECT`.
+2. Verify `/api/health`, `/api/docs`, and (as `'admin'`) `/api/diagnostics`.
+3. Configure the three internal cron jobs and the Brevo webhook above.
+
+## 10. Troubleshooting
 
 | Symptom | Likely cause and fix |
 |---|---|
-| Metro cannot resolve a shared package | Start Metro with `--reset-cache`; check `extraNodeModules` in `metro.config.js` |
-| The app cannot reach the backend on a device | Use the computer's LAN address, allow the port in the firewall, and check that both are on the same network |
-| `postgis` functions are missing | Run `CREATE EXTENSION postgis;` on the database |
-| Push notifications do not arrive | Check the Firebase credentials on the backend and `google-services.json` in the app; confirm the FCM token is registered |
-| Location stops with the screen locked | Disable battery optimisation for the app; follow the vendor guide in Settings |
-| First request after a long idle is slow | The free Render instance and the Neon compute were asleep; the scheduler keeps the watchdog alive but not the first-request latency |
-| Android build fails on NDK | Install NDK 27.1.12297006 and set `ANDROID_HOME` |
+| Metro cannot resolve `@safora/shared-types` | Start Metro with `--reset-cache` and check `packages/shared-types` is built |
+| Mobile cannot reach backend | Set `API_BASE_URL` in `apps/mobile/.env` to your LAN IP (device) or `10.0.2.2` (emulator) |
+| Missing tables or PostGIS functions | Enable `postgis` and run `npm run migrate --workspace=apps/backend` |
+| Brevo webhook returns `503` | Set `BREVO_WEBHOOK_SECRET` on the backend |
+| Release Gradle build fails on signing | Set `SAFORA_UPLOAD_STORE_*` env/Gradle properties or pass `-PALLOW_DEBUG_SIGNING=true` locally |
+| First request after idle is slow | Free-tier Render/Neon instance was asleep; ensure the 60 s `/api/internal/tick` cron is active |

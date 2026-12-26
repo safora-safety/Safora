@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | V2 – planned |
+| **Version** | V2 – **Implemented** (Phases 0–8, version 2.0.0; deferred: `TRK-6`, `ADM-5`, `MAP-2`, dormant `AGE-2`, `PUB-1..5`) |
 | **Scope** | Everything beyond the V1 college release (see [`../v1/tasks.md`](../v1/tasks.md)) and short of the research items in [`../v3/`](../v3/README.md) |
 | **Status labels** | 🗓 planned · ✅ done · 📄 documented only · 🔬 needs a test or check |
 | **Sizes** | **S** about 1.5 focused days · **M** about 5 · **L** about 12 · **XL** about 25 |
@@ -214,7 +214,7 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 
 | ID | Item | Size |
 |---|---|:---:|
-| ENG-1 | `node-pg-migrate`, indexes, remove `typeorm`, move the seed to `scripts/` | M |
+| ENG-1 | Custom `apps/backend/scripts/migrate.ts` SQL runner (`001`–`009`), indexes, removed `typeorm`, seed in `scripts/` | M |
 | ENG-3 | PostGIS integration tests and Maestro flows for SOS and Safe Walk | L |
 | ENG-4 | CI: lint, gitleaks, CodeQL, Dependabot, Android build, coverage gate | M |
 | ENG-5 | Structured logs, a database-checking health endpoint, optional Sentry | M |

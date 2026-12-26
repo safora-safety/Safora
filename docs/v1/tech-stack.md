@@ -1,3 +1,5 @@
+> **Historical V1 Snapshot:** This document is preserved as the frozen V1 baseline. The current repository implements V2 Phases 0–8 — see [docs/v2/README.md](../v2/README.md) and [docs/project-status.md](../project-status.md) for live status.
+
 # Technology Stack
 
 | | |

@@ -70,9 +70,20 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   const [customPhotoInput, setCustomPhotoInput] = useState('');
   const [showPhotoInput, setShowPhotoInput] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
-  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [showReporterName, setShowReporterName] = useState(false);
   const [loading, setLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const isSensitiveCategory = category === 'harassment';
+  const effectiveShowReporterName = isSensitiveCategory
+    ? false
+    : showReporterName;
+
+  React.useEffect(() => {
+    if (category === 'harassment' && showReporterName) {
+      setShowReporterName(false);
+    }
+  }, [category, showReporterName]);
 
   // Pin location state (defaults to live device coordinates, adjustable by user)
   const [reportLat, setReportLat] = useState(coordinates.latitude);
@@ -268,7 +279,7 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       .filter(Boolean)
       .join('\n\n');
 
-    const created = await ReportService.create({
+    const created = await ReportService.createReport({
       category,
       title: trimmedTitle,
       description: finalDescription || undefined,
@@ -277,7 +288,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       longitude: reportLng,
       photo_url: uploadedUrls[0] || undefined,
       photo_urls: uploadedUrls.length > 0 ? uploadedUrls : undefined,
-      is_anonymous: isAnonymous,
+      showReporterName: effectiveShowReporterName,
+      is_anonymous: !effectiveShowReporterName,
     });
 
     const isOfflineQueued = String(created.id).startsWith('offline-');
@@ -293,7 +305,7 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
     setDescription('');
     setSeverity(3);
     setPhotoList([]);
-    setIsAnonymous(false);
+    setShowReporterName(false);
     setCustomPhotoInput('');
     setShowPhotoInput(false);
     onClose();
@@ -360,6 +372,21 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
         }
       }
 
+      const getSubmitErrorMessage = (err: any): string => {
+        const status = err?.response?.status;
+        const serverMsg = err?.response?.data?.message;
+        if (
+          typeof status === 'number' &&
+          status >= 400 &&
+          status < 500 &&
+          typeof serverMsg === 'string' &&
+          serverMsg.trim().length > 0
+        ) {
+          return serverMsg.trim();
+        }
+        return 'Failed to submit report. Please try again.';
+      };
+
       if (failedCount > 0) {
         setLoading(false);
         const message =
@@ -383,8 +410,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
               setLoading(true);
               try {
                 await finalizeSubmit(trimmedTitle, uploadedUrls);
-              } catch {
-                setFormError('Failed to submit report. Please try again.');
+              } catch (submitErr: any) {
+                setFormError(getSubmitErrorMessage(submitErr));
               } finally {
                 setLoading(false);
               }
@@ -395,8 +422,20 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       }
 
       await finalizeSubmit(trimmedTitle, uploadedUrls);
-    } catch {
-      setFormError('Failed to submit report. Please try again.');
+    } catch (submitErr: any) {
+      const status = submitErr?.response?.status;
+      const serverMsg = submitErr?.response?.data?.message;
+      if (
+        typeof status === 'number' &&
+        status >= 400 &&
+        status < 500 &&
+        typeof serverMsg === 'string' &&
+        serverMsg.trim().length > 0
+      ) {
+        setFormError(serverMsg.trim());
+      } else {
+        setFormError('Failed to submit report. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -1119,13 +1158,14 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                   />
                 </View>
 
-                {/* Anonymous Reporting Switch */}
+                {/* Reporter Name Visibility Switch (anonymous by default) */}
                 <View
                   style={[
                     styles.anonSwitchCard,
                     {
                       backgroundColor: colors.backgroundInput,
                       borderColor: colors.border,
+                      opacity: isSensitiveCategory ? 0.72 : 1,
                     },
                   ]}
                 >
@@ -1134,9 +1174,13 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                       style={{ flexDirection: 'row', alignItems: 'center' }}
                     >
                       <Feather
-                        name="eye-off"
+                        name={effectiveShowReporterName ? 'user' : 'eye-off'}
                         size={14}
-                        color="#94A3B8"
+                        color={
+                          effectiveShowReporterName
+                            ? colors.primary
+                            : '#94A3B8'
+                        }
                         style={{ marginRight: 6 }}
                       />
                       <Text
@@ -1145,18 +1189,26 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                           { color: colors.textPrimary },
                         ]}
                       >
-                        Report Anonymously
+                        Show my first name publicly
                       </Text>
                     </View>
                     <Text
                       style={[styles.anonDesc, { color: colors.textSecondary }]}
                     >
-                      Hide your profile name on the public community safety map.
+                      {isSensitiveCategory
+                        ? 'Always anonymous for sensitive reports.'
+                        : 'Off by default — your report stays anonymous unless enabled.'}
                     </Text>
                   </View>
                   <Switch
-                    value={isAnonymous}
-                    onValueChange={setIsAnonymous}
+                    value={effectiveShowReporterName}
+                    onValueChange={val => {
+                      if (!isSensitiveCategory) {
+                        setShowReporterName(val);
+                      }
+                    }}
+                    disabled={isSensitiveCategory}
+                    accessibilityLabel="Show my first name publicly"
                     trackColor={{ false: '#334155', true: colors.primary }}
                     thumbColor="#FFFFFF"
                   />

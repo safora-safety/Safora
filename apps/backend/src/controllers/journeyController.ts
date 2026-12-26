@@ -7,6 +7,12 @@ import { broadcastJourneyEnded } from "../sockets/journeySocket";
 import { AppError } from "../errors/AppError";
 
 function parsePositiveId(raw: unknown, label = "ID"): number {
+  if (typeof raw !== "string" && typeof raw !== "number") {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
+  if (typeof raw === "string" && !/^\d+$/.test(raw.trim())) {
+    throw new AppError(`Invalid ${label}`, 400);
+  }
   const num = Number(raw);
   if (!Number.isSafeInteger(num) || num <= 0) {
     throw new AppError(`Invalid ${label}`, 400);
@@ -54,6 +60,9 @@ export async function getActiveJourneys(
         lastSeenAt: r.last_seen_at || r.started_at,
         deviatedAt: r.deviated_at || null,
         status: r.status,
+        type: r.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+        mode: r.mode || "walk",
+        escalationReason: r.escalation_reason || null,
         startedAt:
           r.started_at instanceof Date
             ? r.started_at.toISOString()
@@ -123,6 +132,9 @@ export async function getAllJourneys(
         },
         plannedRoute: r.planned_route || null,
         status: r.status,
+        type: r.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+        mode: r.mode || "walk",
+        escalationReason: r.escalation_reason || null,
         startedAt:
           r.started_at instanceof Date
             ? r.started_at.toISOString()
@@ -224,6 +236,8 @@ export async function startJourney(
       plannedRoute: body.planned_route,
       expectedDurationMinutes: body.expected_duration_minutes,
       trustedContactIds: body.trusted_contact_ids,
+      type: body.type,
+      mode: body.mode,
     });
 
     res.status(201).json({
@@ -391,6 +405,75 @@ export async function updateCorridorConfig(
       success: true,
       deviationThresholdMeters: updated,
       message: `Corridor deviation threshold updated to ${updated}m`,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function extendJourney(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+    const id = parsePositiveId(req.params.id, "journey ID");
+    const journey = await JourneyService.extendJourney(
+      id,
+      req.user.id,
+      req.user.role,
+      Number(req.body?.minutes ?? 15),
+    );
+    res.status(200).json({
+      success: true,
+      message: "Journey extended",
+      journey,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function recordBatteryWarning(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+    const id = parsePositiveId(req.params.id, "journey ID");
+    const result = await JourneyService.recordBatteryWarning(
+      id,
+      req.user.id,
+      req.user.role,
+      req.body,
+    );
+    res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getJourneyStatus(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+    const id = parsePositiveId(req.params.id, "journey ID");
+    const status = await JourneyService.getJourneyStatus(
+      id,
+      req.user.id,
+      req.user.role,
+    );
+    res.status(200).json({
+      success: true,
+      journey: status,
     });
   } catch (err) {
     next(err);

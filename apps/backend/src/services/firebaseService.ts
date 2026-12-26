@@ -68,6 +68,7 @@ try {
           clientEmail,
           privateKey,
         }),
+        projectId,
       });
       isFirebaseInitialized = true;
       console.log("[INFO] Firebase Admin SDK initialized successfully");
@@ -96,6 +97,7 @@ export class FirebaseService {
       latitude?: number;
       longitude?: number;
       batteryPercentage?: number;
+      isTest?: boolean;
     },
   ): Promise<{ successCount: number; failureCount: number }> {
     if (!isFirebaseInitialized) {
@@ -108,21 +110,25 @@ export class FirebaseService {
       return { successCount: 0, failureCount: 0 };
     }
 
+    const isTest = Boolean(data.isTest);
     const hasCoords = data.latitude != null && data.longitude != null;
     const bodyText = hasCoords
-      ? `Emergency triggered at live coordinates (${data.latitude!.toFixed(4)}, ${data.longitude!.toFixed(4)}). Open SAFORA immediately.`
-      : `Safety connection alert from ${data.userName}. Open SAFORA for details.`;
+      ? `${isTest ? "[DRILL] " : ""}Emergency triggered at live coordinates (${data.latitude!.toFixed(4)}, ${data.longitude!.toFixed(4)}). Open SAFORA immediately.`
+      : `${isTest ? "[DRILL] " : ""}Safety alert from ${data.userName}. Open SAFORA for details.`;
 
     try {
       return await sendChunkedMulticast(fcmTokens, (batch) => ({
         tokens: batch,
         notification: {
-          title: `EMERGENCY SOS: ${data.userName}`,
+          title: isTest
+            ? `[DRILL] SOS Test: ${data.userName}`
+            : `EMERGENCY SOS: ${data.userName}`,
           body: bodyText,
         },
         data: {
           type: "SOS_ALERT",
           alertId: String(data.alertId),
+          isTest: String(isTest),
           ...(hasCoords
             ? {
                 latitude: String(data.latitude),
@@ -138,9 +144,9 @@ export class FirebaseService {
         android: {
           priority: "high",
           notification: {
-            channelId: "emergency_sos",
+            channelId: isTest ? "safety_alerts" : "emergency_sos",
             sound: "default",
-            color: "#EF4444",
+            color: isTest ? "#38BDF8" : "#EF4444",
           },
         },
       }));
@@ -322,6 +328,99 @@ export class FirebaseService {
         "[ERROR] Failed to dispatch Firebase Safe Walk cancelled alert:",
         err,
       );
+    }
+  }
+
+  /**
+   * Generic high-priority safety notification (ack, all-clear, soft notice, check-in, low battery)
+   */
+  static async sendSafetyAlert(
+    fcmTokens: string[],
+    payload: {
+      title: string;
+      body: string;
+      data?: Record<string, string>;
+      channelId?: string;
+      priority?: "high" | "normal";
+      color?: string;
+    },
+  ): Promise<{ successCount: number; failureCount: number }> {
+    if (!isFirebaseInitialized || fcmTokens.length === 0) {
+      return { successCount: 0, failureCount: fcmTokens.length };
+    }
+    try {
+      return await sendChunkedMulticast(fcmTokens, (batch) => ({
+        tokens: batch,
+        notification: {
+          title: payload.title,
+          body: payload.body,
+        },
+        data: {
+          ...(payload.data || {}),
+          timestamp: new Date().toISOString(),
+        },
+        android: {
+          priority: payload.priority || "high",
+          notification: {
+            channelId: payload.channelId || "safety_alerts",
+            sound: "default",
+            color: payload.color || "#F59E0B",
+          },
+        },
+      }));
+    } catch (err) {
+      console.error("[ERROR] Failed to send Firebase safety alert:", err);
+      return { successCount: 0, failureCount: fcmTokens.length };
+    }
+  }
+
+  /**
+   * MAP-8: Send proximity hazard push notification to an FCM topic (e.g., hazard_ttq7g).
+   * Safe no-op when Firebase Admin SDK is uninitialized.
+   */
+  static async sendTopicAlert(
+    topic: string,
+    payload: {
+      title: string;
+      body: string;
+      data?: Record<string, string>;
+      channelId?: string;
+      priority?: "high" | "normal";
+      color?: string;
+    },
+  ): Promise<{ messageId?: string; skipped?: boolean }> {
+    const cleanTopic = String(topic || "").trim();
+    if (!isFirebaseInitialized || !/^[a-zA-Z0-9\-_.~%]{1,900}$/.test(cleanTopic)) {
+      return { skipped: true };
+    }
+    try {
+      const messageId = await getMessaging().send({
+        topic: cleanTopic,
+        notification: {
+          title: payload.title,
+          body: payload.body,
+        },
+        data: {
+          ...(payload.data || {}),
+          topic: cleanTopic,
+          timestamp: new Date().toISOString(),
+        },
+        android: {
+          priority: payload.priority || "high",
+          notification: {
+            channelId: payload.channelId || "safety_alerts",
+            sound: "default",
+            color: payload.color || "#EF4444",
+          },
+        },
+      });
+      return { messageId };
+    } catch (err) {
+      console.warn(
+        `[WARN] Failed to send Firebase topic alert (${cleanTopic}):`,
+        err instanceof Error ? err.message : String(err),
+      );
+      return { skipped: true };
     }
   }
 }

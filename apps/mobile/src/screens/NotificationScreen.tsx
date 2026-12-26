@@ -11,14 +11,22 @@ import {
   ActivityIndicator,
   Animated,
   Platform,
+  Alert,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { SosService } from '../services/sosService';
+import { MedicalCardService } from '../services/medicalCardService';
+import { ChatThreadModal } from '../components/chat/ChatThreadModal';
 import { SosNotification } from '@safora/shared-types';
 import { Sound } from 'react-native-nitro-sound';
-import { onSosAlert, onSosAudio } from '../services/socketService';
+import {
+  onSosAlert,
+  onSosAudio,
+  onSosAcked,
+  onSosStatus,
+} from '../services/socketService';
 import { guardianSosService } from '../services/guardianSosService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 
@@ -37,6 +45,14 @@ export const NotificationScreen: React.FC = () => {
   // Audio playback simulator state
   const [playingId, setPlayingId] = useState<string | number | null>(null);
   const [playbackSeconds, setPlaybackSeconds] = useState<number>(0);
+  const [ackingAlertId, setAckingAlertId] = useState<string | null>(null);
+  const [ackedAlertIds, setAckedAlertIds] = useState<
+    Record<string, 'self' | 'other'>
+  >({});
+  const [chatTarget, setChatTarget] = useState<{
+    sosId: number;
+    title: string;
+  } | null>(null);
   const playbackTimerRef = useRef<any>(null);
   const playSeqRef = useRef<number>(0);
   const waveAnim = useRef(new Animated.Value(0.4)).current;
@@ -49,9 +65,21 @@ export const NotificationScreen: React.FC = () => {
     const unsubAudio = onSosAudio(() => {
       loadNotifications();
     });
+    const unsubAcked = onSosAcked((payload?: { alertId?: string | number }) => {
+      if (payload?.alertId != null) {
+        const key = String(payload.alertId);
+        setAckedAlertIds(prev => (prev[key] ? prev : { ...prev, [key]: 'other' }));
+      }
+      loadNotifications();
+    });
+    const unsubStatus = onSosStatus(() => {
+      loadNotifications();
+    });
     return () => {
       unsubAlert();
       unsubAudio();
+      unsubAcked();
+      unsubStatus();
     };
   }, []);
 
@@ -109,6 +137,70 @@ export const NotificationScreen: React.FC = () => {
   const handleMarkAllRead = async () => {
     await SosService.markAllNotificationsRead();
     setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+  };
+
+  const handleViewMedicalCard = async (sosAlertId: string | number) => {
+    try {
+      const { card, subjectName } =
+        await MedicalCardService.getSosMedicalCard(sosAlertId);
+      if (!card) {
+        Alert.alert(
+          `${subjectName} — Medical Card`,
+          'No encrypted medical card has been added by this user.',
+        );
+        return;
+      }
+      const lines = [
+        card.bloodGroup ? `Blood Group: ${card.bloodGroup}` : null,
+        card.allergies ? `Allergies: ${card.allergies}` : null,
+        card.conditions ? `Conditions: ${card.conditions}` : null,
+        card.medications ? `Medications: ${card.medications}` : null,
+        card.notes ? `Notes: ${card.notes}` : null,
+      ].filter(Boolean);
+      Alert.alert(
+        `${subjectName} — Medical Card`,
+        lines.join('\n\n') || 'Medical card is empty.',
+      );
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const msg =
+        status === 403
+          ? err?.response?.data?.message ||
+            'Medical cards are only accessible to participating guardians during an active real SOS.'
+          : status === 404
+            ? 'This SOS alert is no longer available.'
+            : 'Unable to load the medical card right now. Please check your internet connection.';
+      Alert.alert('Medical Card Unavailable', msg);
+    }
+  };
+
+  const handleAcknowledgeAlert = async (sosAlertId: string | number) => {
+    const key = String(sosAlertId);
+    if (ackingAlertId === key || ackedAlertIds[key]) return;
+    setAckingAlertId(key);
+    try {
+      const res = await SosService.acknowledgeAlert(sosAlertId);
+      if (res.success || res.acked) {
+        setAckedAlertIds(prev => ({
+          ...prev,
+          [key]: res.alreadyAcked ? 'other' : 'self',
+        }));
+        if (res.alreadyAcked) {
+          Alert.alert(
+            'Already Acknowledged',
+            'Another guardian or staff member has already acknowledged this alert.',
+          );
+        }
+      }
+    } catch (err: any) {
+      Alert.alert(
+        'Could Not Acknowledge',
+        err?.response?.data?.message ||
+          'Please check your internet connection and try again.',
+      );
+    } finally {
+      setAckingAlertId(null);
+    }
   };
 
   // Toggle 30s audio evidence playback
@@ -219,23 +311,67 @@ export const NotificationScreen: React.FC = () => {
 
   const renderNotificationCard = ({ item }: { item: SosNotification }) => {
     const isPlaying = playingId === item.id;
-    const isEmergency = item.type === 'sos_alert' && !item.isTest;
+    const isEmergency =
+      (item.type === 'sos_alert' && !item.isTest) ||
+      item.type === 'checkin_missed';
     const isGuardianRequest = item.type === 'guardian_request';
+    const isAllClear = item.type === 'sos_all_clear' || item.type === 'sos_acked';
+    const isWarningNotice =
+      item.type === 'low_battery' ||
+      item.type === 'walk_soft_notice' ||
+      item.type === 'walk_warning' ||
+      item.type === 'checkin_reminder';
+    const canAck =
+      Boolean(item.sosAlertId) &&
+      item.sosStatus !== 'resolved' &&
+      (item.type === 'sos_alert' || (item.type === 'test_drill' && item.isTest));
+    const canViewMedical =
+      item.type === 'sos_alert' &&
+      !item.isTest &&
+      item.sosAlertId != null &&
+      item.sosStatus !== 'resolved';
+    const canOpenChat =
+      item.sosAlertId != null &&
+      (item.type === 'sos_alert' ||
+        (item.type === 'test_drill' && item.isTest));
+    const ackKey = item.sosAlertId != null ? String(item.sosAlertId) : '';
+    const ackState = ackKey ? ackedAlertIds[ackKey] : undefined;
+    const isAcked = Boolean(ackState);
+    const isAcking = Boolean(ackKey && ackingAlertId === ackKey);
+
     const badgeColor = isEmergency
       ? '#EF4444'
-      : isGuardianRequest
+      : isAllClear || isGuardianRequest
         ? '#10B981'
-        : '#38BDF8';
+        : isWarningNotice
+          ? '#F59E0B'
+          : '#38BDF8';
     const badgeBg = isEmergency
       ? 'rgba(239, 68, 68, 0.15)'
-      : isGuardianRequest
+      : isAllClear || isGuardianRequest
         ? 'rgba(16, 185, 129, 0.15)'
-        : 'rgba(56, 189, 248, 0.15)';
-    const badgeLabel = isEmergency
-      ? 'EMERGENCY SOS'
-      : isGuardianRequest
-        ? 'GUARDIAN REQUEST'
-        : 'TEST DRILL';
+        : isWarningNotice
+          ? 'rgba(245, 158, 11, 0.15)'
+          : 'rgba(56, 189, 248, 0.15)';
+    const badgeLabel =
+      item.type === 'checkin_missed'
+        ? 'CHECK-IN MISSED'
+        : isEmergency
+          ? 'EMERGENCY SOS'
+          : item.type === 'sos_all_clear'
+            ? 'ALL CLEAR'
+            : item.type === 'sos_acked'
+              ? 'ACKNOWLEDGED'
+              : item.type === 'low_battery'
+                ? 'LOW BATTERY'
+                : item.type === 'walk_soft_notice'
+                  ? 'SOFT NOTICE'
+                  : item.type === 'walk_warning' ||
+                      item.type === 'checkin_reminder'
+                    ? 'CHECK-IN'
+                    : isGuardianRequest
+                      ? 'GUARDIAN REQUEST'
+                      : 'TEST DRILL';
 
     return (
       <TouchableOpacity
@@ -272,6 +408,27 @@ export const NotificationScreen: React.FC = () => {
                 ) : isGuardianRequest ? (
                   <Feather
                     name="user-plus"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : isAllClear ? (
+                  <Feather
+                    name="check-circle"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : item.type === 'low_battery' ? (
+                  <Feather
+                    name="battery"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : isWarningNotice ? (
+                  <Feather
+                    name="alert-triangle"
                     size={12}
                     color={badgeColor}
                     style={{ marginRight: 4 }}
@@ -506,6 +663,100 @@ export const NotificationScreen: React.FC = () => {
               </View>
             </TouchableOpacity>
           )}
+
+          {canOpenChat && item.sosAlertId != null && (
+            <TouchableOpacity
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: 'rgba(99, 102, 241, 0.14)',
+                  borderColor: 'rgba(99, 102, 241, 0.4)',
+                },
+              ]}
+              onPress={() =>
+                setChatTarget({
+                  sosId: Number(item.sosAlertId),
+                  title: `${(item.senderName || 'SOS').split(' ')[0]} · SOS Chat`,
+                })
+              }
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Feather
+                  name="message-circle"
+                  size={13}
+                  color="#818CF8"
+                  style={{ marginRight: 5 }}
+                />
+                <Text style={[styles.actionBtnText, { color: '#818CF8' }]}>
+                  Chat
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+
+          {canViewMedical && item.sosAlertId != null && (
+            <TouchableOpacity
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: 'rgba(14, 165, 233, 0.12)',
+                  borderColor: 'rgba(14, 165, 233, 0.35)',
+                },
+              ]}
+              onPress={() => handleViewMedicalCard(item.sosAlertId!)}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Feather
+                  name="activity"
+                  size={13}
+                  color="#38BDF8"
+                  style={{ marginRight: 5 }}
+                />
+                <Text style={[styles.actionBtnText, { color: '#38BDF8' }]}>
+                  Medical
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+
+          {canAck && item.sosAlertId != null && (
+            <TouchableOpacity
+              style={[
+                styles.actionBtn,
+                {
+                  backgroundColor: isAcked
+                    ? 'rgba(16, 185, 129, 0.2)'
+                    : 'rgba(239, 68, 68, 0.15)',
+                  borderColor: isAcked ? '#10B981' : '#EF4444',
+                },
+              ]}
+              disabled={isAcked || isAcking}
+              onPress={() => handleAcknowledgeAlert(item.sosAlertId!)}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Feather
+                  name={isAcked ? 'check-circle' : 'shield'}
+                  size={13}
+                  color={isAcked ? '#10B981' : '#EF4444'}
+                  style={{ marginRight: 4 }}
+                />
+                <Text
+                  style={[
+                    styles.actionBtnText,
+                    { color: isAcked ? '#10B981' : '#EF4444' },
+                  ]}
+                >
+                  {ackState === 'other'
+                    ? 'Already Claimed'
+                    : isAcked
+                      ? 'On It ✓'
+                      : isAcking
+                        ? 'Sending...'
+                        : "I'm on it"}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
         </View>
       </TouchableOpacity>
     );
@@ -599,6 +850,16 @@ export const NotificationScreen: React.FC = () => {
               </Text>
             </View>
           }
+        />
+      )}
+
+      {chatTarget && (
+        <ChatThreadModal
+          visible={Boolean(chatTarget)}
+          kind="sos"
+          refId={chatTarget.sosId}
+          title={chatTarget.title}
+          onClose={() => setChatTarget(null)}
         />
       )}
     </View>

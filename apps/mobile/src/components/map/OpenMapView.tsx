@@ -15,8 +15,20 @@ import {
 } from 'react-native';
 import WebView from 'react-native-webview';
 import { Feather } from '../common/Icon';
+import { apiClient } from '../../services/apiClient';
 
 export type MapLayerType = 'default' | 'tactical' | 'satellite' | 'street';
+
+export interface SafePlaceMarkerItem {
+  id: string | number;
+  name: string;
+  latitude: number;
+  longitude: number;
+  type?: string;
+  isVerifiedStop?: boolean;
+  phone?: string | null;
+  openingHours?: string | null;
+}
 
 export interface MapMarkerItem {
   id: string | number;
@@ -48,6 +60,7 @@ export interface OpenMapViewProps {
   onLayerChange?: (layer: MapLayerType) => void;
   markers?: MapMarkerItem[];
   clusters?: MapClusterItem[];
+  safePlaces?: SafePlaceMarkerItem[];
   polyline?: Array<{ latitude: number; longitude: number }>;
   polylineColor?: string;
   polylineDash?: boolean;
@@ -67,6 +80,7 @@ export interface OpenMapViewRef {
   cache10km: (latitude: number, longitude: number) => void;
   setMapLayer: (layer: MapLayerType) => void;
   set3DTilt: (enabled: boolean) => void;
+  setSafePlaces: (places: SafePlaceMarkerItem[]) => void;
 }
 
 const generateHtml = (
@@ -90,11 +104,22 @@ const generateHtml = (
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bgColor}; overflow: hidden; }
     #map { position: absolute; top: 0; bottom: 0; left: 0; right: 0; width: 100%; height: 100%; background: ${bgColor}; overflow: hidden; }
-    .leaflet-control-attribution { display: none !important; }
+    .leaflet-control-attribution {
+      background: rgba(7, 10, 17, 0.72) !important;
+      color: rgba(226, 232, 240, 0.9) !important;
+      font-size: 9px !important;
+      padding: 2px 6px !important;
+      border-radius: 6px 0 0 0 !important;
+    }
+    .leaflet-control-attribution a {
+      color: #93C5FD !important;
+      text-decoration: none !important;
+    }
     .leaflet-control-zoom { display: none !important; }
     
     /* Watermark-free High-Tech Dark Matrix Leaflet Tiles */
@@ -185,6 +210,8 @@ const generateHtml = (
     }
   </style>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
   <script>
     if (typeof L === 'undefined') {
       document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\\/script>');
@@ -207,13 +234,24 @@ const generateHtml = (
     var map = null;
     var tileLayer = null;
     var markersMap = {};
+    var safePlacesLayer = null;
     var polylineLayer = null;
     var currentIsDark = ${JSON.stringify(Boolean(isDark))};
     var currentLayer = ${JSON.stringify(initialLayer)};
+    var remoteLightStyleUrl = 'https://tiles.openfreemap.org/styles/positron';
+    var remoteDarkStyleUrl = 'https://tiles.openfreemap.org/styles/dark';
     var leafletInitRetries = 0;
     var MAX_LEAFLET_RETRIES = 15;
-    var lastPrefetchLat = null;
-    var lastPrefetchLng = null;
+    var baseLayerInitialized = false;
+
+    function hasWebGL() {
+      try {
+        var canvas = document.createElement('canvas');
+        return !!(window.WebGLRenderingContext && (canvas.getContext('webgl') || canvas.getContext('experimental-webgl')));
+      } catch (e) {
+        return false;
+      }
+    }
 
     function sanitizeColor(value, fallback) {
       if (typeof value !== 'string') return fallback;
@@ -229,35 +267,120 @@ const generateHtml = (
     function getTileConfig(layerType, isDark) {
       if (layerType === 'satellite') {
         return {
+          kind: 'raster',
           url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
           className: '',
           maxNativeZoom: 18,
-          bg: '#000000'
+          bg: '#000000',
+          attribution: 'Imagery © <a href="https://www.esri.com">Esri</a>'
         };
       }
       if (layerType === 'tactical') {
         return {
+          kind: 'raster',
           url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
           className: '',
           maxNativeZoom: 16,
-          bg: '#111827'
+          bg: '#111827',
+          attribution: '© <a href="https://www.esri.com">Esri</a>'
         };
       }
       if (layerType === 'street') {
         return {
-          url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+          kind: 'vector',
+          styleUrl: remoteLightStyleUrl,
+          fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
           className: '',
-          maxNativeZoom: 19,
-          bg: '#F8FAFC'
+          maxNativeZoom: 16,
+          bg: '#F8FAFC',
+          attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles · Data from OpenStreetMap'
         };
       }
-      // 'default' is Dark Matrix if isDark or crisp OSM if light mode
+      // MAP-1: Default uses OpenFreeMap vector tiles (true dark style in dark mode; zero tile.openstreetmap.org requests)
       return {
-        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-        className: isDark ? 'dark-matrix-tiles' : '',
-        maxNativeZoom: 19,
-        bg: isDark ? '#070A11' : '#F8FAFC'
+        kind: 'vector',
+        styleUrl: isDark ? remoteDarkStyleUrl : remoteLightStyleUrl,
+        fallbackUrl: isDark
+          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+          : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        className: '',
+        maxNativeZoom: 16,
+        bg: isDark ? '#070A11' : '#F8FAFC',
+        attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles · Data from OpenStreetMap'
       };
+    }
+
+    function createRasterFallback(cfg) {
+      return L.tileLayer(cfg.fallbackUrl || cfg.url, {
+        maxZoom: 19,
+        minZoom: 3,
+        maxNativeZoom: cfg.maxNativeZoom || 16,
+        className: cfg.className || '',
+        noWrap: true,
+        bounds: [[-85, -180], [85, 180]],
+        crossOrigin: true,
+        attribution: cfg.attribution
+      });
+    }
+
+    function applyEnglishLabels(mlMap) {
+      if (!mlMap || typeof mlMap.getStyle !== 'function') return;
+      var style;
+      try {
+        style = mlMap.getStyle();
+      } catch (e) {
+        return;
+      }
+      if (!style || !Array.isArray(style.layers)) return;
+      var englishExpr = [
+        'coalesce',
+        ['get', 'name:en'],
+        ['get', 'name:latin'],
+        ['get', 'name']
+      ];
+      for (var i = 0; i < style.layers.length; i++) {
+        var layer = style.layers[i];
+        if (layer && layer.type === 'symbol' && layer.layout && layer.layout['text-field']) {
+          var tf = JSON.stringify(layer.layout['text-field']);
+          // Only rewrite name-based labels (leave shields, house numbers, refs untouched)
+          if (tf.indexOf('name') !== -1) {
+            try {
+              mlMap.setLayoutProperty(layer.id, 'text-field', englishExpr);
+            } catch (e) {
+              // Ignore layers that reject dynamic text-field updates
+            }
+          }
+        }
+      }
+    }
+
+    function attachBaseLayer(cfg) {
+      if (cfg.kind === 'vector' && hasWebGL() && typeof L.maplibreGL === 'function') {
+        try {
+          var glLayer = L.maplibreGL({
+            style: cfg.styleUrl,
+            attribution: cfg.attribution,
+            interactive: false
+          });
+          glLayer.addTo(map);
+          if (typeof glLayer.getMaplibreMap === 'function') {
+            var mlMap = glLayer.getMaplibreMap();
+            if (mlMap && typeof mlMap.on === 'function') {
+              mlMap.on('styledata', function() { applyEnglishLabels(mlMap); });
+              mlMap.on('load', function() { applyEnglishLabels(mlMap); });
+              if (typeof mlMap.isStyleLoaded === 'function' && mlMap.isStyleLoaded()) {
+                applyEnglishLabels(mlMap);
+              }
+            }
+          }
+          return glLayer;
+        } catch (e) {
+          // WebGL/MapLibre failed in onAdd; fall through cleanly to Esri raster
+        }
+      }
+      var raster = createRasterFallback(cfg);
+      raster.addTo(map);
+      return raster;
     }
 
     function initMap() {
@@ -277,7 +400,7 @@ const generateHtml = (
 
       map = L.map('map', {
         zoomControl: false,
-        attributionControl: false,
+        attributionControl: true,
         center: [${initialCenter.latitude}, ${initialCenter.longitude}],
         zoom: ${initialZoom},
         minZoom: 3,
@@ -286,18 +409,13 @@ const generateHtml = (
         worldCopyJump: false,
         fadeAnimation: false
       });
+      if (map.attributionControl) {
+        map.attributionControl.setPrefix(false);
+      }
 
       var cfg = getTileConfig(currentLayer, currentIsDark);
-      tileLayer = L.tileLayer(cfg.url, {
-        maxZoom: 19,
-        minZoom: 3,
-        maxNativeZoom: cfg.maxNativeZoom,
-        className: cfg.className,
-        noWrap: true,
-        bounds: [[-85, -180], [85, 180]],
-        subdomains: ['a', 'b', 'c', 'd'],
-        crossOrigin: true
-      }).addTo(map);
+      tileLayer = attachBaseLayer(cfg);
+      baseLayerInitialized = true;
 
       // Force Leaflet to re-measure viewport dimensions after WebView container layout settles
       function ensureMapSized() {
@@ -413,72 +531,23 @@ const generateHtml = (
       }
     }
 
-    // Pre-cache surrounding tiles centered around user into WebView disk cache (~once per 2km move)
-    window.cacheSurrounding10km = function(lat, lng) {
-      try {
-        if (!isValidCoord(lat, lng)) return;
-        if (
-          lastPrefetchLat !== null &&
-          lastPrefetchLng !== null &&
-          Math.abs(lat - lastPrefetchLat) < 0.018 &&
-          Math.abs(lng - lastPrefetchLng) < 0.018
-        ) {
-          return;
-        }
-        lastPrefetchLat = lat;
-        lastPrefetchLng = lng;
+    // MAP-1: Tile prefetching to tile.openstreetmap.org removed for tile-policy compliance.
+    // Offline map packs will be delivered via PMTiles (MAP-2).
+    window.cacheSurrounding10km = function() {};
 
-        var z = 15;
-        var n = Math.pow(2, z);
-        var centerX = Math.floor((lng + 180) / 360 * n);
-        var latRad = lat * Math.PI / 180;
-        var centerY = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
-
-        var cfg = getTileConfig(currentLayer, currentIsDark);
-        var count = 0;
-        var radius = 2; // 5x5 grid centered on user
-        for (var dx = -radius; dx <= radius; dx++) {
-          for (var dy = -radius; dy <= radius; dy++) {
-            var x = centerX + dx;
-            var y = centerY + dy;
-            if (x < 0 || y < 0 || x >= n || y >= n) continue;
-            var tileUrl = cfg.url
-              .replace('{z}', String(z))
-              .replace('{x}', String(x))
-              .replace('{y}', String(y))
-              .replace('{s}', 'a');
-            var preloader = new Image();
-            preloader.crossOrigin = 'anonymous';
-            preloader.src = tileUrl;
-            count++;
-          }
-        }
-        if (window.ReactNativeWebView) {
-          window.ReactNativeWebView.postMessage(JSON.stringify({
-            type: 'offlineCacheComplete',
-            tileCount: count
-          }));
-        }
-      } catch(e) {}
-    };
-
-    window.setMapLayer = function(layerType) {
+    window.setMapLayer = function(layerType, forceRefresh) {
       if (!map) return;
+      if (!forceRefresh && baseLayerInitialized && tileLayer && layerType === currentLayer) {
+        return;
+      }
       currentLayer = layerType;
       var cfg = getTileConfig(layerType, currentIsDark);
       if (tileLayer) {
-        map.removeLayer(tileLayer);
+        try { map.removeLayer(tileLayer); } catch (e) {}
+        tileLayer = null;
       }
-      tileLayer = L.tileLayer(cfg.url, {
-        maxZoom: 19,
-        minZoom: 3,
-        maxNativeZoom: cfg.maxNativeZoom,
-        className: cfg.className,
-        noWrap: true,
-        bounds: [[-85, -180], [85, 180]],
-        subdomains: ['a', 'b', 'c', 'd'],
-        crossOrigin: true
-      }).addTo(map);
+      tileLayer = attachBaseLayer(cfg);
+      baseLayerInitialized = true;
 
       document.body.style.background = cfg.bg;
       var mapEl = document.getElementById('map');
@@ -492,8 +561,49 @@ const generateHtml = (
     window.updateMapTheme = function(isDark) {
       currentIsDark = isDark;
       if (currentLayer === 'default') {
-        window.setMapLayer('default');
+        window.setMapLayer('default', true);
       }
+    };
+
+    window.setRemoteStyleUrls = function(lightUrl, darkUrl) {
+      if (typeof lightUrl === 'string' && lightUrl.indexOf('https://') === 0) {
+        remoteLightStyleUrl = lightUrl;
+      }
+      if (typeof darkUrl === 'string' && darkUrl.indexOf('https://') === 0) {
+        remoteDarkStyleUrl = darkUrl;
+      }
+      if (map && (currentLayer === 'default' || currentLayer === 'street')) {
+        window.setMapLayer(currentLayer, true);
+      }
+    };
+
+    window.setSafePlaces = function(placesList) {
+      if (!map) return;
+      if (safePlacesLayer) {
+        try { map.removeLayer(safePlacesLayer); } catch (e) {}
+        safePlacesLayer = null;
+      }
+      if (!Array.isArray(placesList) || placesList.length === 0) return;
+      safePlacesLayer = L.layerGroup();
+      placesList.forEach(function(p) {
+        if (!p || !isValidCoord(Number(p.latitude), Number(p.longitude))) return;
+        var lat = Number(p.latitude);
+        var lng = Number(p.longitude);
+        var verified = Boolean(p.isVerifiedStop);
+        var bg = verified ? '#10B981' : '#0EA5E9';
+        var label = verified ? '✓' : (p.type === 'police' ? 'P' : (p.type === 'hospital' || p.type === 'clinic' ? '+' : 'S'));
+        var icon = L.divIcon({
+          className: 'custom-div-icon',
+          html: '<div style="width:24px;height:24px;border-radius:12px;background:' + bg + ';border:2px solid #FFFFFF;color:#FFFFFF;font-size:11px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.45);">' + label + '</div>',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12]
+        });
+        var safeName = String(p.name || 'Safe Place').replace(/[<>&]/g, '');
+        var m = L.marker([lat, lng], { icon: icon });
+        m.bindTooltip(safeName + (verified ? ' (Verified Safe Stop)' : ''), { direction: 'top' });
+        safePlacesLayer.addLayer(m);
+      });
+      safePlacesLayer.addTo(map);
     };
 
     window.invalidateMapSize = function() {
@@ -688,6 +798,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
       onLayerChange,
       markers = [],
       clusters = [],
+      safePlaces = [],
       polyline,
       polylineColor = '#4F46E5',
       polylineDash = false,
@@ -706,6 +817,40 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
     const [activeLayer, setActiveLayer] = useState<MapLayerType>(mapLayer);
     const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
     const [webViewKey, setWebViewKey] = useState(0);
+    const remoteStyleRef = useRef<{ light?: string; dark?: string } | null>(
+      null,
+    );
+
+    // MAP-1: Best-effort fetch of remote map style URLs from /api/geo/config
+    useEffect(() => {
+      let cancelled = false;
+      apiClient
+        .get<{
+          success: boolean;
+          styleUrl?: string;
+          darkStyleUrl?: string;
+        }>('/geo/config', { timeout: 6000 })
+        .then(res => {
+          if (cancelled) return;
+          const light = res.data?.styleUrl;
+          const dark = res.data?.darkStyleUrl;
+          if (
+            (typeof light === 'string' && light.startsWith('https://')) ||
+            (typeof dark === 'string' && dark.startsWith('https://'))
+          ) {
+            remoteStyleRef.current = { light, dark };
+            webViewRef.current?.injectJavaScript(
+              `if (window.setRemoteStyleUrls) { window.setRemoteStyleUrls(${JSON.stringify(light || '')}, ${JSON.stringify(dark || '')}); }; true;`,
+            );
+          }
+        })
+        .catch(() => {
+          // Keep OpenFreeMap defaults silently
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, []);
 
     useImperativeHandle(ref, () => ({
       recenter: (latitude: number, longitude: number, newZoom?: number) => {
@@ -731,6 +876,10 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
       },
       set3DTilt: (enabled: boolean) => {
         const script = `if (window.set3DTilt) { window.set3DTilt(${JSON.stringify(Boolean(enabled))}); }; true;`;
+        webViewRef.current?.injectJavaScript(script);
+      },
+      setSafePlaces: (places: SafePlaceMarkerItem[]) => {
+        const script = `if (window.setSafePlaces) { window.setSafePlaces(${JSON.stringify(places || [])}); }; true;`;
         webViewRef.current?.injectJavaScript(script);
       },
     }));
@@ -762,6 +911,13 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
       const script = `if (window.renderClusters) { window.renderClusters(${JSON.stringify(clusters || [])}); }; true;`;
       webViewRef.current?.injectJavaScript(script);
     }, [clusters, isMapLoaded]);
+
+    // Send safe places / verified safe stops overlay update
+    useEffect(() => {
+      if (!isMapLoaded) return;
+      const script = `if (window.setSafePlaces) { window.setSafePlaces(${JSON.stringify(safePlaces || [])}); }; true;`;
+      webViewRef.current?.injectJavaScript(script);
+    }, [safePlaces, isMapLoaded]);
 
     // Send polyline update whenever polyline changes
     useEffect(() => {
@@ -826,6 +982,8 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
             if (window.recenterMap) { window.recenterMap(${JSON.stringify(c.latitude)}, ${JSON.stringify(c.longitude)}, ${JSON.stringify(zoom)}); }
             if (window.renderMarkers) { window.renderMarkers(${JSON.stringify(markers)}); }
             if (window.renderClusters) { window.renderClusters(${JSON.stringify(clusters || [])}); }
+            if (window.setSafePlaces) { window.setSafePlaces(${JSON.stringify(safePlaces || [])}); }
+            if (window.setRemoteStyleUrls && ${JSON.stringify(Boolean(remoteStyleRef.current))}) { window.setRemoteStyleUrls(${JSON.stringify(remoteStyleRef.current?.light || '')}, ${JSON.stringify(remoteStyleRef.current?.dark || '')}); }
             if (window.renderPolyline) { window.renderPolyline(${JSON.stringify(polyline || [])}, ${JSON.stringify(polylineColor)}, ${JSON.stringify(Boolean(polylineDash))}, ${JSON.stringify(Boolean(showCorridorHalo))}, ${JSON.stringify(corridorHaloColor)}); }
             if (window.set3DTilt) { window.set3DTilt(${JSON.stringify(Boolean(tilt3D))}); }
             if (window.setMapLayer) { window.setMapLayer(${JSON.stringify(activeLayer)}); }

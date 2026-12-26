@@ -14,6 +14,7 @@ export interface CreateAlertData {
   audioUrl?: string | null;
   isTest?: boolean;
   source?: string | null;
+  escalationReason?: string | null;
 }
 
 export class SosRepository {
@@ -21,12 +22,12 @@ export class SosRepository {
     const result = await db.query(
       `INSERT INTO sos_alerts (
          user_id, journey_id, latitude, longitude,
-         location, accuracy, battery_percentage, audio_url, is_test, source, status
+         location, accuracy, battery_percentage, audio_url, is_test, source, escalation_reason, status
        )
        VALUES (
          $1, $2, $3, $4,
          ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-         $5, $6, $7, $8, COALESCE($9, 'user'), 'dispatched'
+         $5, $6, $7, $8, COALESCE($9, 'user'), $10, 'dispatched'
        )
        RETURNING *;`,
       [
@@ -39,6 +40,7 @@ export class SosRepository {
         data.audioUrl ?? null,
         Boolean(data.isTest),
         data.source ?? "user",
+        data.escalationReason ?? null,
       ],
     );
     return result.rows[0];
@@ -48,7 +50,10 @@ export class SosRepository {
     userId: string | number,
   ): Promise<TrustedContactRow[]> {
     const result = await db.query(
-      `SELECT * FROM trusted_contacts WHERE user_id = $1 ORDER BY created_at DESC;`,
+      `SELECT * FROM trusted_contacts
+       WHERE user_id = $1
+         AND status <> 'revoked'
+       ORDER BY priority_tier ASC, created_at DESC;`,
       [userId],
     );
     return result.rows;
@@ -58,7 +63,7 @@ export class SosRepository {
     guardianUserId: string | number,
   ): Promise<any[]> {
     const result = await db.query(
-      `SELECT tc.id, tc.user_id as ward_user_id, tc.relationship, tc.created_at, tc.status,
+      `SELECT tc.id, tc.user_id as ward_user_id, tc.relationship, tc.priority_tier, tc.created_at, tc.status,
               u.name as ward_name, u.email as ward_email, u.phone as ward_phone
        FROM trusted_contacts tc
        JOIN users u ON tc.user_id = u.id
@@ -73,7 +78,7 @@ export class SosRepository {
     guardianUserId: string | number,
   ): Promise<any[]> {
     const result = await db.query(
-      `SELECT tc.id, tc.user_id as ward_user_id, tc.relationship, tc.created_at, tc.status,
+      `SELECT tc.id, tc.user_id as ward_user_id, tc.relationship, tc.priority_tier, tc.accepted_at, tc.created_at, tc.status,
               u.name as ward_name, u.email as ward_email, u.phone as ward_phone
        FROM trusted_contacts tc
        JOIN users u ON tc.user_id = u.id
@@ -90,14 +95,40 @@ export class SosRepository {
     action: "accept" | "decline",
   ): Promise<TrustedContactRow | null> {
     const status = action === "accept" ? "accepted" : "declined";
-    const result = await db.query(
-      `UPDATE trusted_contacts
-       SET status = $1
-       WHERE id = $2 AND guardian_user_id = $3
-       RETURNING *;`,
-      [status, contactId, guardianUserId],
-    );
+    const result =
+      action === "accept"
+        ? await db.query(
+            `UPDATE trusted_contacts
+             SET status = 'accepted',
+                 accepted_at = NOW(),
+                 revoked_at = NULL
+             WHERE id = $1
+               AND guardian_user_id = $2
+               AND status = 'pending'
+             RETURNING *;`,
+            [contactId, guardianUserId],
+          )
+        : await db.query(
+            `UPDATE trusted_contacts
+             SET status = 'declined',
+                 revoked_at = NOW()
+             WHERE id = $1
+               AND guardian_user_id = $2
+               AND status IN ('pending', 'accepted')
+             RETURNING *;`,
+            [contactId, guardianUserId],
+          );
     const updated = result.rows[0] || null;
+    if (updated) {
+      await db
+        .query(
+          `UPDATE guardian_invites
+           SET used_at = NOW()
+           WHERE contact_id = $1 AND used_at IS NULL;`,
+          [contactId],
+        )
+        .catch(() => {});
+    }
     if (updated && status === "declined") {
       await db.query(
         `UPDATE journeys
@@ -118,38 +149,60 @@ export class SosRepository {
       phone: string;
       email?: string;
       relationship?: string;
+      priorityTier?: 1 | 2 | 3;
     },
   ): Promise<TrustedContactRow> {
-    const targetEmail = data.email?.trim().toLowerCase();
+    const targetEmail = data.email?.trim().toLowerCase() || null;
     const targetPhone = data.phone.trim();
+    const priorityTier: 1 | 2 | 3 =
+      data.priorityTier === 2 ? 2 : data.priorityTier === 3 ? 3 : 1;
     let guardianUser: any = null;
 
+    // ACC-5: Only match accounts with VERIFIED email addresses to prevent alert interception!
     if (targetEmail) {
       guardianUser = await this.findUserByEmail(targetEmail);
-    }
-    if (!guardianUser && targetPhone) {
+    } else if (targetPhone) {
       guardianUser = await this.findUserByPhone(targetPhone);
+    }
+
+    // Never self-link as own guardian
+    if (guardianUser && String(guardianUser.id) === String(userId)) {
+      guardianUser = null;
+    }
+
+    // Respect guardian "I don't know this person" blocks
+    if (guardianUser) {
+      const blockedRes = await db.query(
+        `SELECT 1 FROM guardian_blocks
+         WHERE guardian_user_id = $1 AND blocked_user_id = $2
+         LIMIT 1;`,
+        [guardianUser.id, userId],
+      );
+      if (blockedRes.rows.length > 0) {
+        guardianUser = null;
+      }
     }
 
     const status = "pending";
     const guardianUserId = guardianUser ? guardianUser.id : null;
 
     const result = await db.query(
-      `INSERT INTO trusted_contacts (user_id, name, phone, email, relationship, status, guardian_user_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO trusted_contacts (user_id, name, phone, email, relationship, status, guardian_user_id, priority_tier)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *;`,
       [
         userId,
         data.name.trim(),
         targetPhone,
-        targetEmail || null,
+        targetEmail,
         data.relationship || null,
         status,
         guardianUserId,
+        priorityTier,
       ],
     );
 
-    // If guardianUser is on Safora, notify them immediately
+    // If verified guardianUser is on Safora, notify them immediately
     if (guardianUser) {
       const sender = await UserRepository.findById(userId);
       const senderName = sender?.name || "A family member";
@@ -160,7 +213,7 @@ export class SosRepository {
         senderPhone: sender?.phone,
         type: "guardian_request" as any,
         title: "Safety Guardian Request",
-        body: `${senderName} added you as their trusted Safety Guardian for Safe Walk escorts.`,
+        body: `${senderName} added you as their trusted Safety Guardian. You will receive live location during Safe Walks they start, and SOS alerts.`,
       }).catch(() => {});
     }
 
@@ -171,11 +224,25 @@ export class SosRepository {
     userId: string | number,
     contactId: string | number,
   ): Promise<boolean> {
+    // ACC-5: Soft-revoke so removed guardians are immediately excluded from fan-out while keeping audit trail
     const result = await db.query(
-      `DELETE FROM trusted_contacts WHERE id = $1 AND user_id = $2 RETURNING id, guardian_user_id;`,
+      `UPDATE trusted_contacts
+       SET status = 'revoked',
+           revoked_at = NOW()
+       WHERE id = $1 AND user_id = $2 AND status <> 'revoked'
+       RETURNING id, guardian_user_id;`,
       [contactId, userId],
     );
     if (result.rows.length === 0) return false;
+
+    await db
+      .query(
+        `UPDATE guardian_invites
+         SET used_at = NOW()
+         WHERE contact_id = $1 AND used_at IS NULL;`,
+        [contactId],
+      )
+      .catch(() => {});
 
     const deletedGuardianId = result.rows[0].guardian_user_id;
     if (deletedGuardianId != null) {
@@ -200,10 +267,11 @@ export class SosRepository {
       phone: string;
       email?: string;
       relationship?: string;
+      priorityTier?: 1 | 2 | 3;
     },
   ): Promise<TrustedContactRow | null> {
     const existingRes = await db.query(
-      `SELECT * FROM trusted_contacts WHERE id = $1 AND user_id = $2 LIMIT 1;`,
+      `SELECT * FROM trusted_contacts WHERE id = $1 AND user_id = $2 AND status <> 'revoked' LIMIT 1;`,
       [contactId, userId],
     );
     const existing = existingRes.rows[0];
@@ -211,6 +279,14 @@ export class SosRepository {
 
     const targetEmail = data.email?.trim().toLowerCase() || null;
     const targetPhone = data.phone.trim();
+    const priorityTier: 1 | 2 | 3 =
+      data.priorityTier === 2
+        ? 2
+        : data.priorityTier === 3
+          ? 3
+          : data.priorityTier === 1
+            ? 1
+            : (existing.priority_tier as 1 | 2 | 3) || 1;
     const emailChanged = (existing.email || null) !== targetEmail;
     const phoneChanged = existing.phone !== targetPhone;
     const oldGuardianId = existing.guardian_user_id;
@@ -223,9 +299,22 @@ export class SosRepository {
       let guardianUser: any = null;
       if (targetEmail) {
         guardianUser = await this.findUserByEmail(targetEmail);
-      }
-      if (!guardianUser && targetPhone) {
+      } else if (targetPhone) {
         guardianUser = await this.findUserByPhone(targetPhone);
+      }
+      if (guardianUser && String(guardianUser.id) === String(userId)) {
+        guardianUser = null;
+      }
+      if (guardianUser) {
+        const blockedRes = await db.query(
+          `SELECT 1 FROM guardian_blocks
+           WHERE guardian_user_id = $1 AND blocked_user_id = $2
+           LIMIT 1;`,
+          [guardianUser.id, userId],
+        );
+        if (blockedRes.rows.length > 0) {
+          guardianUser = null;
+        }
       }
       const resolvedId = guardianUser ? guardianUser.id : null;
       if (String(resolvedId ?? "") !== String(oldGuardianId ?? "")) {
@@ -237,8 +326,9 @@ export class SosRepository {
 
     const result = await db.query(
       `UPDATE trusted_contacts
-       SET name = $1, phone = $2, email = $3, relationship = $4, guardian_user_id = $5, status = $6
-       WHERE id = $7 AND user_id = $8
+       SET name = $1, phone = $2, email = $3, relationship = $4, guardian_user_id = $5, status = $6, priority_tier = $7,
+           accepted_at = CASE WHEN $6::text = 'accepted' THEN accepted_at ELSE NULL END
+       WHERE id = $8 AND user_id = $9
        RETURNING *;`,
       [
         data.name.trim(),
@@ -247,12 +337,24 @@ export class SosRepository {
         data.relationship || null,
         guardianUserId,
         status,
+        priorityTier,
         contactId,
         userId,
       ],
     );
     const updatedRow = result.rows[0] || null;
     if (!updatedRow) return null;
+
+    if (emailChanged || phoneChanged) {
+      await db
+        .query(
+          `UPDATE guardian_invites
+           SET used_at = NOW()
+           WHERE contact_id = $1 AND used_at IS NULL;`,
+          [contactId],
+        )
+        .catch(() => {});
+    }
 
     if (String(guardianUserId ?? "") !== String(oldGuardianId ?? "")) {
       if (oldGuardianId != null) {
@@ -275,7 +377,7 @@ export class SosRepository {
           senderPhone: sender?.phone,
           type: "guardian_request" as any,
           title: "Safety Guardian Request",
-          body: `${senderName} added you as their trusted Safety Guardian for Safe Walk escorts.`,
+          body: `${senderName} added you as their trusted Safety Guardian. You will receive live location during Safe Walks they start, and SOS alerts.`,
         }).catch(() => {});
       }
     }
@@ -284,8 +386,13 @@ export class SosRepository {
   }
 
   static async findUserByEmail(email: string): Promise<any | null> {
+    // ACC-5: Only verified-email accounts can be matched as guardians
     const result = await db.query(
-      `SELECT id, name, email, phone, fcm_token FROM users WHERE LOWER(email) = LOWER($1);`,
+      `SELECT id, name, email, phone, fcm_token, email_verified_at
+       FROM users
+       WHERE LOWER(email) = LOWER($1)
+         AND is_active IS NOT FALSE
+         AND email_verified_at IS NOT NULL;`,
       [email.trim()],
     );
     return result.rows[0] || null;
@@ -295,11 +402,13 @@ export class SosRepository {
     const digitsOnly = phone.replace(/[^0-9]/g, "");
     if (!digitsOnly || digitsOnly.length < 7) return null;
 
-    // 1. Prefer exact normalized digits match (preserves country code / E.164)
+    // 1. Prefer exact normalized digits match (verified email required for ACC-5)
     const exactResult = await db.query(
-      `SELECT id, name, email, phone, fcm_token
+      `SELECT id, name, email, phone, fcm_token, email_verified_at
        FROM users
        WHERE phone IS NOT NULL
+         AND is_active IS NOT FALSE
+         AND email_verified_at IS NOT NULL
          AND REGEXP_REPLACE(phone, '[^0-9]', '', 'g') = $1
        LIMIT 2;`,
       [digitsOnly],
@@ -310,9 +419,11 @@ export class SosRepository {
     // 2. Fallback to last-10 match ONLY when caller supplied a local 10-digit number (no country code)
     if (digitsOnly.length === 10) {
       const fallbackResult = await db.query(
-        `SELECT id, name, email, phone, fcm_token
+        `SELECT id, name, email, phone, fcm_token, email_verified_at
          FROM users
          WHERE phone IS NOT NULL
+           AND is_active IS NOT FALSE
+           AND email_verified_at IS NOT NULL
            AND RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = $1
          LIMIT 2;`,
         [digitsOnly],
@@ -381,7 +492,12 @@ export class SosRepository {
     offset = 0,
   ): Promise<NotificationRow[]> {
     const result = await db.query(
-      `SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3;`,
+      `SELECT n.*, sa.status AS sos_status
+       FROM notifications n
+       LEFT JOIN sos_alerts sa ON sa.id = n.sos_alert_id
+       WHERE n.user_id = $1
+       ORDER BY n.created_at DESC
+       LIMIT $2 OFFSET $3;`,
       [userId, limit, offset],
     );
     return result.rows;
@@ -443,12 +559,25 @@ export class SosRepository {
     }
   }
 
-  static async countAllAlerts(status?: string): Promise<number> {
-    const query = status
-      ? "SELECT COUNT(*) FROM sos_alerts WHERE status = $1;"
-      : "SELECT COUNT(*) FROM sos_alerts;";
-    const params = status ? [status] : [];
-    const result = await db.query(query, params);
+  static async countAllAlerts(
+    status?: string,
+    includeTests = false,
+  ): Promise<number> {
+    const conditions: string[] = [];
+    const params: any[] = [];
+    if (!includeTests) {
+      conditions.push("is_test = FALSE");
+    }
+    if (status) {
+      params.push(status);
+      conditions.push(`status = $${params.length}`);
+    }
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const result = await db.query(
+      `SELECT COUNT(*) FROM sos_alerts ${whereClause};`,
+      params,
+    );
     return parseInt(result.rows[0]?.count || "0", 10);
   }
 
@@ -456,6 +585,7 @@ export class SosRepository {
     limit = 100,
     offset = 0,
     status?: string,
+    includeTests = false,
   ): Promise<
     Array<
       SosAlertRow & {
@@ -465,8 +595,18 @@ export class SosRepository {
       }
     >
   > {
-    const query = status
-      ? `SELECT 
+    const conditions: string[] = [];
+    const params: any[] = [limit, offset];
+    if (!includeTests) {
+      conditions.push("s.is_test = FALSE");
+    }
+    if (status) {
+      params.push(status);
+      conditions.push(`s.status = $${params.length}`);
+    }
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const query = `SELECT 
            s.id,
            s.user_id,
            u.name AS user_name,
@@ -481,33 +621,17 @@ export class SosRepository {
            s.audio_url,
            s.is_test,
            s.source,
+           s.escalation_reason,
+           s.resolved_at,
+           s.assigned_responder_name,
+           s.assigned_responder_phone,
+           s.is_false_alarm,
            s.created_at
          FROM sos_alerts s
          LEFT JOIN users u ON s.user_id = u.id
-         WHERE s.status = $2
-         ORDER BY s.created_at DESC
-         LIMIT $1 OFFSET $3;`
-      : `SELECT 
-           s.id,
-           s.user_id,
-           u.name AS user_name,
-           u.phone AS user_phone,
-           u.email AS user_email,
-           s.journey_id,
-           s.latitude,
-           s.longitude,
-           s.accuracy,
-           s.battery_percentage,
-           s.status,
-           s.audio_url,
-           s.is_test,
-           s.source,
-           s.created_at
-         FROM sos_alerts s
-         LEFT JOIN users u ON s.user_id = u.id
+         ${whereClause}
          ORDER BY s.created_at DESC
          LIMIT $1 OFFSET $2;`;
-    const params: any[] = status ? [limit, status, offset] : [limit, offset];
     const result = await db.query(query, params);
     return result.rows;
   }
@@ -515,7 +639,18 @@ export class SosRepository {
   static async updateAlertStatus(
     alertId: string | number,
     status: string,
+    expectedCurrentStatus?: string,
   ): Promise<SosAlertRow | null> {
+    if (expectedCurrentStatus) {
+      const result = await db.query(
+        `UPDATE sos_alerts
+         SET status = $1
+         WHERE id = $2 AND status = $3
+         RETURNING *;`,
+        [status, alertId, expectedCurrentStatus],
+      );
+      return result.rows[0] || null;
+    }
     const result = await db.query(
       `UPDATE sos_alerts
        SET status = $1
@@ -557,10 +692,53 @@ export class SosRepository {
        JOIN users u ON u.id = tc.guardian_user_id
        WHERE tc.user_id = $1
          AND tc.status = 'accepted'
-         AND tc.guardian_user_id IS NOT NULL;`,
+         AND tc.guardian_user_id IS NOT NULL
+         AND u.is_active IS NOT FALSE
+         AND u.email_verified_at IS NOT NULL;`,
       [userId],
     );
     return result.rows;
+  }
+
+  static async findAcceptedGuardiansWithTier(
+    userId: string | number,
+  ): Promise<
+    Array<{
+      id: number;
+      contact_id: number;
+      priority_tier: 1 | 2 | 3;
+      fcm_token: string | null;
+      name: string;
+    }>
+  > {
+    const result = await db.query(
+      `SELECT tc.id AS contact_id,
+              u.id,
+              COALESCE(tc.priority_tier, 1) AS priority_tier,
+              u.fcm_token,
+              COALESCE(tc.name, u.name) AS name
+       FROM trusted_contacts tc
+       JOIN users u ON u.id = tc.guardian_user_id
+       WHERE tc.user_id = $1
+         AND tc.status = 'accepted'
+         AND tc.guardian_user_id IS NOT NULL
+         AND u.is_active IS NOT FALSE
+         AND u.email_verified_at IS NOT NULL
+       ORDER BY COALESCE(tc.priority_tier, 1) ASC, tc.id ASC;`,
+      [userId],
+    );
+    return result.rows.map((r: any) => ({
+      id: Number(r.id),
+      contact_id: Number(r.contact_id),
+      priority_tier:
+        Number(r.priority_tier) === 2
+          ? 2
+          : Number(r.priority_tier) === 3
+            ? 3
+            : 1,
+      fcm_token: r.fcm_token || null,
+      name: r.name || "Guardian",
+    }));
   }
 
   static async findGuardianUserIds(
@@ -569,9 +747,12 @@ export class SosRepository {
     const result = await db.query(
       `SELECT DISTINCT tc.guardian_user_id AS id
        FROM trusted_contacts tc
+       JOIN users u ON u.id = tc.guardian_user_id
        WHERE tc.user_id = $1
          AND tc.status = 'accepted'
-         AND tc.guardian_user_id IS NOT NULL;`,
+         AND tc.guardian_user_id IS NOT NULL
+         AND u.is_active IS NOT FALSE
+         AND u.email_verified_at IS NOT NULL;`,
       [userId],
     );
     return result.rows.map((r: any) => r.id);

@@ -1,10 +1,11 @@
-import { describe, it, expect, jest } from "@jest/globals";
+import { describe, it, expect, jest, beforeEach, afterEach } from "@jest/globals";
 import {
   JourneyService,
   distanceToSegmentMeters,
 } from "../services/journeyService";
 import { JourneyRepository } from "../repositories/journeyRepository";
 import { UserRepository } from "../repositories/userRepository";
+import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
 
 describe("Journey Corridor Deviation & Ownership Authorization", () => {
@@ -88,6 +89,14 @@ describe("Journey Corridor Deviation & Ownership Authorization", () => {
   });
 
   describe("Journey Ownership Guards", () => {
+    beforeEach(() => {
+      jest.spyOn(db, "query").mockResolvedValue({ rows: [], rowCount: 0 } as any);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     it("should reject completion attempt when user does not own the journey", async () => {
       jest.spyOn(JourneyRepository, "findById").mockResolvedValueOnce({
         id: 101,

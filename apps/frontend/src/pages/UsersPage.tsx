@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { userService, UserStats } from '../services/userService';
+import { abuseFlagService } from '../services/abuseFlagService';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole } from '@safora/shared-types';
 import { StatCard } from '../components/common/StatCard';
@@ -7,6 +8,7 @@ import { UserTable } from '../components/users/UserTable';
 import { UserDetailsModal } from '../components/users/UserDetailsModal';
 import { UserRoleModal } from '../components/users/UserRoleModal';
 import { CreateUserModal } from '../components/users/CreateUserModal';
+import { FlagUserModal } from '../components/users/FlagUserModal';
 import {
   Users,
   ShieldAlert,
@@ -15,12 +17,14 @@ import {
   Search,
   RefreshCw,
   CheckCircle2,
+  AlertCircle,
   UserPlus,
 } from 'lucide-react';
 
 export const UsersPage: React.FC = () => {
   const { user: currentUser } = useAuth();
   const isAdmin = currentUser?.role === 'admin';
+  const canFlagUsers = currentUser?.role === 'admin' || currentUser?.role === 'moderator';
 
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<UserStats | null>(null);
@@ -41,7 +45,9 @@ export const UsersPage: React.FC = () => {
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [roleModalUser, setRoleModalUser] = useState<User | null>(null);
   const [newSelectedRole, setNewSelectedRole] = useState<UserRole>('user');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [flagModalUser, setFlagModalUser] = useState<User | null>(null);
+  const [flagSubmitting, setFlagSubmitting] = useState(false);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Create User state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -56,11 +62,11 @@ export const UsersPage: React.FC = () => {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToast({ type, message: msg });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
-      setToastMessage(null);
+      setToast(null);
       toastTimerRef.current = null;
     }, 4000);
   };
@@ -84,11 +90,11 @@ export const UsersPage: React.FC = () => {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!createForm.name || !createForm.email || !createForm.password) {
-      showToast('Name, Email, and Password are required');
+      showToast('Name, Email, and Password are required', 'error');
       return;
     }
     if (createForm.password.length < 8) {
-      showToast('Password must be at least 8 characters');
+      showToast('Password must be at least 8 characters', 'error');
       return;
     }
     setCreateLoading(true);
@@ -105,7 +111,7 @@ export const UsersPage: React.FC = () => {
         loadData();
         showToast(err.message);
       } else {
-        showToast(err.response?.data?.message || err.message || 'Failed to create user');
+        showToast(err.response?.data?.message || err.message || 'Failed to create user', 'error');
       }
     } finally {
       setCreateLoading(false);
@@ -170,7 +176,7 @@ export const UsersPage: React.FC = () => {
       setRoleModalUser(null);
       userService.getUserStats().then(setStats).catch(() => {});
     } catch (err: any) {
-      showToast(err.response?.data?.message || 'Failed to update user role');
+      showToast(err.response?.data?.message || 'Failed to update user role', 'error');
     } finally {
       setActionLoadingId(null);
     }
@@ -187,9 +193,34 @@ export const UsersPage: React.FC = () => {
       );
       showToast(`Account ${nextStatus ? 'reactivated' : 'suspended'} successfully`);
     } catch (err: any) {
-      showToast(err.response?.data?.message || 'Failed to update account status');
+      showToast(err.response?.data?.message || 'Failed to update account status', 'error');
     } finally {
       setActionLoadingId(null);
+    }
+  };
+
+  const handleFlagUser = async (payload: {
+    flaggedUserId: string | number;
+    reason: string;
+    evidenceReportIds?: Array<string | number>;
+  }) => {
+    setFlagSubmitting(true);
+    try {
+      await abuseFlagService.createAbuseFlag(payload);
+      window.dispatchEvent(new CustomEvent('safora:abuse-flags-updated'));
+      showToast(
+        'Flag submitted for administrator review. No account was suspended automatically.',
+        'success'
+      );
+      setFlagModalUser(null);
+    } catch (err: any) {
+      showToast(
+        err?.response?.data?.message || err?.message || 'Failed to submit abuse flag',
+        'error'
+      );
+      throw err;
+    } finally {
+      setFlagSubmitting(false);
     }
   };
 
@@ -207,10 +238,20 @@ export const UsersPage: React.FC = () => {
   return (
     <div className="p-6 space-y-6">
       {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed top-20 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-indigo-950/90 border border-indigo-500/50 text-indigo-200 text-xs font-mono shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-top-4">
-          <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
-          <span>{toastMessage}</span>
+      {toast && (
+        <div
+          className={`fixed top-20 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border text-xs font-mono shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-top-4 ${
+            toast.type === 'error'
+              ? 'bg-red-950/90 border-red-500/50 text-red-200'
+              : 'bg-indigo-950/90 border-indigo-500/50 text-indigo-200'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
@@ -356,12 +397,15 @@ export const UsersPage: React.FC = () => {
         isLoading={isLoading}
         actionLoadingId={actionLoadingId}
         canManageUsers={isAdmin}
+        canFlagUsers={canFlagUsers}
+        currentUserId={currentUser?.id}
         onViewUser={(user) => setSelectedUser(user)}
         onOpenRoleModal={(user) => {
           setRoleModalUser(user);
           setNewSelectedRole(user.role || 'user');
         }}
         onToggleStatus={handleToggleStatus}
+        onFlagUser={(user) => setFlagModalUser(user)}
         getRoleBadgeVariant={getRoleBadgeVariant}
         currentPage={currentPage}
         totalPages={totalPages}
@@ -389,6 +433,14 @@ export const UsersPage: React.FC = () => {
         onSelectRole={setNewSelectedRole}
         onSaveRole={handleUpdateRole}
         isLoading={Boolean(roleModalUser && actionLoadingId === roleModalUser.id)}
+      />
+
+      {/* Abuse Flag Modal (Moderators & Admins) */}
+      <FlagUserModal
+        user={flagModalUser}
+        onClose={() => setFlagModalUser(null)}
+        onSubmit={handleFlagUser}
+        isSubmitting={flagSubmitting}
       />
 
       {/* Add New Citizen / Staff Modal */}

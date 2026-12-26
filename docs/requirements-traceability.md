@@ -2,54 +2,42 @@
 
 | | |
 |---|---|
-| **Version** | V1 |
-| **Purpose** | Show for every requirement group where it is implemented and how it is verified |
-| **Requirements** | [`v1/srs.md`](v1/srs.md) |
-| **Tests** | Automated suites listed in [`v1/testing-and-submission.md`](v1/testing-and-submission.md); field sections 0–17 of the [checklist](v1_manual_testing_checklist.md) |
+| **Version** | V2 (`2.0.0`, Phases 0–8 complete) |
+| **Purpose** | Map each requirement group to its live implementation and verification |
+| **Specs** | [`v2/README.md`](v2/README.md), [`v1/srs.md`](v1/srs.md) (frozen baseline) |
+| **OpenAPI** | [`apps/backend/src/docs/openapi.yaml`](../apps/backend/src/docs/openapi.yaml) |
 
 ## 1. Matrix
 
-| Requirement group | Main implementation | Automated verification | Field verification (section) |
-|---|---|---|---|
-| **FR-AUTH-1…8** accounts and sessions | `authService.ts`, `authRoutes.ts`, `rateLimiter.ts`; mobile `RootNavigator`, `TermsScreen` | `authGuards` (10), `googleAuth` (6), `rateLimiter` (7) | 1 launch and consent, 2 authentication, 17 Google sign-in |
-| **FR-HAZ-1…8** hazard reporting | `reportRoutes.ts`, `reportController.ts`, `reportRepository.ts`, `cloudinaryService.ts`; mobile `ReportHazardModal`, `reportService.ts` | `rateLimiter` (report limit), `safetyDecay` (confirmations) | 5 hazard reporting, 6 community map and moderation |
-| **FR-SCORE-1…6** score, clusters, map | `reportService.ts`, `reportRepository.ts`, `cache.ts`; mobile `HomeScreen`, `MapScreen`, `OpenMapView` | `safetyDecay` (14) | 4 home radar and scores, 6 community map |
-| **FR-ROUTE-1…3** routing and search | mobile `routingService.ts`, `OpenMapView` (tile cache) | `services.test.ts` (3) | 4, 6 |
-| **FR-WALK-1…11** Safe Walk | `journeyService.ts`, `journeyController.ts`, `watchdogService.ts`, `journeySocket.ts`; mobile `SafeWalkScreen`, `SafeWalkService.kt` | `journeyOwnership` (8), `phase4Components` (5: countdown), `phase2And3Components` (7: cockpit, hold-to-confirm) | 7 walker, 8 guardian, 9 watchdog, 15 GPS, network and battery |
-| **FR-SOS-1…15** SOS and evidence | `sosRoutes.ts`, `sosService.ts`, `sosAudioService.ts`, `audioStitcherService.ts`, `firebaseService.ts`; mobile `SafeWalkService.kt`, `audioRecorderService.ts`, `sirenService.ts`, `CalculatorDecoyModal`, `FakeCallModal`, `GuardianSosLiveModal` | `sosGuards` (19), `audioStitcher` (6), `phase4Components` (5), `phase5Components` (4) | 10 SOS and audio, 11 decoy suite |
-| **FR-ADM-1…9** administration | `apps/frontend/src/pages/*`, `SocketContext.tsx`, `CommandPalette.tsx` | `cadComponents` (6), `uiElements` (6) | 12 portal authentication, 13 live radar and moderation, 14 SOS queue, users, analytics |
-| **NFR-REL-1…6** reliability | `watchdogService.ts`, `audioStitcherService.ts`, honest states in screens | `audioStitcher`, `journeyOwnership` | 9, 10, 15, 16 |
-| **NFR-SEC-1…7** security | guards, rate limiter, validation, DTO mapping | `authGuards`, `sosGuards`, `rateLimiter`, `seedGuard` | 2, 12, curl checks T9 and the tick endpoint test |
-| **NFR-PERF-1…4** performance | `cache.ts`, in-memory corridor check, GiST index, audio compression | `safetyDecay` (cache-related behaviour) | 4, 16 |
-| **NFR-USE-1…5** usability | mobile components and theme | Component tests (phases 2–5) | 1, 3, 7, 11, 16 |
-| **NFR-MNT-1…4** maintainability | monorepo, layering, CI | The whole suite (104) | – |
-| **NFR-COST-1…2** cost | Render, Neon, Firebase, Cloudinary free tiers; open-source map stack | – | 0 infrastructure |
+| Requirement group | Main implementation | Verification |
+|---|---|---|
+| **ACC-1..4, SEC-5, SEC-6** accounts, Brevo mail, sessions, deletion | `authRoutes.ts`, `authController.ts`, `mailService.ts`, `webhookRoutes.ts`, `refresh_tokens`, `otp_codes`, `email_outbox`, `react-native-keychain` | Backend auth, OTP, refresh-rotation, mailer & webhook tests |
+| **ACC-5, TRK-9, TRK-11** guardian handshake & escalation ladder | `guardianRoutes.ts`, `guardianInviteService.ts`, `escalationService.ts`, `sosRoutes.ts`, `guardian_invites`, `alert_deliveries`, `sos_escalation_state` | Backend guardian, escalation ladder & SOS guard tests |
+| **SEC-2, SEC-3, MAP-9c..e** report privacy, confirmations, trust | `reportRoutes.ts`, `reportController.ts`, `reportRepository.ts`, `report_confirmations`, 11 categories incl. `damaged_bridge` | `safetyDecay`, confirmation uniqueness & DTO redaction tests |
+| **TRK-1..5, TRK-10, TRK-12..13** Safe Walk, watchdog, check-ins, battery | `journeyRoutes.ts`, `watchdogService.ts`, `checkinRoutes.ts`, `scheduledWalkRoutes.ts`, `SafeWalkService.kt` | `journeyOwnership`, watchdog & check-in tests |
+| **TRK-8, TRG-1..6, SEC-7** no-unlock triggers, SMS, per-user duress PIN | `SafeWalkService.kt`, `apk`/`play` Gradle flavors, `CalculatorDecoyModal`, `FakeCallModal` | Mobile component & trigger tests; device matrix checklist |
+| **MAP-1, MAP-3..8** OpenFreeMap, search v2, routing, voice, safe places | `geoRoutes.ts`, `routeRoutes.ts`, `routingService.ts`, `environmentRoutes.ts`, `dehradunPlaces.json`, `OpenMapView` | Backend geo/routing & mobile map/navigation tests |
+| **CHT-1..4** staged chat & duress codeword | `chatRoutes.ts`, `chatService.ts`, `contacts`, `threads`, `messages`, Socket.IO chat rooms | Backend chat access/quota/media & mobile chat tests |
+| **MED-1, AGE-1, LOC-1, LOC-5** medical card, consents, i18n, haptics | `medicalCardRoutes.ts`, `medicalCardService.ts`, `medical_cards` (AES-256-GCM), `staff_audit_log`, `users.consents`, EN/HI locales | Backend encryption/audit tests; mobile modal & localization tests |
+| **SEC-10, ADM-1, ADM-3, ADM-4** moderator role, abuse queue, dispatch ops | `abuseFlagRoutes.ts`, `adminOpsRoutes.ts`, `sos_events`, `staff_audit_log`, `apps/frontend/src/pages/*` | Backend role/RBAC/evidence-packet & frontend CAD component tests |
+| **WX-1..3, LOC-2..4, ENG-7** weather, quakes, advisories, audits, version gate | `environmentRoutes.ts`, `weatherService.ts`, `internalRoutes.ts`, `place_audits`, `safe_stops`, `adminOpsRoutes.ts` (`/api/app/version`) | Backend weather/quake/retention tests |
+| **ENG-1, ENG-4** migrations, CI, supply chain | `scripts/migrate.ts` (`001`..`009`, 32 tables), `.github/workflows/ci.yml`, `.github/dependabot.yml`, `render.yaml` | CI pipeline + gitleaks + informational `npm audit` |
 
-## 2. Coverage by Test Type
+## 2. Test Coverage Summary
 
-```mermaid
-pie showData
-    title Automated tests by workspace (104)
-    "Backend (72)" : 72
-    "Admin console (12)" : 12
-    "Mobile (20)" : 20
-```
-
-| Test type | Count | Purpose |
-|---|---:|---|
-| Backend unit and integration | 72 | Rules, guards, formulas, limits, audio assembly |
-| Admin console component | 12 | Dispatcher tools and shared elements |
-| Mobile component and service | 20 | Safety-critical interface elements and service logic |
-| Field cases | 143 | End-to-end behaviour on physical devices |
-
-## 3. Synopsis Objectives to Modules
-
-The six modules of the synopsis are the six requirement groups above (AUTH, HAZ, SCORE and ROUTE, WALK, SOS, ADM). Section 4.2 of the synopsis defines them; each is covered end to end by at least one field section and one automated suite.
-
-## 4. Gaps and How They Are Handled
-
-| Gap | Handling |
+| Metric | Value |
 |---|---|
-| UI behaviour that cannot be unit-tested (GPS, battery, vendor skins) | Covered by field sections 15 and 16 on physical devices |
-| Long-duration battery behaviour and a wide range of phone brands | Planned for V2 ([`v2/testing-and-beta.md`](v2/testing-and-beta.md)) |
-| Load testing | Not needed at college scale; planned for V2 |
+| Automated test suites | 30+ suites across backend, admin console, and mobile |
+| Automated tests | 251+ passing (prior to the final completion sprint) |
+| Historical manual field checklist | 143 V1 cases in [`v1_manual_testing_checklist.md`](v1_manual_testing_checklist.md) |
+| V2 device & scenario test plan | [`v2/testing-and-beta.md`](v2/testing-and-beta.md) |
+
+## 3. Deferred / External Items
+
+| ID | Status | Notes |
+|---|---|---|
+| `TRK-6` | Deferred | Guardian web tracking link |
+| `ADM-5` | Deferred | Municipal CAD / 112 ERSS CAP v1.2 connector |
+| `MAP-2` | Deferred | Hosted PMTiles offline region packs |
+| `AGE-2` | Dormant | `parent_links` table migrated; inactive until `PUB-4` legal review |
+| `PUB-1..5` | External / Pending | Terms/privacy policy, grievance officer, paid hosting, backups, legal review |

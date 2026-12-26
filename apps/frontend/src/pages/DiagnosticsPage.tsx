@@ -95,6 +95,14 @@ interface DiagnosticReport {
     reachable: boolean;
     message: string;
   };
+  emailQuota?: {
+    sentTodayUtc: number;
+    dailyCap: number;
+    warnThreshold?: number;
+    warningActive?: boolean;
+    capReached?: boolean;
+    queuedCount?: number;
+  };
   error?: string;
   details?: string;
 }
@@ -401,6 +409,86 @@ export const DiagnosticsPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Email Quota Indicator (if provided by diagnostics endpoint) */}
+      {diagnostics?.emailQuota && (() => {
+        const sent = diagnostics.emailQuota.sentTodayUtc ?? 0;
+        const cap = Math.max(1, diagnostics.emailQuota.dailyCap || 1);
+        const pct = Math.round((sent / cap) * 100);
+        const warnAt = diagnostics.emailQuota.warnThreshold ?? Math.ceil(cap * 0.8);
+        const isCritical = Boolean(diagnostics.emailQuota.capReached) || sent >= cap;
+        const isWarning = !isCritical && (Boolean(diagnostics.emailQuota.warningActive) || sent >= warnAt);
+
+        return (
+          <div
+            className={`p-4 rounded-2xl border shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+              isCritical
+                ? 'bg-red-950/40 border-red-500/40'
+                : isWarning
+                ? 'bg-amber-950/40 border-amber-500/40'
+                : 'bg-obsidian-850 border-white/10'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Bell
+                  className={`w-4 h-4 ${
+                    isCritical
+                      ? 'text-red-400'
+                      : isWarning
+                      ? 'text-amber-400'
+                      : 'text-indigo-400'
+                  }`}
+                />
+                <span className="text-xs font-mono font-bold uppercase tracking-wider text-white">
+                  Daily Email Quota
+                </span>
+                <Badge
+                  variant={isCritical ? 'danger' : isWarning ? 'warning' : 'success'}
+                  size="sm"
+                >
+                  {isCritical ? 'CAP REACHED' : isWarning ? 'HIGH USAGE' : 'NOMINAL'}
+                </Badge>
+              </div>
+              <p className="text-xs text-gray-400 font-mono">
+                {sent} / {diagnostics.emailQuota.dailyCap} sent today ({pct}%)
+                {diagnostics.emailQuota.queuedCount != null
+                  ? ` • ${diagnostics.emailQuota.queuedCount} queued`
+                  : ''}
+              </p>
+            </div>
+
+            <div className="w-full sm:w-64 space-y-1">
+              <div className="flex justify-between text-[10px] font-mono text-gray-400">
+                <span>UTC Daily Window</span>
+                <span
+                  className={
+                    isCritical
+                      ? 'text-red-400 font-bold'
+                      : isWarning
+                      ? 'text-amber-400 font-bold'
+                      : 'text-emerald-400 font-bold'
+                  }
+                >
+                  {sent} / {diagnostics.emailQuota.dailyCap}
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-black/50 overflow-hidden border border-white/5">
+                <div
+                  className={`h-full transition-all ${
+                    isCritical
+                      ? 'bg-red-500'
+                      : isWarning
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Grid of Diagnostic Cards (6 Services with Individual Test Buttons) */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {/* 1. PostgreSQL & PostGIS */}
@@ -568,7 +656,7 @@ export const DiagnosticsPage: React.FC = () => {
               <div className="flex justify-between">
                 <span className="text-gray-400">Project ID:</span>
                 <span className="text-white truncate max-w-[150px]">
-                  {diagnostics?.firebase?.projectId || 'safora-safety'}
+                  {diagnostics?.firebase?.projectId || 'Unknown'}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -791,7 +879,7 @@ export const DiagnosticsPage: React.FC = () => {
             className="w-full py-2 px-3 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'express' ? 'animate-spin' : ''}`} />
-            <span>{testingService === 'express' ? 'Probing Server...' : 'Probe Express API &amp; Uptime'}</span>
+            <span>{testingService === 'express' ? 'Probing Server...' : 'Probe Express API & Uptime'}</span>
           </button>
         </div>
       </div>
