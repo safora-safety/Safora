@@ -5,7 +5,9 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Modal,
+  PermissionsAndroid,
   Platform,
   ScrollView,
   StyleSheet,
@@ -39,6 +41,24 @@ const QUICK_REPLIES = [
   'Need help',
 ];
 
+const MAX_VOICE_DURATION_SEC = 120;
+
+function getNitroSound(): any | null {
+  try {
+    const mod = require('react-native-nitro-sound');
+    return mod?.Sound || mod?.default || null;
+  } catch {
+    return null;
+  }
+}
+
+function formatSeconds(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
 interface ChatThreadModalProps {
   visible: boolean;
   kind: ChatThreadKind;
@@ -66,7 +86,15 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [clockTick, setClockTick] = useState(0);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
   const listRef = useRef<FlatList<ChatMessage> | null>(null);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingStartMsRef = useRef<number>(0);
+  const isStoppingVoiceRef = useRef<boolean>(false);
+  const activeThreadRef = useRef<ChatThread | null>(null);
+  activeThreadRef.current = thread;
 
   // Open thread, fetch history, flush offline queue, and attach live Socket.IO room
   useEffect(() => {
@@ -154,6 +182,25 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       unsubRead();
       unsubDel();
       if (activeThreadId) leaveChatThreadRoom(activeThreadId);
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      const sound = getNitroSound();
+      if (sound) {
+        try {
+          sound.stopRecorder?.().catch?.(() => {});
+        } catch {}
+        try {
+          sound.stopPlayer?.().catch?.(() => {});
+        } catch {}
+        try {
+          sound.removePlayBackListener?.();
+        } catch {}
+      }
+      setIsRecordingVoice(false);
+      setRecordingSeconds(0);
+      setPlayingMessageId(null);
     };
   }, [visible, kind, refId, peerUserId, user?.id]);
 
@@ -287,6 +334,199 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     } finally {
       setSending(false);
     }
+  };
+
+  const stopAndUploadVoiceNote = async () => {
+    if (isStoppingVoiceRef.current) return;
+    isStoppingVoiceRef.current = true;
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    const elapsedSec = Math.min(
+      MAX_VOICE_DURATION_SEC,
+      Math.max(1, Math.round((Date.now() - recordingStartMsRef.current) / 1000)),
+    );
+    setIsRecordingVoice(false);
+    setRecordingSeconds(0);
+
+    const sound = getNitroSound();
+    const activeThread = activeThreadRef.current;
+    if (!sound?.stopRecorder || !activeThread) {
+      isStoppingVoiceRef.current = false;
+      return;
+    }
+
+    try {
+      const rawUri: string | null = await sound.stopRecorder();
+      if (!rawUri) return;
+      const uri =
+        Platform.OS === 'android' &&
+        !rawUri.startsWith('file://') &&
+        !rawUri.startsWith('content://')
+          ? `file://${rawUri}`
+          : rawUri;
+
+      let fileSize = 0;
+      try {
+        const resp = await fetch(uri);
+        const blob = await resp.blob();
+        if (blob && typeof blob.size === 'number') {
+          fileSize = blob.size;
+        }
+      } catch {
+        fileSize = 0;
+      }
+
+      setSending(true);
+      const uploaded = await ChatService.uploadChatMedia(activeThread.id, {
+        uri,
+        mimeType: 'audio/mp4',
+        fileName: `voice_${Date.now()}.m4a`,
+        bytes: fileSize,
+        seconds: elapsedSec,
+      });
+      setMessages(prev =>
+        prev.some(m => m.id === uploaded.id || m.clientId === uploaded.clientId)
+          ? prev
+          : [...prev, uploaded],
+      );
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+    } catch (err: any) {
+      Alert.alert(
+        'Voice Note Failed',
+        err?.response?.data?.message ||
+          err?.message ||
+          'Could not upload voice note.',
+      );
+    } finally {
+      setSending(false);
+      isStoppingVoiceRef.current = false;
+    }
+  };
+
+  const handleToggleVoiceRecord = async () => {
+    if (!thread || (sending && !isRecordingVoice)) return;
+    if (isRecordingVoice) {
+      await stopAndUploadVoiceNote();
+      return;
+    }
+
+    const sound = getNitroSound();
+    if (!sound?.startRecorder) {
+      Alert.alert(
+        'Voice Recording Unavailable',
+        'Audio recording module is not available on this device.',
+      );
+      return;
+    }
+
+    if (Platform.OS === 'android') {
+      try {
+        const already = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+        );
+        if (!already) {
+          const granted = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+            {
+              title: 'Microphone Permission',
+              message:
+                'Safora needs microphone access to record voice notes in chat.',
+              buttonNegative: 'Cancel',
+              buttonPositive: 'Allow',
+            },
+          );
+          if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+            Alert.alert(
+              'Permission Needed',
+              'Microphone permission is required to send voice notes.',
+            );
+            return;
+          }
+        }
+      } catch {
+        Alert.alert(
+          'Permission Error',
+          'Could not request microphone permission.',
+        );
+        return;
+      }
+    }
+
+    try {
+      await sound.startRecorder();
+      recordingStartMsRef.current = Date.now();
+      setIsRecordingVoice(true);
+      setRecordingSeconds(0);
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+      }
+      recordingTimerRef.current = setInterval(() => {
+        const secs = Math.floor(
+          (Date.now() - recordingStartMsRef.current) / 1000,
+        );
+        if (secs >= MAX_VOICE_DURATION_SEC) {
+          stopAndUploadVoiceNote();
+        } else {
+          setRecordingSeconds(secs);
+        }
+      }, 1000);
+    } catch (err: any) {
+      setIsRecordingVoice(false);
+      setRecordingSeconds(0);
+      Alert.alert(
+        'Recording Failed',
+        err?.message || 'Unable to start voice recording.',
+      );
+    }
+  };
+
+  const handleToggleVoicePlayback = async (msg: ChatMessage) => {
+    if (!msg.mediaUrl) return;
+    const sound = getNitroSound();
+    if (playingMessageId === msg.id) {
+      setPlayingMessageId(null);
+      try {
+        await sound?.stopPlayer?.();
+        sound?.removePlayBackListener?.();
+      } catch {}
+      return;
+    }
+
+    if (sound?.startPlayer) {
+      try {
+        await sound.stopPlayer?.().catch?.(() => {});
+        sound.removePlayBackListener?.();
+        setPlayingMessageId(msg.id);
+        if (typeof sound.addPlayBackListener === 'function') {
+          sound.addPlayBackListener((e: any) => {
+            if (
+              e?.duration > 0 &&
+              e?.currentPosition != null &&
+              e.currentPosition >= e.duration - 200
+            ) {
+              setPlayingMessageId(null);
+              try {
+                sound.stopPlayer?.().catch?.(() => {});
+                sound.removePlayBackListener?.();
+              } catch {}
+            }
+          });
+        }
+        await sound.startPlayer(msg.mediaUrl);
+        return;
+      } catch {
+        setPlayingMessageId(null);
+      }
+    }
+
+    Linking.openURL(msg.mediaUrl).catch(() => {
+      Alert.alert(
+        'Playback Unavailable',
+        'Could not play this voice note on your device.',
+      );
+    });
   };
 
   const handleToggleMute = async () => {
@@ -465,17 +705,48 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                           resizeMode="cover"
                         />
                       ) : (
-                        <View
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 6,
-                            paddingVertical: 4,
-                          }}
+                        <TouchableOpacity
+                          style={[
+                            styles.voiceBubble,
+                            {
+                              backgroundColor: mine
+                                ? 'rgba(255,255,255,0.16)'
+                                : colors.backgroundCard,
+                              borderColor: mine
+                                ? 'rgba(255,255,255,0.28)'
+                                : colors.border,
+                            },
+                          ]}
+                          onPress={() => handleToggleVoicePlayback(item)}
+                          activeOpacity={0.8}
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            playingMessageId === item.id
+                              ? 'Stop voice note'
+                              : 'Play voice note'
+                          }
                         >
+                          <View
+                            style={[
+                              styles.voicePlayCircle,
+                              {
+                                backgroundColor: mine
+                                  ? '#FFFFFF'
+                                  : colors.primary,
+                              },
+                            ]}
+                          >
+                            <Feather
+                              name={
+                                playingMessageId === item.id ? 'square' : 'play'
+                              }
+                              size={12}
+                              color={mine ? colors.primary : '#FFFFFF'}
+                            />
+                          </View>
                           <Feather
                             name="mic"
-                            size={14}
+                            size={13}
                             color={mine ? '#FFFFFF' : colors.primary}
                           />
                           <Text
@@ -488,7 +759,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                             Voice note
                             {item.mediaSeconds ? ` (${item.mediaSeconds}s)` : ''}
                           </Text>
-                        </View>
+                        </TouchableOpacity>
                       )
                     ) : null}
                     {item.body || (!item.mediaUrl && (item.kind === 'image' || item.kind === 'voice')) ? (
@@ -574,37 +845,77 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                   {
                     backgroundColor: colors.backgroundInput,
                     borderColor: colors.border,
-                    opacity: sending ? 0.5 : 1,
+                    opacity: sending || isRecordingVoice ? 0.5 : 1,
                   },
                 ]}
-                disabled={sending}
+                disabled={sending || isRecordingVoice}
                 onPress={handleAttachMedia}
                 accessibilityLabel="Attach media"
               >
                 <Feather name="paperclip" size={16} color={colors.textSecondary} />
               </TouchableOpacity>
-              <TextInput
+              <TouchableOpacity
                 style={[
-                  styles.input,
+                  styles.attachBtn,
                   {
-                    backgroundColor: colors.backgroundInput,
-                    borderColor: colors.border,
-                    color: colors.textPrimary,
+                    backgroundColor: isRecordingVoice
+                      ? 'rgba(239, 68, 68, 0.16)'
+                      : colors.backgroundInput,
+                    borderColor: isRecordingVoice ? '#EF4444' : colors.border,
+                    opacity: sending && !isRecordingVoice ? 0.5 : 1,
                   },
                 ]}
-                value={input}
-                onChangeText={setInput}
-                placeholder="Type a message..."
-                placeholderTextColor={colors.textMuted}
-                maxLength={kind === 'direct' ? 2000 : 500}
-              />
+                disabled={sending && !isRecordingVoice}
+                onPress={handleToggleVoiceRecord}
+                accessibilityLabel={
+                  isRecordingVoice ? 'Stop recording voice note' : 'Record voice note'
+                }
+              >
+                <Feather
+                  name={isRecordingVoice ? 'square' : 'mic'}
+                  size={16}
+                  color={isRecordingVoice ? '#EF4444' : colors.textSecondary}
+                />
+              </TouchableOpacity>
+              {isRecordingVoice ? (
+                <View
+                  style={[
+                    styles.recordingBar,
+                    {
+                      backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                      borderColor: '#EF4444',
+                    },
+                  ]}
+                >
+                  <View style={styles.recordingDot} />
+                  <Text style={styles.recordingText}>
+                    Recording {formatSeconds(recordingSeconds)} / 2:00
+                  </Text>
+                </View>
+              ) : (
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.backgroundInput,
+                      borderColor: colors.border,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                  value={input}
+                  onChangeText={setInput}
+                  placeholder="Type a message..."
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={kind === 'direct' ? 2000 : 500}
+                />
+              )}
               <TouchableOpacity
                 style={[
                   styles.sendBtn,
                   { backgroundColor: colors.primary },
-                  (!input.trim() || sending) && { opacity: 0.5 },
+                  (!input.trim() || sending || isRecordingVoice) && { opacity: 0.5 },
                 ]}
-                disabled={!input.trim() || sending}
+                disabled={!input.trim() || sending || isRecordingVoice}
                 onPress={() => handleSend()}
               >
                 <Feather name="send" size={16} color="#FFFFFF" />
@@ -680,5 +991,42 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  voiceBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  voicePlayCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recordingBar: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 42,
+  },
+  recordingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#EF4444',
+  },
+  recordingText: {
+    color: '#EF4444',
+    fontSize: 12.5,
+    fontWeight: '700',
   },
 });

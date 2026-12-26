@@ -1,5 +1,6 @@
 import { WeatherConditions } from "@safora/shared-types";
 import { db } from "../config/database";
+import { FirebaseService } from "./firebaseService";
 
 const WEATHER_TTL_MS = 15 * 60 * 1000;
 const WEATHER_CACHE_PURGE_INTERVAL_MS = 60 * 60 * 1000;
@@ -9,6 +10,88 @@ const DEHRADUN_LNG = 78.0322;
 const DEFAULT_QUAKE_RADIUS_KM = 200;
 const DEFAULT_QUAKE_MIN_MAG = 3.5;
 const DEFAULT_QUAKE_EXPIRY_HOURS = 48;
+const DEFAULT_SACHET_FEED_URL =
+  "https://sachet.ndma.gov.in/cap_public_website/rss/rss_india.xml";
+const DEFAULT_SACHET_EXPIRY_HOURS = 24;
+const ADVISORY_FCM_TOPIC = "advisory-uttarakhand";
+
+const UTTARAKHAND_KEYWORD_RE =
+  /\b(?:uttarakhand|dehradun|rishikesh|haridwar|mussoorie|nainital|chamoli|uttarkashi|rudraprayag|pithoragarh|bageshwar|almora|tehri|pauri|champawat|udhamsingh|udham\s*singh)\b/i;
+
+export interface SachetRssItem {
+  externalId: string;
+  title: string;
+  description: string;
+  pubDate: string | null;
+}
+
+function decodeXmlEntities(input: string): string {
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function extractXmlTag(block: string, tagName: string): string | null {
+  const re = new RegExp(
+    `<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tagName}>`,
+    "i",
+  );
+  const match = block.match(re);
+  if (!match) return null;
+  const decoded = decodeXmlEntities(match[1]);
+  const cleaned = decoded.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return cleaned || null;
+}
+
+export function parseSachetRssItems(xml: string): SachetRssItem[] {
+  if (typeof xml !== "string" || !xml.trim()) return [];
+  const items: SachetRssItem[] = [];
+  const itemRe = /<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = itemRe.exec(xml)) !== null) {
+    const block = match[1];
+    const guid = extractXmlTag(block, "guid");
+    const link = extractXmlTag(block, "link");
+    const externalId = guid || link;
+    const title = extractXmlTag(block, "title");
+    const description = extractXmlTag(block, "description") || "";
+    const pubDate = extractXmlTag(block, "pubDate");
+    if (!externalId || !title) continue;
+    if (!UTTARAKHAND_KEYWORD_RE.test(`${title} ${description}`)) continue;
+    items.push({ externalId, title, description, pubDate });
+  }
+  return items;
+}
+
+function classifySachetSeverity(
+  title: string,
+  description: string,
+): "minor" | "moderate" | "severe" | "extreme" {
+  const text = `${title} ${description}`;
+  if (/\b(?:red alert|extreme|flash flood|cloudburst|severe cyclone)\b/i.test(text)) {
+    return "extreme";
+  }
+  if (
+    /\b(?:orange alert|heavy rain|very heavy|landslide|lightning|thunderstorm|flood|severe)\b/i.test(
+      text,
+    )
+  ) {
+    return "severe";
+  }
+  return "moderate";
+}
 
 // India service bounding box (prevents unauthenticated global cache/quota exhaustion)
 const SERVICE_BBOX = {
@@ -21,6 +104,11 @@ const SERVICE_BBOX = {
 const inFlightWeather = new Map<string, Promise<WeatherConditions | null>>();
 let inFlightQuakePoll: Promise<{ checked: number; inserted: number }> | null =
   null;
+let inFlightSachetPoll: Promise<{
+  checked: number;
+  inserted: number;
+  available: boolean;
+}> | null = null;
 let lastWeatherPurgeAt = 0;
 
 function normalizeZero(n: number): number {
@@ -411,7 +499,23 @@ export class WeatherService {
               expiresAt,
             ],
           );
-          if ((res.rowCount ?? 0) > 0) inserted++;
+          if ((res.rowCount ?? 0) > 0) {
+            inserted++;
+            if (mag >= 4.0) {
+              FirebaseService.sendTopicAlert(ADVISORY_FCM_TOPIC, {
+                title: `Earthquake Advisory (M${mag.toFixed(1)})`,
+                body: headline,
+                data: {
+                  type: "ADVISORY_ALERT",
+                  source: "usgs",
+                  advisoryId: String(res.rows?.[0]?.id ?? ""),
+                  severity,
+                  externalId: extId,
+                },
+                priority: "high",
+              }).catch(() => {});
+            }
+          }
         } catch (featureErr) {
           console.warn(
             "[Weather] Skipping malformed USGS feature:",
@@ -428,6 +532,118 @@ export class WeatherService {
       return await inFlightQuakePoll;
     } finally {
       inFlightQuakePoll = null;
+    }
+  }
+
+  /**
+   * M8: Polls NDMA Sachet CAP/RSS feed for Uttarakhand advisories.
+   * Soft-fails cleanly if upstream blocks cloud IPs or times out.
+   */
+  static async pollSachetAlerts(
+    feedUrl?: string,
+  ): Promise<{ checked: number; inserted: number; available: boolean }> {
+    if (inFlightSachetPoll) return inFlightSachetPoll;
+
+    const run = async (): Promise<{
+      checked: number;
+      inserted: number;
+      available: boolean;
+    }> => {
+      const targetUrl =
+        (feedUrl && feedUrl.trim()) ||
+        (process.env.SACHET_FEED_URL || "").trim() ||
+        DEFAULT_SACHET_FEED_URL;
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      let xml: string;
+      try {
+        const res = await fetch(targetUrl, { signal: controller.signal });
+        if (!res.ok) {
+          console.warn(`[Weather] Sachet RSS HTTP ${res.status}; skipping.`);
+          return { checked: 0, inserted: 0, available: false };
+        }
+        xml = await res.text();
+      } catch (err) {
+        console.warn(
+          "[Weather] Sachet RSS unavailable:",
+          err instanceof Error ? err.message : String(err),
+        );
+        return { checked: 0, inserted: 0, available: false };
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      const checked = (xml.match(/<item(?:\s[^>]*)?>/gi) || []).length;
+      const items = parseSachetRssItems(xml);
+      let inserted = 0;
+
+      for (const item of items) {
+        try {
+          const parsedDate = item.pubDate ? new Date(item.pubDate) : new Date();
+          const effectiveAt = Number.isFinite(parsedDate.getTime())
+            ? parsedDate
+            : new Date();
+          const expiresAt = new Date(
+            effectiveAt.getTime() + DEFAULT_SACHET_EXPIRY_HOURS * 3600 * 1000,
+          );
+          if (expiresAt.getTime() <= Date.now()) continue;
+
+          const severity = classifySachetSeverity(item.title, item.description);
+          const description =
+            item.description ||
+            "Official NDMA Sachet advisory for Uttarakhand.";
+
+          const ins = await db.query(
+            `INSERT INTO advisories
+               (source, external_id, event, severity, urgency, headline, description, effective_at, expires_at)
+             VALUES ('sachet', $1, 'cap_advisory', $2, 'expected', $3, $4, $5, $6)
+             ON CONFLICT (source, external_id) WHERE external_id IS NOT NULL DO NOTHING
+             RETURNING id;`,
+            [
+              item.externalId,
+              severity,
+              item.title,
+              description,
+              effectiveAt,
+              expiresAt,
+            ],
+          );
+
+          if ((ins.rowCount ?? 0) > 0) {
+            inserted++;
+            FirebaseService.sendTopicAlert(ADVISORY_FCM_TOPIC, {
+              title: "NDMA Sachet Advisory",
+              body: item.title,
+              data: {
+                type: "ADVISORY_ALERT",
+                source: "sachet",
+                advisoryId: String(ins.rows?.[0]?.id ?? ""),
+                severity,
+                externalId: item.externalId,
+              },
+              priority:
+                severity === "extreme" || severity === "severe"
+                  ? "high"
+                  : "normal",
+            }).catch(() => {});
+          }
+        } catch (itemErr) {
+          console.warn(
+            "[Weather] Skipping malformed Sachet item:",
+            itemErr instanceof Error ? itemErr.message : String(itemErr),
+          );
+        }
+      }
+
+      return { checked, inserted, available: true };
+    };
+
+    inFlightSachetPoll = run();
+    try {
+      return await inFlightSachetPoll;
+    } finally {
+      inFlightSachetPoll = null;
     }
   }
 }

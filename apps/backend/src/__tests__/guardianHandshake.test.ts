@@ -29,12 +29,12 @@ describe("V2 Phase 2 — Verified Guardian Handshake (ACC-5)", () => {
     const tpl = renderMailTemplate("guardian-invite", {
       name: "Parent <script>",
       wardName: "Aditi",
-      inviteToken: "tok_abc1234567890",
+      inviteToken: "test-invite-token-sample",
     });
     expect(tpl.subject).toContain("Aditi");
     expect(tpl.html).not.toContain("<script>");
     expect(tpl.html).toContain("&lt;script&gt;");
-    expect(tpl.text).toContain("tok_abc1234567890");
+    expect(tpl.text).toContain("test-invite-token-sample");
     expect(tpl.text).toContain("I don't know this person");
     expect(tpl.text).toContain("112");
   });

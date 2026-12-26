@@ -101,8 +101,11 @@ export class ReportService {
     photo_url?: string | null;
     source?: string | null;
     exif?: ExifInfo | null;
+    showReporterName?: boolean;
   }): Promise<HazardReport> {
     const parsedSeverity = Math.min(5, Math.max(1, data.severity || 3));
+    const showReporterName =
+      data.category === "harassment" ? false : Boolean(data.showReporterName);
 
     // MAP-9e: Non-blocking photo EXIF sanity check (flags suspicious GPS/age, never rejects)
     const exifSanity = data.exif
@@ -133,6 +136,7 @@ export class ReportService {
           source: data.source || null,
           exifFlagged: exifSanity.flagged,
           exifMetadata,
+          showReporterName,
         },
         30,
         2,

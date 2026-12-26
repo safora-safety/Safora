@@ -47,6 +47,7 @@ export async function createReport(
       latitude: body.latitude,
       longitude: body.longitude,
       photo_url: body.photo_url,
+      showReporterName: body.showReporterName,
       exif: body.exif
         ? {
             hasExif: Boolean(

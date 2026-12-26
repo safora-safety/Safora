@@ -1,5 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Platform,
+  TouchableOpacity,
+} from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
 import { typography } from '../../theme/typography';
 import { Feather } from '../common/Icon';
@@ -12,6 +18,10 @@ interface ActiveWalkCockpitHudProps {
   deviationCountdown?: number;
   destinationName: string;
   topInset?: number;
+  showVoiceToggle?: boolean;
+  voiceEnabled?: boolean;
+  onToggleVoice?: () => void;
+  voiceTip?: string | null;
 }
 
 export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
@@ -22,6 +32,10 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
   deviationCountdown = 60,
   destinationName,
   topInset,
+  showVoiceToggle = false,
+  voiceEnabled = false,
+  onToggleVoice,
+  voiceTip = null,
 }) => {
   const { colors, isDark } = useTheme();
 
@@ -124,7 +138,47 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
         >
           To: {destinationName}
         </Text>
+
+        {showVoiceToggle && onToggleVoice && (
+          <TouchableOpacity
+            onPress={onToggleVoice}
+            style={[
+              styles.voiceToggleBtn,
+              {
+                backgroundColor: voiceEnabled
+                  ? colors.primary
+                  : isDark
+                    ? 'rgba(148, 163, 184, 0.16)'
+                    : '#F1F5F9',
+                borderColor: voiceEnabled ? colors.primary : colors.border,
+              },
+            ]}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={
+              voiceEnabled
+                ? 'Mute voice directions'
+                : 'Enable voice directions'
+            }
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          >
+            <Feather
+              name={voiceEnabled ? 'volume-2' : 'volume-x'}
+              size={14}
+              color={voiceEnabled ? '#FFFFFF' : colors.textSecondary}
+            />
+          </TouchableOpacity>
+        )}
       </View>
+
+      {voiceTip ? (
+        <Text
+          style={[styles.voiceTipText, { color: colors.textSecondary }]}
+          numberOfLines={2}
+        >
+          {voiceTip}
+        </Text>
+      ) : null}
 
       {/* Metrics Row: Distance, ETA, Velocity */}
       <View style={styles.metricsRow}>
@@ -241,6 +295,20 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flex: 1,
     textAlign: 'right',
+  },
+  voiceToggleBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceTipText: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: -4,
+    marginBottom: 8,
   },
   metricsRow: {
     flexDirection: 'row',

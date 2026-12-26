@@ -106,6 +106,7 @@ export const createReportSchema = z.object({
   latitude: z.coerce.number().min(-90).max(90),
   longitude: z.coerce.number().min(-180).max(180),
   photo_url: httpUrl.optional().nullable(),
+  showReporterName: z.boolean().optional().default(false),
   exif: z
     .object({
       hasExif: z.boolean().optional(),

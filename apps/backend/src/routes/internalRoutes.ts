@@ -86,4 +86,22 @@ router.post(
   },
 );
 
+/**
+ * POST /api/internal/sachet-check
+ * Polls NDMA Sachet CAP/RSS feed for Uttarakhand advisories (M8).
+ * Soft-fails cleanly when upstream blocks cloud IPs or times out.
+ */
+router.post(
+  "/sachet-check",
+  requireInternalSecret,
+  async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const result = await WeatherService.pollSachetAlerts();
+      res.status(200).json({ success: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 export default router;

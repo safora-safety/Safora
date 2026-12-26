@@ -57,6 +57,7 @@ import {
   getSupportedLanguages,
   t,
 } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 
 interface SettingsScreenProps {
@@ -72,6 +73,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
   );
   const { colors, isDark, themeMode, setThemeMode } = useTheme();
+  const { setLanguage: setContextLanguage } = useLanguage();
   const { user, isGuest, logout, setUser } = useAuthStore();
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -489,7 +491,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleSelectLanguage = (lang: AppLanguage) => {
     setAppLanguage(lang);
-    AsyncStorage.setItem('@safora_pref_language', lang).catch(() => {});
+    setContextLanguage(lang).catch(() => {});
   };
 
   const handleSelectSmsSim = async (subId: number) => {
@@ -739,11 +741,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         >
           <Text style={[styles.backText, { color: colors.primary }]}>
-            ← Back
+            {t('settings_back', appLanguage)}
           </Text>
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
-          App Settings
+          {t('settings_title', appLanguage)}
         </Text>
         <View style={{ width: 44 }} />
       </View>
@@ -803,7 +805,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 1: Emergency SOS Controls */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          EMERGENCY SOS CONTROLS
+          {t('settings_section_sos', appLanguage)}
         </Text>
         <View
           style={[
@@ -895,7 +897,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   { color: colors.textSecondary, marginTop: 0, marginBottom: 0, marginLeft: 0 },
                 ]}
               >
-                LOCK-SCREEN &amp; NATIVE TRIGGERS
+                {t('settings_section_native', appLanguage)}
               </Text>
               {flavorInfo.flavor !== 'unknown' && (
                 <Text
@@ -1145,7 +1147,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 2: OEM Battery & Lock-Screen Protection */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          LOCK-SCREEN & BATTERY PROTECTION
+          {t('settings_section_battery', appLanguage)}
         </Text>
         <View
           style={[
@@ -1295,7 +1297,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 3: Location & Radar */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          LOCATION & RADAR ACCURACY
+          {t('settings_section_location', appLanguage)}
         </Text>
         <View
           style={[
@@ -1328,7 +1330,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 3: Notifications */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          SAFETY NOTIFICATIONS
+          {t('settings_section_notifications', appLanguage)}
         </Text>
         <View
           style={[
@@ -1382,7 +1384,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 4: App Theme & Language (LOC-1) */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          APPEARANCE &amp; {t('language_label', appLanguage).toUpperCase()}
+          {t('settings_section_appearance', appLanguage)}{' '}
+          {t('language_label', appLanguage).toUpperCase()}
         </Text>
         <View
           style={[
@@ -1486,7 +1489,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 5: Security & Credentials */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          SECURITY & CREDENTIALS
+          {t('settings_section_security', appLanguage)}
         </Text>
         <View
           style={[
@@ -1787,7 +1790,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 5b: Anti-Coercion & Privacy Controls (D8 & D10) */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          ANTI-COERCION &amp; PRIVACY
+          {t('settings_section_privacy', appLanguage)}
         </Text>
         <View
           style={[
@@ -1862,7 +1865,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 6: Legal & Safety Policies */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          LEGAL & SAFETY POLICIES
+          {t('settings_section_legal', appLanguage)}
         </Text>
         <View
           style={[
@@ -1912,7 +1915,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Section 7: Data & Actions */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-          STORAGE & DATA
+          {t('settings_section_storage', appLanguage)}
         </Text>
         <View
           style={[

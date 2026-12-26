@@ -314,10 +314,12 @@ export async function initDatabase(): Promise<void> {
         ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
     `);
 
-    // 11. V1 — Optional per-report name visibility (database.md §3)
+    // 11. V1 — Optional per-report name visibility (anonymous by default)
     await client.query(`
       ALTER TABLE reports
-        ADD COLUMN IF NOT EXISTS show_reporter_name BOOLEAN NOT NULL DEFAULT true;
+        ADD COLUMN IF NOT EXISTS show_reporter_name BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE reports
+        ALTER COLUMN show_reporter_name SET DEFAULT false;
     `);
 
     // 12. V1 — SOS alerts source column for watchdog-triggered alerts

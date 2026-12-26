@@ -2,6 +2,7 @@ export type AppLanguage = 'en' | 'hi';
 
 const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
   en: {
+    // Existing keys
     sos_title: 'Emergency SOS',
     sos_call_112: 'Call 112',
     safe_walk_start: 'Start Safe Walk',
@@ -16,8 +17,88 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     chat_not_e2ee: 'Stored on Safora servers (not end-to-end encrypted)',
     beta_disclaimer:
       'Beta. Do not rely on Safora as your only safety measure. Call 112.',
+
+    // Tabs
+    tab_home: 'Home',
+    tab_map: 'Map',
+    tab_map_radar: 'Map Radar',
+    tab_safe_walk: 'Safe Walk',
+    tab_profile: 'Profile',
+    tab_settings: 'Settings',
+
+    // Home
+    home_search_placeholder: 'Where are you walking to?',
+    home_safety_index: 'Community Safety Index',
+    home_safety_tools: 'Safety Tools & Services',
+    home_instant_sos: 'INSTANT EMERGENCY SOS',
+    home_checkin_timer: 'Check-in Timer',
+    home_mutual_contacts: 'Mutual Contacts',
+    home_report_hazard: 'Report Hazard',
+    home_live_heatmap: 'Live Heatmap',
+    home_guardian_network: 'Guardian Network',
+    home_panic_siren: 'Personal Panic Siren',
+
+    // Map
+    map_search_placeholder: 'Where are you walking to?',
+    map_safe_stops: 'Safe Stops',
+    map_rate_area: 'Rate Area',
+    map_recent_searches: 'Recent Searches',
+    map_clear: 'Clear',
+    map_voice_on: 'Voice ON',
+
+    // Safe Walk
+    safe_walk_title: 'Safe Walk Escort',
+    safe_walk_subtitle: 'Search or tap map to set road destination',
+    safe_walk_set_destination: 'Set Road Destination',
+    safe_walk_search_placeholder:
+      'Search destination (e.g. Clock Tower, Metro...)',
+    safe_walk_walk_with_me: 'Walk With Me (No Destination Needed)',
+    safe_walk_start_share: 'Start Share',
+    safe_walk_hold_complete: 'Hold to Complete',
+    safe_walk_reached_safely: 'Reached Safely!',
+    safe_walk_chat: 'Chat',
+    safe_walk_earphone_tip:
+      'Tip: Connect earphones to hear spoken directions safely.',
+    safe_walk_voice_toggle: 'Voice directions',
+
+    // Profile
+    profile_title: 'Profile & Safety',
+    profile_subtitle: 'Citizen credentials & emergency dispatch',
+    profile_guardians_title: 'Safety Guardians & Escort Network',
+    profile_add_contact: '+ Add Contact',
+    profile_my_guardians: 'My Guardians',
+    profile_edit: 'Edit',
+    profile_sign_out: 'Sign Out',
+
+    // Settings
+    settings_back: '← Back',
+    settings_section_sos: 'EMERGENCY SOS CONTROLS',
+    settings_section_native: 'LOCK-SCREEN & NATIVE TRIGGERS',
+    settings_section_battery: 'LOCK-SCREEN & BATTERY PROTECTION',
+    settings_section_location: 'LOCATION & RADAR ACCURACY',
+    settings_section_notifications: 'SAFETY NOTIFICATIONS',
+    settings_section_appearance: 'APPEARANCE &',
+    settings_section_security: 'SECURITY & CREDENTIALS',
+    settings_section_privacy: 'ANTI-COERCION & PRIVACY',
+    settings_section_legal: 'LEGAL & SAFETY POLICIES',
+    settings_section_storage: 'STORAGE & DATA',
+
+    // Report Hazard
+    report_show_name_label: 'Show my first name publicly',
+    report_show_name_hint:
+      'Off by default — your report stays anonymous unless enabled.',
+    report_sensitive_anon_hint: 'Always anonymous for sensitive reports.',
+
+    // Common
+    common_cancel: 'Cancel',
+    common_save: 'Save',
+    common_delete: 'Delete',
+    common_close: 'Close',
+    common_loading: 'Loading...',
+    common_retry: 'Retry',
   },
   hi: {
+    // Existing keys
     sos_title: 'आपातकालीन SOS',
     sos_call_112: '112 पर कॉल करें',
     safe_walk_start: 'सेफ वॉक शुरू करें',
@@ -32,6 +113,85 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     chat_not_e2ee: 'साफोरा सर्वर पर संग्रहीत (एंड-टू-एंड एन्क्रिप्टेड नहीं)',
     beta_disclaimer:
       'बीटा संस्करण। केवल साफोरा पर निर्भर न रहें। आपात स्थिति में 112 पर कॉल करें।',
+
+    // Tabs
+    tab_home: 'होम',
+    tab_map: 'मैप',
+    tab_map_radar: 'मैप रडार',
+    tab_safe_walk: 'सेफ वॉक',
+    tab_profile: 'प्रोफ़ाइल',
+    tab_settings: 'सेटिंग्स',
+
+    // Home
+    home_search_placeholder: 'आप कहाँ पैदल जा रहे हैं?',
+    home_safety_index: 'सामुदायिक सुरक्षा सूचकांक',
+    home_safety_tools: 'सुरक्षा टूल और सेवाएँ',
+    home_instant_sos: 'तत्काल आपातकालीन SOS',
+    home_checkin_timer: 'चेक-इन टाइमर',
+    home_mutual_contacts: 'म्यूचुअल संपर्क',
+    home_report_hazard: 'खतरा रिपोर्ट करें',
+    home_live_heatmap: 'लाइव हीटमैप',
+    home_guardian_network: 'गार्जियन नेटवर्क',
+    home_panic_siren: 'पर्सनल पैनिक सायरन',
+
+    // Map
+    map_search_placeholder: 'आप कहाँ पैदल जा रहे हैं?',
+    map_safe_stops: 'सुरक्षित स्थान',
+    map_rate_area: 'क्षेत्र रेट करें',
+    map_recent_searches: 'हाल की खोजें',
+    map_clear: 'साफ़ करें',
+    map_voice_on: 'आवाज़ चालू',
+
+    // Safe Walk
+    safe_walk_title: 'सेफ वॉक एस्कॉर्ट',
+    safe_walk_subtitle: 'गंतव्य सेट करने के लिए खोजें या मैप पर टैप करें',
+    safe_walk_set_destination: 'गंतव्य निर्धारित करें',
+    safe_walk_search_placeholder:
+      'गंतव्य खोजें (जैसे क्लॉक टावर, मेट्रो...)',
+    safe_walk_walk_with_me: 'मेरे साथ चलें (गंतव्य आवश्यक नहीं)',
+    safe_walk_start_share: 'शेयर शुरू करें',
+    safe_walk_hold_complete: 'पूरा करने के लिए दबाएँ रखें',
+    safe_walk_reached_safely: 'सुरक्षित पहुँच गए!',
+    safe_walk_chat: 'चैट',
+    safe_walk_earphone_tip:
+      'सुझाव: सुरक्षित वॉइस निर्देशों के लिए ईयरफ़ोन कनेक्ट करें।',
+    safe_walk_voice_toggle: 'वॉइस निर्देश',
+
+    // Profile
+    profile_title: 'प्रोफ़ाइल और सुरक्षा',
+    profile_subtitle: 'नागरिक विवरण और आपातकालीन संपर्क',
+    profile_guardians_title: 'सुरक्षा गार्जियन और एस्कॉर्ट नेटवर्क',
+    profile_add_contact: '+ संपर्क जोड़ें',
+    profile_my_guardians: 'मेरे गार्जियन',
+    profile_edit: 'संपादित करें',
+    profile_sign_out: 'साइन आउट',
+
+    // Settings
+    settings_back: '← वापस',
+    settings_section_sos: 'आपातकालीन SOS नियंत्रण',
+    settings_section_native: 'लॉक-स्क्रीन और नेटिव ट्रिगर',
+    settings_section_battery: 'लॉक-स्क्रीन और बैटरी सुरक्षा',
+    settings_section_location: 'लोकेशन और रडार सटीकता',
+    settings_section_notifications: 'सुरक्षा सूचनाएँ',
+    settings_section_appearance: 'दिखावट और',
+    settings_section_security: 'सुरक्षा और क्रेडेंशियल',
+    settings_section_privacy: 'गोपनीयता और एंटी-कोअरशन',
+    settings_section_legal: 'कानूनी और सुरक्षा नीतियाँ',
+    settings_section_storage: 'स्टोरेज और डेटा',
+
+    // Report Hazard
+    report_show_name_label: 'सार्वजनिक रूप से मेरा पहला नाम दिखाएँ',
+    report_show_name_hint:
+      'डिफ़ॉल्ट रूप से बंद — चालू करने तक आपकी रिपोर्ट गुमनाम रहती है।',
+    report_sensitive_anon_hint: 'संवेदनशील रिपोर्ट के लिए हमेशा गुमनाम।',
+
+    // Common
+    common_cancel: 'रद्द करें',
+    common_save: 'सहेजें',
+    common_delete: 'हटाएँ',
+    common_close: 'बंद करें',
+    common_loading: 'लोड हो रहा है...',
+    common_retry: 'पुनः प्रयास करें',
   },
 };
 

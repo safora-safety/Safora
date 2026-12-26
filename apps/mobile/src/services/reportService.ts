@@ -16,6 +16,7 @@ export interface CreateReportPayload {
   longitude: number;
   photo_url?: string | null;
   photo_urls?: string[];
+  showReporterName?: boolean;
   is_anonymous?: boolean;
 }
 
@@ -108,14 +109,28 @@ export class ReportService {
     return [];
   }
 
+  static async createReport(
+    payload: CreateReportPayload,
+  ): Promise<HazardReport> {
+    return this.create(payload);
+  }
+
   /**
    * Submit a new hazard report with offline queueing support
    */
   static async create(payload: CreateReportPayload): Promise<HazardReport> {
+    const effectiveShowReporterName =
+      payload.category === 'harassment'
+        ? false
+        : Boolean(payload.showReporterName);
+    const requestPayload: CreateReportPayload = {
+      ...payload,
+      showReporterName: effectiveShowReporterName,
+    };
     try {
       const res = await apiClient.post<
         ApiResponse<{ report: HazardReport }> & { report: HazardReport }
-      >('/reports', payload, { timeout: 6000 });
+      >('/reports', requestPayload, { timeout: 6000 });
       const report = res.data.report || (res.data as any).data?.report;
 
       // Update local cache with newly created report
@@ -181,7 +196,7 @@ export class ReportService {
           }
         }
         const entry: QueuedReportEntry = {
-          ...payload,
+          ...requestPayload,
           _localId: uniqueLocalId,
           _retryCount: 0,
         };

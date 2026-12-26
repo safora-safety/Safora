@@ -25,6 +25,7 @@ export interface CreateReportData {
   duplicateOf?: number | null;
   exifFlagged?: boolean;
   exifMetadata?: Record<string, unknown> | null;
+  showReporterName?: boolean;
 }
 
 export class ReportRepository {
@@ -181,12 +182,12 @@ export class ReportRepository {
         `INSERT INTO reports (
            user_id, category, title, description,
            severity, latitude, longitude, location,
-           photo_url, source, duplicate_of, exif_flagged, exif_metadata, confirmations_count, status
+           photo_url, source, duplicate_of, exif_flagged, exif_metadata, show_reporter_name, confirmations_count, status
          )
          VALUES (
            $1, $2, $3, $4,
            $5, $6, $7, ST_SetSRID(ST_MakePoint($7, $6), 4326)::geography,
-           $8, COALESCE($9, 'community_crowdsource'), $10, $11, $12::jsonb, 0, 'active'
+           $8, COALESCE($9, 'community_crowdsource'), $10, $11, $12::jsonb, $13, 0, 'active'
          )
          RETURNING *;`,
         [
@@ -202,6 +203,7 @@ export class ReportRepository {
           duplicateParent ? Number(duplicateParent.id) : data.duplicateOf ?? null,
           Boolean(data.exifFlagged),
           data.exifMetadata ? JSON.stringify(data.exifMetadata) : null,
+          data.category === "harassment" ? false : Boolean(data.showReporterName),
         ],
       );
 
@@ -220,12 +222,12 @@ export class ReportRepository {
       `INSERT INTO reports (
          user_id, category, title, description,
          severity, latitude, longitude, location,
-         photo_url, source, duplicate_of, exif_flagged, exif_metadata, confirmations_count, status
+         photo_url, source, duplicate_of, exif_flagged, exif_metadata, show_reporter_name, confirmations_count, status
        )
        VALUES (
          $1, $2, $3, $4,
          $5, $6, $7, ST_SetSRID(ST_MakePoint($7, $6), 4326)::geography,
-         $8, COALESCE($9, 'community_crowdsource'), $10, $11, $12::jsonb, 0, 'active'
+         $8, COALESCE($9, 'community_crowdsource'), $10, $11, $12::jsonb, $13, 0, 'active'
        )
        RETURNING *;`,
       [
@@ -241,6 +243,7 @@ export class ReportRepository {
         data.duplicateOf ?? null,
         Boolean(data.exifFlagged),
         data.exifMetadata ? JSON.stringify(data.exifMetadata) : null,
+        data.category === "harassment" ? false : Boolean(data.showReporterName),
       ],
     );
     return result.rows[0];

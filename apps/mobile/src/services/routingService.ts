@@ -65,6 +65,7 @@ export interface FootRouteResult {
   coordinates: RouteCoord[];
   distanceMeters: number;
   durationSeconds: number;
+  steps?: RouteStep[];
 }
 
 export interface PlaceSearchResult {
@@ -242,6 +243,7 @@ export const fetchFootRoute = async (
         durationSeconds:
           route.durationS ||
           calculateTravelTimes(route.distanceM).walkSeconds,
+        steps: Array.isArray(route.steps) ? route.steps : undefined,
       };
     }
   } catch (err) {
@@ -290,11 +292,13 @@ export const fetchWalkingPaths = async (
           coordinates: first.coordinates,
           distanceMeters: Math.round(first.distanceM),
           durationSeconds: Math.round(first.durationS),
+          steps: Array.isArray(first.steps) ? first.steps : undefined,
         },
         shortcut: {
           coordinates: second.coordinates,
           distanceMeters: Math.round(second.distanceM),
           durationSeconds: Math.round(second.durationS),
+          steps: Array.isArray(second.steps) ? second.steps : undefined,
         },
         safestRoute: first,
         warning: data.warning,
@@ -305,6 +309,7 @@ export const fetchWalkingPaths = async (
         coordinates: routes[0].coordinates,
         distanceMeters: Math.round(routes[0].distanceM),
         durationSeconds: Math.round(routes[0].durationS),
+        steps: Array.isArray(routes[0].steps) ? routes[0].steps : undefined,
       };
       return {
         mainRoad: only,

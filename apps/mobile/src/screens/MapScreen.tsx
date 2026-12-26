@@ -60,6 +60,7 @@ import {
   stopSpeaking,
 } from '../services/ttsService';
 import { AppLanguage } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
 import { Vibration } from 'react-native';
 import { ReportService } from '../services/reportService';
 import { ReportHazardModal } from '../components/hazards/ReportHazardModal';
@@ -104,6 +105,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   );
   const navigation = useNavigation<any>();
   const { colors, isDark } = useTheme();
+  const { t, language: appLanguage } = useLanguage();
   const { isGuest } = useAuthStore();
   const mapRef = useRef<OpenMapViewRef | null>(null);
   const searchSeqRef = useRef(0);
@@ -195,6 +197,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       })
       .catch(() => {});
   }, [isFocused]);
+
+  useEffect(() => {
+    setNavLanguage(appLanguage);
+  }, [appLanguage]);
 
   // Load saved language preference for live TTS voice directions
   useEffect(() => {
@@ -971,7 +977,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           pointerEvents="box-none"
         >
           <FloatingSearchCapsule
-            placeholder="Where are you walking to?"
+            placeholder={t('map_search_placeholder')}
             safetyScore={safetyScore}
             onScorePress={() => {
               if (safetyScore !== null) {
@@ -1053,7 +1059,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                         { color: colors.textSecondary },
                       ]}
                     >
-                      Recent Searches
+                      {t('map_recent_searches')}
                     </Text>
                   </View>
                   <TouchableOpacity
@@ -1068,7 +1074,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                         { color: colors.primary },
                       ]}
                     >
-                      Clear
+                      {t('map_clear')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -1258,8 +1264,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 />
                 <Text style={styles.mapUtilityPillText} numberOfLines={1}>
                   {showSafePlaces
-                    ? `Safe Stops (${safePlaceMarkers.length})`
-                    : 'Safe Stops'}
+                    ? `${t('map_safe_stops')} (${safePlaceMarkers.length})`
+                    : t('map_safe_stops')}
                 </Text>
               </TouchableOpacity>
 
@@ -1282,7 +1288,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               >
                 <Feather name="star" size={12} color="#F59E0B" />
                 <Text style={styles.mapUtilityPillText} numberOfLines={1}>
-                  Rate Area
+                  {t('map_rate_area')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -1312,7 +1318,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     {shownDist > 0 ? `In ${formatDistance(shownDist)} • ` : ''}
                     {formatDistance(activeRoute.distanceMeters)} •{' '}
                     {formatDurationText(getActiveRouteEtaSeconds())}
-                    {voiceNavEnabled ? ' • Voice ON' : ''}
+                    {voiceNavEnabled ? ` • ${t('map_voice_on')}` : ''}
                   </Text>
                 </View>
                 <TouchableOpacity

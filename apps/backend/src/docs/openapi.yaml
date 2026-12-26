@@ -106,6 +106,14 @@ components:
         status:
           type: string
           enum: [active, resolved, duplicate, fake]
+        showReporterName:
+          type: boolean
+          default: false
+          description: Staff/entity field; forced false for harassment reports.
+        reporterDisplay:
+          type: string
+          nullable: true
+          description: Public first-name-only display when showReporterName is true and category is not harassment.
 
 security:
   - bearerAuth: []
@@ -557,6 +565,10 @@ paths:
                 latitude: { type: number }
                 longitude: { type: number }
                 photo_url: { type: string, format: uri, nullable: true }
+                showReporterName:
+                  type: boolean
+                  default: false
+                  description: Optional per-report opt-in to display reporter first name publicly (forced false for harassment).
       responses:
         '201':
           description: Hazard report submitted
@@ -2475,5 +2487,26 @@ paths:
       responses:
         '200':
           description: Earthquake feed checked and advisories upserted
+        '401':
+          description: Invalid internal tick secret
+
+  /internal/sachet-check:
+    post:
+      summary: Scheduled NDMA Sachet CAP/RSS poller for Uttarakhand advisories (M8)
+      tags: [Internal / Watchdog]
+      security:
+        - internalSecret: []
+      responses:
+        '200':
+          description: Sachet RSS feed checked (soft-fails with available=false if upstream unreachable)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  checked: { type: integer }
+                  inserted: { type: integer }
+                  available: { type: boolean }
         '401':
           description: Invalid internal tick secret

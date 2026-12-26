@@ -106,6 +106,8 @@ export interface HazardReport {
   duplicateOf?: string | number | null;
   exifFlagged?: boolean;
   exifWarning?: string | null;
+  showReporterName?: boolean;
+  reporterDisplay?: string | null;
   createdAt?: string;
 }
 

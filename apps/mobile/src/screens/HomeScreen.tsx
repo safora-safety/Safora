@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useAuthStore } from '../store/authStore';
 import { useTheme } from '../theme/ThemeContext';
+import { useLanguage } from '../i18n/LanguageContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SirenService } from '../services/sirenService';
 import {
@@ -84,6 +85,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   );
   const { user, isGuest } = useAuthStore();
   const { colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const [coords, setCoords] = useState<LocationCoordinates>(CAMPUS_COORDINATES);
   const [safetyScore, setSafetyScore] = useState<SafetyScoreResponse | null>(
     null,
@@ -850,7 +852,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             searchQuery=""
             onSearchChange={() => {}}
             onClear={() => {}}
-            placeholder="Where are you walking to?"
+            placeholder={t('home_search_placeholder')}
             safetyScore={safetyScore ? safetyScore.safetyScore : null}
           />
         </View>
@@ -981,7 +983,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 <Text
                   style={[styles.scoreCardTitle, { color: colors.textPrimary }]}
                 >
-                  Community Safety Index
+                  {t('home_safety_index')}
                 </Text>
                 <Text style={[styles.scoreCardSub, { color: colors.danger }]}>
                   Couldn't load your safety score
@@ -1029,7 +1031,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 <Text
                   style={[styles.scoreCardTitle, { color: colors.textPrimary }]}
                 >
-                  Community Safety Index
+                  {t('home_safety_index')}
                 </Text>
                 <Text
                   style={[styles.scoreCardSub, { color: colors.textSecondary }]}
@@ -1106,7 +1108,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               marginBottom: 4,
             }}
           >
-            <Text style={styles.sosHeading}>INSTANT EMERGENCY SOS</Text>
+            <Text style={styles.sosHeading}>{t('home_instant_sos')}</Text>
             {isGuest && (
               <View
                 style={[
@@ -1231,7 +1233,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 fontWeight: '800',
               }}
             >
-              Check-in Timer
+              {t('home_checkin_timer')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -1268,7 +1270,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 fontWeight: '800',
               }}
             >
-              Mutual Contacts
+              {t('home_mutual_contacts')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1381,7 +1383,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             >
               {isSirenActive
                 ? 'SIREN ACTIVE — TAP TO STOP'
-                : 'Personal Panic Siren'}
+                : t('home_panic_siren')}
             </Text>
             <Text
               style={[
@@ -1417,49 +1419,53 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
 
         {/* Core Services Grid */}
         <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-          Safety Tools & Services
+          {t('home_safety_tools')}
         </Text>
         <View style={styles.gridContainer}>
           {[
             {
+              key: 'Safe Walk',
               iconName: 'walking',
               iconFamily: 'fa' as const,
               iconColor: '#10B981',
-              title: 'Safe Walk',
+              title: t('tab_safe_walk'),
               desc: 'Turn-by-turn road escort with arrival alert',
               action: 'Start Route →',
               tab: 'SafeWalk' as const,
             },
             {
+              key: 'Report Hazard',
               iconName: 'alert-triangle',
               iconFamily: 'feather' as const,
               iconColor: '#F59E0B',
-              title: 'Report Hazard',
+              title: t('home_report_hazard'),
               desc: 'Pin broken lights with photo proof',
               action: 'Pin Hazard →',
               tab: 'Map' as const,
             },
             {
+              key: 'Live Heatmap',
               iconName: 'map',
               iconFamily: 'feather' as const,
               iconColor: '#38BDF8',
-              title: 'Live Heatmap',
+              title: t('home_live_heatmap'),
               desc: 'Verified street safety scores & search bar',
               action: 'View Map →',
               tab: 'Map' as const,
             },
             {
+              key: 'Guardian Network',
               iconName: 'users',
               iconFamily: 'feather' as const,
               iconColor: '#A855F7',
-              title: 'Guardian Network',
+              title: t('home_guardian_network'),
               desc: 'Emergency contacts & family notification loop',
               action: 'Manage →',
               tab: 'Profile' as const,
             },
           ].map(item => (
             <TouchableOpacity
-              key={item.title}
+              key={item.key}
               style={[
                 styles.gridCard,
                 {
@@ -1468,7 +1474,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 },
               ]}
               onPress={() => {
-                if (item.title === 'Report Hazard' && isGuest) {
+                if (item.key === 'Report Hazard' && isGuest) {
                   Alert.alert(
                     'Citizen Account Required',
                     'To maintain safety radar integrity and prevent false alarms, hazard reporting requires a registered citizen account.',
@@ -1484,9 +1490,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 }
                 onNavigateTab?.(
                   item.tab,
-                  item.title === 'Live Heatmap'
+                  item.key === 'Live Heatmap'
                     ? { showHeatmap: true }
-                    : item.title === 'Report Hazard'
+                    : item.key === 'Report Hazard'
                       ? { openReport: true }
                       : undefined,
                 );

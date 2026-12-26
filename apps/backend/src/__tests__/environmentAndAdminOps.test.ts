@@ -12,6 +12,7 @@ import { UserRepository } from "../repositories/userRepository";
 import { SosRepository } from "../repositories/sosRepository";
 import { RetentionService } from "../services/retentionService";
 import { ChatService } from "../services/chatService";
+import { FirebaseService } from "../services/firebaseService";
 import app from "../app";
 
 const realFetch = global.fetch;
@@ -192,6 +193,9 @@ describe("V2 Phase 8 — WX-1..3 Environmental Hazards & Admin Ops", () => {
       rows: [{ id: 1 }],
       rowCount: 1,
     } as any);
+    jest
+      .spyOn(FirebaseService, "sendTopicAlert")
+      .mockResolvedValueOnce({ skipped: true });
 
     const result = await WeatherService.pollUsgsEarthquakes({
       centerLabel: "Uttarakhand Hub",

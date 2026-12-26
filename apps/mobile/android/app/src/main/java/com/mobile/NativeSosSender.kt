@@ -1,6 +1,7 @@
 package com.mobile
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -44,6 +45,9 @@ object NativeSosSender {
     private const val MAX_STALE_LOCATION_AGE_MS = 15L * 60L * 1000L
     private const val FAILURE_CHANNEL_ID = "emergency_sos"
     private const val FAILURE_NOTIFICATION_ID = 9003
+    private const val CHANNEL_ID_SOS_STATUS = "sos_status"
+    private const val AUDIO_PROMPT_NOTIFICATION_ID = 9004
+    private const val AUDIO_PROMPT_REQUEST_CODE = 904
     private const val RETRY_PREFS_NAME = "safora_native_sos_retry_queue"
     private const val KEY_PENDING_SOS_QUEUE = "pending_sos_requests"
     private const val KEY_PENDING_SMS_QUEUE = "pending_sms_status_callbacks"
@@ -227,6 +231,15 @@ object NativeSosSender {
                         } catch (e: Exception) {
                             Log.w(TAG, "Audio start skipped from background trigger: ${e.message}")
                         }
+                    } else if (
+                        ContextCompat.checkSelfPermission(
+                            appCtx,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        // M6 Approach C: Android 11+ restricts starting a microphone FGS silently
+                        // from the background without user interaction or a visible activity.
+                        showTapToRecordAudioNotification(appCtx, alertId)
                     }
                 } else {
                     flushPendingSmsOutcomes(appCtx, apiBase, token, null)
@@ -625,6 +638,60 @@ object NativeSosSender {
         try {
             if (wl != null && wl.isHeld) wl.release()
         } catch (_: Exception) {}
+    }
+
+    private fun showTapToRecordAudioNotification(context: Context, alertId: String) {
+        try {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID_SOS_STATUS,
+                    "SOS Status & Audio Prompt",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "SOS confirmation and quick-tap audio recording prompt"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val recordIntent = Intent(context, SafeWalkService::class.java).apply {
+                action = SafeWalkService.ACTION_RECORD_AUDIO
+                putExtra(SafeWalkService.EXTRA_ALERT_ID, alertId)
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val recordPending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    context,
+                    AUDIO_PROMPT_REQUEST_CODE,
+                    recordIntent,
+                    pendingFlags,
+                )
+            } else {
+                PendingIntent.getService(
+                    context,
+                    AUDIO_PROMPT_REQUEST_CODE,
+                    recordIntent,
+                    pendingFlags,
+                )
+            }
+            val body = "Guardians have been alerted. Tap to start live ambient audio recording."
+            val notif = NotificationCompat.Builder(context, CHANNEL_ID_SOS_STATUS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("SOS sent — tap to record audio")
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(recordPending)
+                .build()
+            nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, notif)
+            Log.i(TAG, "Posted tap-to-record audio notification (alertId=$alertId)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed showing tap-to-record audio notification: ${e.message}")
+        }
     }
 
     private fun showFailureNotification(context: Context, title: String, body: String) {

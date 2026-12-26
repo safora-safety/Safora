@@ -35,6 +35,7 @@ import { MedicalCardData } from '@safora/shared-types';
 import { HelplinesSection } from '../components/profile/HelplinesSection';
 import { ContactsModal } from '../components/chat/ContactsModal';
 import { useTheme } from '../theme/ThemeContext';
+import { useLanguage } from '../i18n/LanguageContext';
 import { SosService } from '../services/sosService';
 import { getCurrentCoordinates } from '../services/locationService';
 import {
@@ -67,6 +68,7 @@ export const ProfileScreen: React.FC = () => {
   const navigation = useNavigation<any>();
   const { user, isGuest, logout, setUser } = useAuthStore();
   const { colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
   const [showEditModal, setShowEditModal] = useState(false);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
@@ -972,12 +974,12 @@ export const ProfileScreen: React.FC = () => {
       >
         <View style={{ flex: 1 }}>
           <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
-            Profile & Safety
+            {t('profile_title')}
           </Text>
           <Text
             style={[styles.headerSubtitle, { color: colors.textSecondary }]}
           >
-            Citizen credentials & emergency dispatch
+            {t('profile_subtitle')}
           </Text>
         </View>
 
@@ -1240,7 +1242,7 @@ export const ProfileScreen: React.FC = () => {
           >
             <Feather name="edit-2" size={12} color={colors.textPrimary} />
             <Text style={[styles.editBtnText, { color: colors.textPrimary }]}>
-              Edit
+              {t('profile_edit')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1315,7 +1317,7 @@ export const ProfileScreen: React.FC = () => {
         <View style={styles.sectionHeader}>
           <View style={styles.sectionTitleWrap}>
             <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-              Safety Guardians & Escort Network
+              {t('profile_guardians_title')}
             </Text>
             <Text style={[styles.sectionSub, { color: colors.textSecondary }]}>
               Two-way safety network for live walk tracking & emergency alerts
@@ -1327,7 +1329,7 @@ export const ProfileScreen: React.FC = () => {
               style={[styles.addBtn, { backgroundColor: colors.primary }]}
               activeOpacity={0.8}
             >
-              <Text style={styles.addBtnText}>+ Add Contact</Text>
+              <Text style={styles.addBtnText}>{t('profile_add_contact')}</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -1349,7 +1351,7 @@ export const ProfileScreen: React.FC = () => {
                   styles.guardianTabBtnTextActive,
               ]}
             >
-              My Guardians ({customContacts.length})
+              {t('profile_my_guardians')} ({customContacts.length})
             </Text>
           </TouchableOpacity>
 
@@ -2120,7 +2122,7 @@ export const ProfileScreen: React.FC = () => {
             activeOpacity={0.8}
           >
             <Feather name="log-out" size={15} color="#EF4444" />
-            <Text style={styles.logoutBtnText}>Sign Out</Text>
+            <Text style={styles.logoutBtnText}>{t('profile_sign_out')}</Text>
           </TouchableOpacity>
         )}
       </ScrollView>

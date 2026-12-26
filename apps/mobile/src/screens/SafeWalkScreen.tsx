@@ -69,6 +69,19 @@ import {
 import { getBatteryLevel } from 'react-native-device-info';
 import { ChatThreadModal } from '../components/chat/ChatThreadModal';
 import { triggerHapticPattern } from '../utils/haptics';
+import { RouteStep } from '@safora/shared-types';
+import {
+  evaluateNavigationTick,
+  getDefaultNavPrefs,
+} from '../services/navigationService';
+import {
+  formatVoiceInstruction,
+  isHeadphonesConnected,
+  speakDirection,
+  stopSpeaking,
+} from '../services/ttsService';
+import { AppLanguage } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export interface SafeWalkScreenProps {
   initialDestination?: {
@@ -110,6 +123,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
   );
   const { colors, isDark } = useTheme();
+  const { t, language: appLanguage } = useLanguage();
   const { isGuest, token } = useAuthStore();
   const mapRef = useRef<OpenMapViewRef | null>(null);
   const [userPos, setUserPos] =
@@ -138,6 +152,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const [searchResults, setSearchResults] = useState<PlaceSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [routeCoords, setRouteCoords] = useState<RouteCoord[]>([]);
+  const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [routeDistanceMeters, setRouteDistanceMeters] = useState(
     initialDestination ? 850 : 0,
   );
@@ -146,12 +161,30 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   );
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
   const [selectedMode, setSelectedMode] = useState<TransportMode>('walk');
+  const [voiceNavEnabled, setVoiceNavEnabled] = useState<boolean>(
+    () => getDefaultNavPrefs('walk').voiceEnabled,
+  );
+  const [voiceNavTip, setVoiceNavTip] = useState<string | null>(null);
+  const [navLanguage, setNavLanguage] = useState<AppLanguage>('en');
   const [selectedStrategy, setSelectedStrategy] =
     useState<RouteStrategy>('safest');
   const [dualRoutes, setDualRoutes] = useState<DualWalkingRoutesResult | null>(
     null,
   );
   const [walkingSpeedMs, setWalkingSpeedMs] = useState<number>(1.4);
+
+  const navAnnouncedKeysRef = useRef<Set<string>>(new Set());
+  const navOffRouteSinceRef = useRef<number | null>(null);
+  const routeCoordsRef = useRef<RouteCoord[]>(routeCoords);
+  routeCoordsRef.current = routeCoords;
+  const routeStepsRef = useRef<RouteStep[]>(routeSteps);
+  routeStepsRef.current = routeSteps;
+  const selectedModeRef = useRef<TransportMode>(selectedMode);
+  selectedModeRef.current = selectedMode;
+  const voiceNavEnabledRef = useRef<boolean>(voiceNavEnabled);
+  voiceNavEnabledRef.current = voiceNavEnabled;
+  const navLanguageRef = useRef<AppLanguage>(navLanguage);
+  navLanguageRef.current = navLanguage;
 
   const travelTimes: MultiModalTravelTimes =
     calculateTravelTimes(routeDistanceMeters);
@@ -162,6 +195,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       const active =
         strategy === 'safest' ? dualRoutes.mainRoad : dualRoutes.shortcut;
       setRouteCoords(active.coordinates);
+      setRouteSteps(active.steps || dualRoutes.safestRoute?.steps || []);
       setRouteDistanceMeters(active.distanceMeters);
       setRouteDurationSeconds(active.durationSeconds);
     }
@@ -175,10 +209,14 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     setDestPos(null);
     setDualRoutes(null);
     setRouteCoords([]);
+    setRouteSteps([]);
     setRouteDistanceMeters(0);
     setRouteDurationSeconds(0);
     setSearchQuery('');
     setSearchResults([]);
+    setVoiceNavTip(null);
+    navAnnouncedKeysRef.current = new Set();
+    navOffRouteSinceRef.current = null;
   };
 
   // Active Journey state synced with persistent Zustand store
@@ -305,6 +343,78 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     });
   }, []);
 
+  // Keep voice direction language synced with saved preference
+  useEffect(() => {
+    setNavLanguage(appLanguage);
+  }, [appLanguage]);
+
+  useEffect(() => {
+    if (!isFocused) return;
+    AsyncStorage.getItem('@safora_pref_language')
+      .then(val => {
+        if (val === 'hi' || val === 'en') setNavLanguage(val);
+      })
+      .catch(() => {});
+  }, [isFocused]);
+
+  // Reset voice default per transport mode while idle (walk defaults OFF per safety rule)
+  useEffect(() => {
+    if (!isActive) {
+      const defaults = getDefaultNavPrefs(selectedMode);
+      setVoiceNavEnabled(defaults.voiceEnabled);
+      setVoiceNavTip(null);
+    }
+  }, [selectedMode, isActive]);
+
+  // Stop speech cleanly when walk ends or screen unmounts
+  useEffect(() => {
+    if (!isActive) {
+      navAnnouncedKeysRef.current = new Set();
+      navOffRouteSinceRef.current = null;
+      setVoiceNavTip(null);
+      stopSpeaking().catch(() => {});
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeaking().catch(() => {});
+    };
+  }, []);
+
+  const handleToggleVoiceNav = async () => {
+    if (voiceNavEnabled) {
+      setVoiceNavEnabled(false);
+      setVoiceNavTip(null);
+      await stopSpeaking();
+      return;
+    }
+
+    const mode = selectedModeRef.current;
+    const basePrefs = getDefaultNavPrefs(mode);
+    const headphones = await isHeadphonesConnected();
+    setVoiceNavEnabled(true);
+
+    if (basePrefs.earphoneOnly && !headphones) {
+      setVoiceNavTip(t('safe_walk_earphone_tip'));
+      return;
+    }
+
+    setVoiceNavTip(null);
+    const steps = routeStepsRef.current;
+    if (steps.length > 0) {
+      const firstStep = steps[0];
+      const phrase = formatVoiceInstruction(
+        firstStep,
+        firstStep.distanceM ?? 0,
+        navLanguageRef.current,
+      );
+      if (phrase) {
+        speakDirection(phrase, navLanguageRef.current).catch(() => {});
+      }
+    }
+  };
+
   // Live GPS tracking when Safe Walk escort is active
   useEffect(() => {
     if (!isActive) return;
@@ -325,6 +435,55 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         updatedCoords.speed <= 4.5
       ) {
         setWalkingSpeedMs(updatedCoords.speed);
+      }
+
+      // Live turn-by-turn voice & haptic evaluation (M5)
+      const activeSteps = routeStepsRef.current;
+      const activePolyline = routeCoordsRef.current;
+      if (activeSteps.length > 0 && activePolyline.length > 0) {
+        const mode = selectedModeRef.current;
+        const basePrefs = getDefaultNavPrefs(mode);
+        const wantsVoice = voiceNavEnabledRef.current;
+        isHeadphonesConnected()
+          .then(headphones => {
+            if (wantsVoice && basePrefs.earphoneOnly && headphones) {
+              setVoiceNavTip(null);
+            }
+            const tick = evaluateNavigationTick({
+              position: {
+                latitude: updatedCoords.latitude,
+                longitude: updatedCoords.longitude,
+              },
+              polyline: activePolyline,
+              steps: activeSteps,
+              mode,
+              nowMs: Date.now(),
+              prevOffRouteSinceMs: navOffRouteSinceRef.current,
+              announcedKeys: navAnnouncedKeysRef.current,
+              prefs: { ...basePrefs, voiceEnabled: wantsVoice },
+              headphonesConnected: headphones,
+            });
+            navAnnouncedKeysRef.current = tick.announcedKeys;
+            navOffRouteSinceRef.current = tick.offRouteSinceMs;
+
+            const targetStep = tick.nextStep ?? tick.currentStep;
+            if (tick.shouldAnnounce && targetStep) {
+              const phrase = formatVoiceInstruction(
+                targetStep,
+                tick.distanceToNextTurnM,
+                navLanguageRef.current,
+              );
+              if (phrase) {
+                speakDirection(phrase, navLanguageRef.current).catch(() => {});
+              }
+            }
+            if (tick.hapticPattern) {
+              try {
+                Vibration.vibrate(tick.hapticPattern, false);
+              } catch {}
+            }
+          })
+          .catch(() => {});
       }
 
       // Stream live coordinates to backend during active walk
@@ -418,6 +577,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       const active =
         selectedStrategy === 'safest' ? paths.mainRoad : paths.shortcut;
       setRouteCoords(active.coordinates);
+      setRouteSteps(active.steps || paths.safestRoute?.steps || []);
       setRouteDistanceMeters(active.distanceMeters);
       setRouteDurationSeconds(active.durationSeconds);
     } catch {
@@ -898,6 +1058,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   };
 
   const handleCompleteWalk = async () => {
+    stopSpeaking().catch(() => {});
+    setVoiceNavTip(null);
     let serverSyncFailed = false;
     if (journeyId) {
       leaveJourneyRoom(journeyId);
@@ -947,6 +1109,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           text: 'Yes, Stop Walk',
           style: 'destructive',
           onPress: async () => {
+            stopSpeaking().catch(() => {});
+            setVoiceNavTip(null);
             const jId = journeyId;
             let serverSyncFailed = false;
             if (jId) {
@@ -1220,12 +1384,12 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         >
           <View>
             <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
-              Safe Walk Escort
+              {t('safe_walk_title')}
             </Text>
             <Text
               style={[styles.headerSubtitle, { color: colors.textSecondary }]}
             >
-              Search or tap map to set road destination
+              {t('safe_walk_subtitle')}
             </Text>
           </View>
         </View>
@@ -1302,6 +1466,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           deviationCountdown={deviationCountdown}
           destinationName={destPos?.name || 'Destination'}
           topInset={topInset}
+          showVoiceToggle={routeSteps.length > 0}
+          voiceEnabled={voiceNavEnabled}
+          onToggleVoice={handleToggleVoiceNav}
+          voiceTip={voiceNavTip}
         />
       )}
 
@@ -1353,7 +1521,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 placeholder={
                   destPos
                     ? `Destination: ${destPos.name}`
-                    : 'Search destination (e.g. Clock Tower, Metro...)'
+                    : t('safe_walk_search_placeholder')
                 }
                 placeholderTextColor={
                   destPos ? colors.textPrimary : colors.textMuted
@@ -1550,7 +1718,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                     { color: colors.textPrimary },
                   ]}
                 >
-                  Set Road Destination
+                  {t('safe_walk_set_destination')}
                 </Text>
                 <Text
                   style={[
@@ -1589,7 +1757,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                       fontWeight: '800',
                     }}
                   >
-                    Walk With Me (No Destination Needed)
+                    {t('safe_walk_walk_with_me')}
                   </Text>
                   <Text style={{ color: colors.textMuted, fontSize: 11 }}>
                     Quick live guardian share for {walkWithMeMinutes} minutes
@@ -1674,7 +1842,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                         fontWeight: '800',
                       }}
                     >
-                      Start Share
+                      {t('safe_walk_start_share')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -1708,8 +1876,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             <View style={{ flex: 1 }}>
               <HoldToConfirmButton
                 onConfirmed={handleCompleteWalk}
-                label="Hold to Complete"
-                confirmedLabel="Reached Safely!"
+                label={t('safe_walk_hold_complete')}
+                confirmedLabel={t('safe_walk_reached_safely')}
               />
             </View>
 
@@ -1733,7 +1901,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 <Text
                   style={[styles.cancelWalkBtnSmallText, { color: colors.primary }]}
                 >
-                  Chat
+                  {t('safe_walk_chat')}
                 </Text>
               </TouchableOpacity>
             )}
@@ -1748,7 +1916,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
               accessibilityLabel="Cancel safe walk escort"
             >
               <Feather name="x" size={13} color="#EF4444" />
-              <Text style={styles.cancelWalkBtnSmallText}>Cancel</Text>
+              <Text style={styles.cancelWalkBtnSmallText}>{t('common_cancel')}</Text>
             </TouchableOpacity>
           </View>
 
