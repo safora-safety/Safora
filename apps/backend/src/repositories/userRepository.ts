@@ -256,9 +256,10 @@ export class UserRepository {
       role?: string;
       limit?: number;
       offset?: number;
+      nameOnlySearch?: boolean;
     } = {},
   ): Promise<UserRow[]> {
-    const { search, role, limit = 50, offset = 0 } = options;
+    const { search, role, limit = 50, offset = 0, nameOnlySearch = false } = options;
     const conditions: string[] = [];
     const values: any[] = [];
     let idx = 1;
@@ -266,7 +267,9 @@ export class UserRepository {
     if (search && search.trim()) {
       const escapedSearch = search.trim().replace(/[\\%_]/g, "\\$&");
       conditions.push(
-        `(name ILIKE $${idx} ESCAPE '\\' OR email ILIKE $${idx} ESCAPE '\\' OR phone ILIKE $${idx} ESCAPE '\\')`,
+        nameOnlySearch
+          ? `name ILIKE $${idx} ESCAPE '\\'`
+          : `(name ILIKE $${idx} ESCAPE '\\' OR email ILIKE $${idx} ESCAPE '\\' OR phone ILIKE $${idx} ESCAPE '\\')`,
       );
       values.push(`%${escapedSearch}%`);
       idx++;
@@ -298,9 +301,9 @@ export class UserRepository {
   }
 
   static async countAll(
-    options: { search?: string; role?: string } = {},
+    options: { search?: string; role?: string; nameOnlySearch?: boolean } = {},
   ): Promise<number> {
-    const { search, role } = options;
+    const { search, role, nameOnlySearch = false } = options;
     const conditions: string[] = [];
     const values: any[] = [];
     let idx = 1;
@@ -308,7 +311,9 @@ export class UserRepository {
     if (search && search.trim()) {
       const escapedSearch = search.trim().replace(/[\\%_]/g, "\\$&");
       conditions.push(
-        `(name ILIKE $${idx} ESCAPE '\\' OR email ILIKE $${idx} ESCAPE '\\' OR phone ILIKE $${idx} ESCAPE '\\')`,
+        nameOnlySearch
+          ? `name ILIKE $${idx} ESCAPE '\\'`
+          : `(name ILIKE $${idx} ESCAPE '\\' OR email ILIKE $${idx} ESCAPE '\\' OR phone ILIKE $${idx} ESCAPE '\\')`,
       );
       values.push(`%${escapedSearch}%`);
       idx++;
@@ -332,14 +337,24 @@ export class UserRepository {
   static async updateRole(
     id: string | number,
     role: string,
+    bumpTokenVersion = false,
   ): Promise<UserRow | null> {
-    const result = await db.query(
-      `UPDATE users
-       SET role = $1
-       WHERE id = $2
-       RETURNING ${USER_PUBLIC_COLUMNS};`,
-      [role, id],
-    );
+    const result = bumpTokenVersion
+      ? await db.query(
+          `UPDATE users
+           SET role = $1,
+               token_version = token_version + 1
+           WHERE id = $2
+           RETURNING ${USER_PUBLIC_COLUMNS};`,
+          [role, id],
+        )
+      : await db.query(
+          `UPDATE users
+           SET role = $1
+           WHERE id = $2
+           RETURNING ${USER_PUBLIC_COLUMNS};`,
+          [role, id],
+        );
     return result.rows[0] || null;
   }
 

@@ -115,6 +115,10 @@ const generateHtml = (
       font-size: 9px !important;
       padding: 2px 6px !important;
       border-radius: 6px 0 0 0 !important;
+      max-width: 78vw !important;
+      white-space: nowrap !important;
+      overflow: hidden !important;
+      text-overflow: ellipsis !important;
     }
     .leaflet-control-attribution a {
       color: #93C5FD !important;
@@ -122,6 +126,13 @@ const generateHtml = (
     }
     .leaflet-control-zoom { display: none !important; }
     
+    /* Crisp deep-obsidian styling for CARTO Dark Matter raster tiles */
+    .dark-canvas-tiles .leaflet-tile,
+    .leaflet-tile.dark-canvas-tiles,
+    .leaflet-layer.dark-canvas-tiles .leaflet-tile {
+      filter: brightness(0.84) contrast(1.22) saturate(1.15) !important;
+    }
+
     /* Watermark-free High-Tech Dark Matrix Leaflet Tiles */
     .dark-matrix-tiles .leaflet-tile,
     .leaflet-tile.dark-matrix-tiles,
@@ -289,33 +300,38 @@ const generateHtml = (
         return {
           kind: 'vector',
           styleUrl: remoteLightStyleUrl,
-          fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+          fallbackUrl: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+          fallbackSubdomains: 'abcd',
+          fallbackClassName: '',
           className: '',
-          maxNativeZoom: 16,
+          maxNativeZoom: 20,
           bg: '#F8FAFC',
-          attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles · Data from OpenStreetMap'
+          attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © CARTO · OpenStreetMap'
         };
       }
-      // MAP-1: Default uses OpenFreeMap vector tiles (true dark style in dark mode; zero tile.openstreetmap.org requests)
+      // MAP-1: Default uses OpenFreeMap vector tiles with CARTO Dark Matter/Voyager raster fallback (zero gray World_Dark_Gray_Base)
       return {
         kind: 'vector',
         styleUrl: isDark ? remoteDarkStyleUrl : remoteLightStyleUrl,
         fallbackUrl: isDark
-          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-          : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+          ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+          : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        fallbackSubdomains: 'abcd',
+        fallbackClassName: isDark ? 'dark-canvas-tiles' : '',
         className: '',
-        maxNativeZoom: 16,
+        maxNativeZoom: 20,
         bg: isDark ? '#070A11' : '#F8FAFC',
-        attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © OpenMapTiles · Data from OpenStreetMap'
+        attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © CARTO · OpenStreetMap'
       };
     }
 
     function createRasterFallback(cfg) {
       return L.tileLayer(cfg.fallbackUrl || cfg.url, {
-        maxZoom: 19,
+        maxZoom: 20,
         minZoom: 3,
         maxNativeZoom: cfg.maxNativeZoom || 16,
-        className: cfg.className || '',
+        subdomains: cfg.fallbackSubdomains || 'abc',
+        className: cfg.fallbackClassName != null ? cfg.fallbackClassName : (cfg.className || ''),
         noWrap: true,
         bounds: [[-85, -180], [85, 180]],
         crossOrigin: true,

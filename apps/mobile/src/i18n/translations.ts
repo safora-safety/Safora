@@ -23,8 +23,14 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     tab_map: 'Map',
     tab_map_radar: 'Map Radar',
     tab_safe_walk: 'Safe Walk',
+    tab_chat: 'Chat',
     tab_profile: 'Profile',
     tab_settings: 'Settings',
+
+    // Chat
+    chat_title: 'Safety Chat',
+    chat_subtitle: '1:1 messaging with accepted guardians',
+    chat_search_placeholder: 'Search contacts by name or email...',
 
     // Home
     home_search_placeholder: 'Where are you walking to?',
@@ -119,8 +125,14 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     tab_map: 'मैप',
     tab_map_radar: 'मैप रडार',
     tab_safe_walk: 'सेफ वॉक',
+    tab_chat: 'चैट',
     tab_profile: 'प्रोफ़ाइल',
     tab_settings: 'सेटिंग्स',
+
+    // Chat
+    chat_title: 'सुरक्षा चैट',
+    chat_subtitle: 'स्वीकृत गार्जियन के साथ 1:1 संदेश',
+    chat_search_placeholder: 'नाम या ईमेल से संपर्क खोजें...',
 
     // Home
     home_search_placeholder: 'आप कहाँ पैदल जा रहे हैं?',

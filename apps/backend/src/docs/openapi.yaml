@@ -1514,6 +1514,20 @@ paths:
         '200':
           description: Route options with geometry, steps, duration, safety score, and provider
 
+  /abuse-flags/mine:
+    get:
+      summary: List abuse flags submitted by the current staff member (read-only status)
+      tags: [Moderation & Abuse]
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [open, actioned, dismissed]
+      responses:
+        '200':
+          description: Caller's submitted abuse flags returned
+
   /abuse-flags:
     post:
       summary: Flag a suspicious user account for admin review (Staff-only; never auto-suspends)

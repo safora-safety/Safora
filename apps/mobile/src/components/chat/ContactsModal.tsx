@@ -162,12 +162,12 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
                           },
                         ]}
                       >
-                        <View style={{ flex: 1 }}>
-                          <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 14 }}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>
                             {c.name}
                           </Text>
                           {c.email ? (
-                            <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
+                            <Text style={{ color: colors.textSecondary, fontSize: 11 }} numberOfLines={1}>
                               {c.email}
                             </Text>
                           ) : null}
@@ -227,12 +227,12 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
                         },
                       ]}
                     >
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 14 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 14 }} numberOfLines={1}>
                           {c.name}
                         </Text>
                         {c.email ? (
-                          <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
+                          <Text style={{ color: colors.textSecondary, fontSize: 11 }} numberOfLines={1}>
                             {c.email}
                           </Text>
                         ) : null}

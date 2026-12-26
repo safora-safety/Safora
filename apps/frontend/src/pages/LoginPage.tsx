@@ -25,7 +25,7 @@ export const LoginPage: React.FC = () => {
         err?.code === 'FORBIDDEN_ROLE'
           ? err.message
           : err.response?.data?.message ||
-              'Authentication failed. Verify your authorized administrator credentials.'
+              'Authentication failed. Verify your authorized Admin or Moderator credentials.'
       );
     } finally {
       setIsSubmitting(false);
@@ -64,7 +64,7 @@ export const LoginPage: React.FC = () => {
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs uppercase font-mono tracking-wider text-gray-400 mb-1.5 font-semibold">
-                Administrator Email
+                Operator / Moderator Email
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-gray-500 absolute left-3.5 top-3.5" />
@@ -73,7 +73,7 @@ export const LoginPage: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@domain.com"
+                  placeholder="staff@safora.app"
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-obsidian-900 border border-white/10 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm text-white placeholder-gray-600 outline-none transition-all"
                 />
               </div>
@@ -119,7 +119,7 @@ export const LoginPage: React.FC = () => {
           </form>
 
           <div className="p-3 rounded-xl bg-obsidian-900/60 border border-white/5 text-[11px] text-gray-400 text-center font-mono">
-            Public registrations disabled. Access restricted to authorized security dispatchers.
+            Authorized Admins &amp; Moderators only. Citizens should use the Safora mobile app.
           </div>
         </div>
 

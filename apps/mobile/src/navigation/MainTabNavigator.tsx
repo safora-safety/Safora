@@ -15,9 +15,10 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { HomeScreen } from '../screens/HomeScreen';
 import { MapScreen } from '../screens/MapScreen';
 import { SafeWalkScreen } from '../screens/SafeWalkScreen';
+import { ChatScreen } from '../screens/ChatScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
 
-type TabKey = 'Home' | 'Map' | 'SafeWalk' | 'Profile';
+type TabKey = 'Home' | 'Map' | 'SafeWalk' | 'Chat' | 'Profile';
 
 interface TabItem {
   key: TabKey;
@@ -28,8 +29,9 @@ interface TabItem {
 
 const TABS: TabItem[] = [
   { key: 'Home', labelKey: 'tab_home', icon: 'home', family: 'feather' },
-  { key: 'Map', labelKey: 'tab_map_radar', icon: 'map', family: 'feather' },
+  { key: 'Map', labelKey: 'tab_map', icon: 'map', family: 'feather' },
   { key: 'SafeWalk', labelKey: 'tab_safe_walk', icon: 'walking', family: 'fa' },
+  { key: 'Chat', labelKey: 'tab_chat', icon: 'message-circle', family: 'feather' },
   { key: 'Profile', labelKey: 'tab_profile', icon: 'user', family: 'feather' },
 ];
 
@@ -157,6 +159,15 @@ export const MainTabNavigator: React.FC = () => {
         <View
           style={[
             styles.screenWrapper,
+            activeTab === 'Chat' ? styles.visible : styles.hidden,
+          ]}
+        >
+          <ChatScreen isFocused={activeTab === 'Chat'} />
+        </View>
+
+        <View
+          style={[
+            styles.screenWrapper,
             activeTab === 'Profile' ? styles.visible : styles.hidden,
           ]}
         >
@@ -186,6 +197,9 @@ export const MainTabNavigator: React.FC = () => {
               </View>
               <Text
                 style={[styles.tabLabel, isActive && styles.tabLabelActive]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
               >
                 {t(tab.labelKey)}
               </Text>
@@ -230,13 +244,14 @@ const styles = StyleSheet.create({
     elevation: 12,
   },
   tabButton: {
+    flex: 1,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 6,
-    paddingHorizontal: 14,
+    paddingHorizontal: 2,
     borderRadius: 12,
     position: 'relative',
-    minWidth: 70,
   },
   tabButtonActive: {
     backgroundColor: 'rgba(79, 70, 229, 0.12)',
@@ -244,7 +259,7 @@ const styles = StyleSheet.create({
   activeGlowLine: {
     position: 'absolute',
     top: -8,
-    width: 28,
+    width: 24,
     height: 3,
     borderRadius: 2,
     backgroundColor: colors.accent,
@@ -256,7 +271,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabLabel: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '600',
     color: colors.textMuted,
   },

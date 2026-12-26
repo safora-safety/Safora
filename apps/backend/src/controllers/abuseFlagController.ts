@@ -75,6 +75,52 @@ export async function createAbuseFlag(
   }
 }
 
+export async function listMyAbuseFlags(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user?.id) {
+      throw new AppError("Authentication required", 401);
+    }
+
+    const rawStatus = req.query.status as string | undefined;
+    let status: AbuseFlagStatus | undefined;
+
+    if (rawStatus !== undefined && rawStatus !== "") {
+      if (!VALID_STATUSES.includes(rawStatus as AbuseFlagStatus)) {
+        throw new AppError(
+          "Invalid status filter. Allowed values: open, actioned, dismissed",
+          400,
+        );
+      }
+      status = rawStatus as AbuseFlagStatus;
+    }
+
+    const flags = await AbuseFlagRepository.findByFlagger(
+      Number(req.user.id),
+      status,
+    );
+
+    const counts = { open: 0, actioned: 0, dismissed: 0 };
+    for (const f of flags) {
+      if (f.status === "open") counts.open += 1;
+      else if (f.status === "actioned") counts.actioned += 1;
+      else if (f.status === "dismissed") counts.dismissed += 1;
+    }
+
+    res.status(200).json({
+      success: true,
+      count: flags.length,
+      counts,
+      flags,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function listAbuseFlags(
   req: AuthenticatedRequest,
   res: Response,

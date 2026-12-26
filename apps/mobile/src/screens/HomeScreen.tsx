@@ -1194,7 +1194,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 color: colors.textPrimary,
                 fontSize: 12.5,
                 fontWeight: '800',
+                flexShrink: 1,
               }}
+              numberOfLines={1}
+              ellipsizeMode="tail"
             >
               {t('home_checkin_timer')}
             </Text>
@@ -1231,7 +1234,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 color: colors.textPrimary,
                 fontSize: 12.5,
                 fontWeight: '800',
+                flexShrink: 1,
               }}
+              numberOfLines={1}
+              ellipsizeMode="tail"
             >
               {t('home_mutual_contacts')}
             </Text>
