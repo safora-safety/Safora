@@ -36,13 +36,30 @@ class NotificationService {
       const hasPermission = await this.requestUserPermission();
       if (myGen !== this.initGeneration) return;
       if (hasPermission) {
-        await this.registerTokenWithBackend(true);
-        if (myGen !== this.initGeneration) return;
-        this.setupListeners();
-        this.isInitialized = true;
+        await this.completeInitializationAfterPermission(myGen);
       }
     } catch (err) {
       console.warn('[NotificationService] Initialization error:', err);
+    }
+  }
+
+  /**
+   * Registers the FCM token with the backend and attaches listeners without
+   * re-prompting the OS permission dialog (so startup can chain OS dialogs
+   * immediately before waiting on cold-start network requests).
+   */
+  public async completeInitializationAfterPermission(
+    existingGen?: number,
+  ): Promise<void> {
+    if (this.isInitialized) return;
+    const myGen = existingGen ?? ++this.initGeneration;
+    try {
+      await this.registerTokenWithBackend(true);
+      if (myGen !== this.initGeneration) return;
+      this.setupListeners();
+      this.isInitialized = true;
+    } catch (err) {
+      console.warn('[NotificationService] Background init error:', err);
     }
   }
 

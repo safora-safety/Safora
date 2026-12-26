@@ -15,6 +15,7 @@ import {
   BackHandler,
   Platform,
   NativeModules,
+  Keyboard,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -149,6 +150,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
   // Search & Routing state
   const [searchQuery, setSearchQuery] = useState('');
+  const suppressNextSearchRef = useRef(false);
   const [searchResults, setSearchResults] = useState<PlaceSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [routeCoords, setRouteCoords] = useState<RouteCoord[]>([]);
@@ -596,6 +598,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
   // Search input debouncer with AbortController cancellation
   useEffect(() => {
+    if (suppressNextSearchRef.current) {
+      suppressNextSearchRef.current = false;
+      return;
+    }
     if (!searchQuery.trim() || searchQuery.length < 2) {
       searchSeqRef.current++;
       setIsSearching(false);
@@ -798,6 +804,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const handleSelectPlace = (place: PlaceSearchResult) => {
     saveRecentSearch(place).catch(() => {});
     searchSeqRef.current++;
+    suppressNextSearchRef.current = true;
+    Keyboard.dismiss();
     setIsSearching(false);
     setDestPos({
       latitude: place.latitude,
@@ -1527,7 +1535,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                   destPos ? colors.textPrimary : colors.textMuted
                 }
                 value={searchQuery}
-                onChangeText={setSearchQuery}
+                onChangeText={text => {
+                  suppressNextSearchRef.current = false;
+                  setSearchQuery(text);
+                }}
                 returnKeyType="search"
                 onSubmitEditing={handleSubmitSearch}
               />

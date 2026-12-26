@@ -545,7 +545,7 @@ export const SettingsPage: React.FC = () => {
                   <option value="default">Dark Canvas (Obsidian Night)</option>
                   <option value="tactical">Tactical Gray (Minimalist)</option>
                   <option value="satellite">Satellite Imagery (Aerial)</option>
-                  <option value="street">Street Map (Voyager Color)</option>
+                  <option value="street">Street Map (Full Color)</option>
                 </select>
               </div>
 

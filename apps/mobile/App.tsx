@@ -72,32 +72,41 @@ function AppContent(): React.JSX.Element {
   const { colors, isDark } = useTheme();
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
   const isGuest = useAuthStore(state => state.isGuest);
+  const isHydrated = useAuthStore(state => state.isHydrated);
   const canReceiveAlerts = isAuthenticated && !isGuest;
 
   useEffect(() => {
-    if (!canReceiveAlerts) {
+    if (!isHydrated || !isAuthenticated) {
       return;
     }
 
     let cancelled = false;
 
-    // Request notification permission first, then location permission sequentially
-    // so Android never drops overlapping runtime permission dialogs on startup.
+    // Request OS runtime permissions back-to-back with ZERO network calls in between:
+    // Notification dialog -> Location dialog -> background FCM token registration.
     (async () => {
-      try {
-        await notificationService.initialize();
-      } catch {}
+      let hasNotifPermission = false;
+      if (canReceiveAlerts) {
+        try {
+          hasNotifPermission = await notificationService.requestUserPermission();
+        } catch {}
+      }
       if (!cancelled) {
         try {
           await requestLocationPermission();
         } catch {}
       }
+      if (!cancelled && canReceiveAlerts && hasNotifPermission) {
+        notificationService.completeInitializationAfterPermission().catch(() => {});
+      }
     })();
 
-    ensureSocketConnected().catch(() => {});
+    if (canReceiveAlerts) {
+      ensureSocketConnected().catch(() => {});
+    }
 
     const subscription = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active') {
+      if (nextState === 'active' && canReceiveAlerts) {
         ensureSocketConnected().catch(() => {});
       }
     });
@@ -106,7 +115,7 @@ function AppContent(): React.JSX.Element {
       cancelled = true;
       subscription.remove();
     };
-  }, [canReceiveAlerts]);
+  }, [isHydrated, isAuthenticated, canReceiveAlerts]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>

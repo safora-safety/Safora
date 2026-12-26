@@ -81,12 +81,11 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
     { url: string; attribution: string; className?: string; label: string; maxZoom?: number; subdomains?: string }
   > = {
     matrix: {
-      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> | SAFORA Operations',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap contributors | SAFORA Operations',
       className: 'dark-canvas-tiles',
       label: 'Dark Canvas',
-      maxZoom: 20,
-      subdomains: 'abcd',
+      maxZoom: 18,
     },
     tactical: {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
@@ -103,12 +102,11 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
       maxZoom: 18,
     },
     osm: {
-      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap contributors',
       className: '',
       label: 'Street Map',
-      maxZoom: 20,
-      subdomains: 'abcd',
+      maxZoom: 18,
     },
   };
 

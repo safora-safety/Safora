@@ -1,4 +1,9 @@
-import { listUsers, updateUserRole } from "../controllers/userController";
+import {
+  createUserByAdmin,
+  listUsers,
+  updateUserRole,
+} from "../controllers/userController";
+import { renderMailTemplate } from "../mail/templates";
 import { listMyAbuseFlags } from "../controllers/abuseFlagController";
 import { UserRepository } from "../repositories/userRepository";
 import { AbuseFlagRepository } from "../repositories/abuseFlagRepository";
@@ -167,5 +172,69 @@ describe("Moderator permissions, PII masking & role downgrade hardening", () => 
       dismissed: 0,
     });
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it("createUserByAdmin creates pre-verified moderator, audits, and queues staff-welcome email with password", async () => {
+    jest.spyOn(UserRepository, "findByEmail").mockResolvedValueOnce(null);
+    const createSpy = jest
+      .spyOn(UserRepository, "createUserByAdmin")
+      .mockResolvedValueOnce({
+        id: 77,
+        name: "Field Mod",
+        email: "fieldmod@safora.app",
+        role: "moderator",
+        is_active: true,
+        email_verified_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+      } as any);
+    const dbSpy = jest.spyOn(db, "query").mockResolvedValueOnce({ rows: [] } as any);
+    const mailSpy = jest
+      .spyOn(MailService, "enqueue")
+      .mockResolvedValueOnce(undefined as any);
+
+    const res = createMockRes();
+    await createUserByAdmin(
+      {
+        user: { id: 1, email: "admin@safora.app", role: "admin" },
+        body: {
+          name: "Field Mod",
+          email: "fieldmod@safora.app",
+          password: "TempPassword#123",
+          role: "moderator",
+        },
+      } as any,
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ email: "fieldmod@safora.app", role: "moderator" }),
+    );
+    expect(dbSpy).toHaveBeenCalled();
+    expect(mailSpy).toHaveBeenCalledWith(
+      "staff-welcome",
+      "fieldmod@safora.app",
+      expect.objectContaining({
+        role: "moderator",
+        password: "TempPassword#123",
+      }),
+      1,
+    );
+  });
+
+  it("renders Safora logo image (not plain S box) and temporary password in staff-welcome template", () => {
+    const rendered = renderMailTemplate("staff-welcome", {
+      name: "Field Mod",
+      email: "fieldmod@safora.app",
+      password: "TempPassword#123",
+      role: "moderator",
+      portalUrl: "https://safora-admin.onrender.com",
+    });
+
+    expect(rendered.subject).toContain("MODERATOR");
+    expect(rendered.html).toContain("<img ");
+    expect(rendered.html).toContain("favicon.png");
+    expect(rendered.html).toContain("TempPassword#123");
+    expect(rendered.text).toContain("TempPassword#123");
   });
 });

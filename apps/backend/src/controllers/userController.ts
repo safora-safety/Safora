@@ -1,4 +1,5 @@
 import { Response } from "express";
+import bcrypt from "bcryptjs";
 import { AuthenticatedRequest } from "../middleware/auth";
 import { UserRepository } from "../repositories/userRepository";
 import { UserModel } from "../models/User";
@@ -151,6 +152,113 @@ export async function getUserStats(
     res.status(500).json({
       success: false,
       message: "Failed to fetch user stats",
+    });
+  }
+}
+
+export async function createUserByAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    const rawName = String(req.body?.name || "").trim();
+    const rawEmail = String(req.body?.email || "").trim().toLowerCase();
+    const rawPhone = req.body?.phone ? String(req.body.phone).trim() : null;
+    const rawPassword = String(req.body?.password || "");
+    const rawRole = String(req.body?.role || "user").trim().toLowerCase();
+
+    if (rawName.length < 2 || rawName.length > 120) {
+      res.status(400).json({
+        success: false,
+        message: "Name must be between 2 and 120 characters.",
+      });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      res.status(400).json({
+        success: false,
+        message: "Please provide a valid email address.",
+      });
+      return;
+    }
+    if (rawPassword.length < 8 || rawPassword.length > 128) {
+      res.status(400).json({
+        success: false,
+        message: "Password must be between 8 and 128 characters.",
+      });
+      return;
+    }
+    if (!["user", "moderator", "admin"].includes(rawRole)) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid role. Must be 'user', 'moderator', or 'admin'.",
+      });
+      return;
+    }
+
+    const existing = await UserRepository.findByEmail(rawEmail);
+    if (existing) {
+      res.status(409).json({
+        success: false,
+        message: "An account with this email already exists.",
+      });
+      return;
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const passwordHash = await bcrypt.hash(rawPassword, salt);
+    const created = await UserRepository.createUserByAdmin({
+      name: rawName,
+      email: rawEmail,
+      phone: rawPhone,
+      passwordHash,
+      role: rawRole as "user" | "moderator" | "admin",
+    });
+
+    // Audit log (best effort)
+    db.query(
+      `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)
+       VALUES ($1, 'user_created_by_admin', 'user', $2, $3::jsonb);`,
+      [
+        req.user?.id ?? null,
+        created.id,
+        JSON.stringify({ role: rawRole, actorRole: req.user?.role }),
+      ],
+    ).catch(() => {});
+
+    // Send staff-welcome email with the admin-set temporary password (no OTP verification email).
+    // MailService redacts vars from email_outbox immediately after delivery.
+    MailService.enqueue(
+      "staff-welcome",
+      created.email,
+      {
+        name: created.name || "there",
+        email: created.email,
+        password: rawPassword,
+        role: rawRole,
+        portalUrl:
+          process.env.ADMIN_PORTAL_URL || "https://safora-admin.onrender.com",
+      },
+      1,
+    ).catch(() => {});
+
+    res.status(201).json({
+      success: true,
+      message: `Account created as ${rawRole}. Credentials sent via email.`,
+      user: UserModel.fromRow(created),
+    });
+  } catch (err: any) {
+    if (err?.code === "23505") {
+      res.status(409).json({
+        success: false,
+        message: "An account with this email already exists.",
+      });
+      return;
+    }
+    console.error("[UserController.createUserByAdmin]:", err);
+    res.status(500).json({
+      success: false,
+      message: "An internal server error occurred while creating user.",
     });
   }
 }

@@ -126,11 +126,11 @@ const generateHtml = (
     }
     .leaflet-control-zoom { display: none !important; }
     
-    /* Crisp deep-obsidian styling for CARTO Dark Matter raster tiles */
+    /* Crisp deep-obsidian dark inversion for key-free Esri World_Street_Map fallback tiles */
     .dark-canvas-tiles .leaflet-tile,
     .leaflet-tile.dark-canvas-tiles,
     .leaflet-layer.dark-canvas-tiles .leaflet-tile {
-      filter: brightness(0.84) contrast(1.22) saturate(1.15) !important;
+      filter: invert(100%) hue-rotate(180deg) brightness(86%) contrast(116%) saturate(65%) !important;
     }
 
     /* Watermark-free High-Tech Dark Matrix Leaflet Tiles */
@@ -300,28 +300,24 @@ const generateHtml = (
         return {
           kind: 'vector',
           styleUrl: remoteLightStyleUrl,
-          fallbackUrl: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-          fallbackSubdomains: 'abcd',
+          fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
           fallbackClassName: '',
           className: '',
-          maxNativeZoom: 20,
+          maxNativeZoom: 18,
           bg: '#F8FAFC',
-          attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © CARTO · OpenStreetMap'
+          attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © Esri · OpenStreetMap'
         };
       }
-      // MAP-1: Default uses OpenFreeMap vector tiles with CARTO Dark Matter/Voyager raster fallback (zero gray World_Dark_Gray_Base)
+      // MAP-1: Default uses OpenFreeMap vector tiles with key-free Esri World_Street_Map raster fallback
       return {
         kind: 'vector',
         styleUrl: isDark ? remoteDarkStyleUrl : remoteLightStyleUrl,
-        fallbackUrl: isDark
-          ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-          : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-        fallbackSubdomains: 'abcd',
+        fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
         fallbackClassName: isDark ? 'dark-canvas-tiles' : '',
         className: '',
-        maxNativeZoom: 20,
+        maxNativeZoom: 18,
         bg: isDark ? '#070A11' : '#F8FAFC',
-        attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © CARTO · OpenStreetMap'
+        attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © Esri · OpenStreetMap'
       };
     }
 
