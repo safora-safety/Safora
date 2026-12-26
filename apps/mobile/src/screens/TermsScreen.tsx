@@ -2,13 +2,11 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
   StatusBar,
   ActivityIndicator,
-  Alert,
   BackHandler,
   Platform,
 } from 'react-native';
@@ -31,22 +29,31 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
   );
-  const { user, updateProfile, isLoading } = useAuthStore();
+  const { user, isGuest, updateProfile, isLoading } = useAuthStore();
 
   // Determine if we're in a mandatory flow (no back stack) vs opened from Settings
   const canGoBack = navigation.canGoBack();
 
-  const [ageText, setAgeText] = useState(user?.age ? String(user.age) : '');
-  const [guardianAck, setGuardianAck] = useState(
-    Boolean(user?.age_notice_ack || user?.ageNoticeAck),
+  // Require explicit 18+ confirmation (never auto-pre-checked from legacy age field)
+  const [ageConfirmed18Plus, setAgeConfirmed18Plus] = useState(
+    Boolean(user?.ageConfirmed18Plus || user?.age_confirmed_18_plus),
+  );
+  const [consentLocation, setConsentLocation] = useState(
+    user?.consents?.location !== false,
+  );
+  const [consentMic, setConsentMic] = useState(
+    user?.consents?.microphone !== false,
+  );
+  const [consentNotif, setConsentNotif] = useState(
+    user?.consents?.notifications !== false,
+  );
+  const [consentSms, setConsentSms] = useState(
+    user?.consents?.sms !== false,
   );
   const [termsAccepted, setTermsAccepted] = useState(
     Boolean(user?.terms_accepted_at || user?.termsAcceptedAt),
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const numAge = parseInt(ageText, 10);
-  const isUnder18 = !isNaN(numAge) && numAge < 18 && numAge > 0;
 
   // Block hardware back button when Terms is mandatory (no back stack)
   // so the user cannot bypass the consent screen
@@ -63,39 +70,36 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
   const handleSubmit = async () => {
     setErrorMsg(null);
 
-    if (!ageText.trim() || isNaN(numAge) || numAge < 5 || numAge > 120) {
-      setErrorMsg('Please enter a valid age (e.g., 20).');
+    if (!ageConfirmed18Plus) {
+      setErrorMsg(
+        'Self-serve accounts require confirmation that you are 18 or older. Teen accounts will open after verifiable parental consent review.',
+      );
       return;
     }
 
     if (!termsAccepted) {
-      setErrorMsg('You must agree to the Terms & Privacy terms to proceed.');
-      return;
-    }
-
-    if (!guardianAck) {
-      setErrorMsg('Please acknowledge the guardian notice and safety terms.');
+      setErrorMsg('You must agree to the Safety Terms & Privacy Policy.');
       return;
     }
 
     try {
       const success = await updateProfile({
-        age: numAge,
         ageNoticeAck: true,
+        ageConfirmed18Plus: true,
+        consents: {
+          location: consentLocation,
+          microphone: consentMic,
+          notifications: consentNotif,
+          sms: consentSms,
+        },
         termsAcceptedAt: new Date().toISOString(),
       } as any);
 
       if (success) {
-        // After successful submission, navigate away.
-        // RootNavigator's needsTerms will now be false (termsAcceptedAt is set),
-        // so navigating to MainTabs is safe and permanent.
+        // RootNavigator handles redirecting to MainTabs when needsTerms transitions true -> false.
+        // Only goBack explicitly when opened as an optional modal/screen from Settings.
         if (canGoBack) {
           navigation.goBack();
-        } else {
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'MainTabs' }],
-          });
         }
       } else {
         setErrorMsg('Unable to save settings. Please check your connection.');
@@ -269,7 +273,7 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
           </Text>
         </View>
 
-        {/* Age & Guardian Section (AGE-lite) */}
+        {/* Age Gate & Unbundled Consents (AGE-1 / DPDP Act) */}
         <View style={styles.card}>
           <View
             style={{
@@ -279,64 +283,108 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
             }}
           >
             <Feather
-              name="user"
+              name="user-check"
               size={14}
               color="#6366F1"
               style={{ marginRight: 6 }}
             />
-            <Text style={styles.sectionHeader}>Your Age & Guardian Notice</Text>
+            <Text style={styles.sectionHeader}>18+ Confirmation &amp; Consents</Text>
           </View>
-          <Text style={styles.label}>Please confirm your age:</Text>
-          <TextInput
-            style={styles.input}
-            value={ageText}
-            onChangeText={setAgeText}
-            placeholder="e.g. 20"
-            placeholderTextColor="#64748B"
-            keyboardType="numeric"
-            maxLength={3}
-          />
+          <Text style={styles.bodyText}>
+            No date of birth is collected. Under India&apos;s DPDP Act, self-serve
+            accounts are currently for adults (18+). These toggles record your
+            in-app preferences; actual device access is enforced by Android
+            permissions in System Settings.
+          </Text>
 
-          {isUnder18 && (
-            <View
-              style={[
-                styles.under18Banner,
-                { flexDirection: 'row', alignItems: 'center' },
-              ]}
-            >
-              <Feather
-                name="alert-triangle"
-                size={14}
-                color="#F59E0B"
-                style={{ marginRight: 6 }}
-              />
-              <Text style={[styles.under18Text, { flex: 1 }]}>
-                If you're under 18, please make sure a parent or guardian knows
-                you're using SAFORA.
-              </Text>
-            </View>
-          )}
-
-          {/* Guardian / Age Acknowledgment Checkbox */}
           <TouchableOpacity
             style={styles.checkboxRow}
             activeOpacity={0.7}
-            onPress={() => setGuardianAck(!guardianAck)}
+            onPress={() => setAgeConfirmed18Plus(!ageConfirmed18Plus)}
           >
             <View
-              style={[styles.checkbox, guardianAck && styles.checkboxActive]}
+              style={[
+                styles.checkbox,
+                ageConfirmed18Plus && styles.checkboxActive,
+              ]}
             >
-              {guardianAck && (
+              {ageConfirmed18Plus && (
                 <Feather name="check" size={13} color="#FFFFFF" />
               )}
             </View>
             <Text style={styles.checkboxLabel}>
-              I confirm my age and that a guardian is informed of my use of
-              SAFORA (if under 18).
+              I confirm that I am <Text style={styles.bold}>18 years or older</Text>.
             </Text>
           </TouchableOpacity>
 
-          {/* Terms Agreement Checkbox */}
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            activeOpacity={0.7}
+            onPress={() => setConsentLocation(!consentLocation)}
+          >
+            <View
+              style={[styles.checkbox, consentLocation && styles.checkboxActive]}
+            >
+              {consentLocation && (
+                <Feather name="check" size={13} color="#FFFFFF" />
+              )}
+            </View>
+            <Text style={styles.checkboxLabel}>
+              Location access during active Safe Walks, check-ins, and SOS only.
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            activeOpacity={0.7}
+            onPress={() => setConsentMic(!consentMic)}
+          >
+            <View
+              style={[styles.checkbox, consentMic && styles.checkboxActive]}
+            >
+              {consentMic && (
+                <Feather name="check" size={13} color="#FFFFFF" />
+              )}
+            </View>
+            <Text style={styles.checkboxLabel}>
+              Microphone access to record ambient audio only when SOS is triggered.
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            activeOpacity={0.7}
+            onPress={() => setConsentNotif(!consentNotif)}
+          >
+            <View
+              style={[styles.checkbox, consentNotif && styles.checkboxActive]}
+            >
+              {consentNotif && (
+                <Feather name="check" size={13} color="#FFFFFF" />
+              )}
+            </View>
+            <Text style={styles.checkboxLabel}>
+              Push notifications for guardian alerts, check-ins, and Guard Mode.
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.checkboxRow}
+            activeOpacity={0.7}
+            onPress={() => setConsentSms(!consentSms)}
+          >
+            <View
+              style={[styles.checkbox, consentSms && styles.checkboxActive]}
+            >
+              {consentSms && (
+                <Feather name="check" size={13} color="#FFFFFF" />
+              )}
+            </View>
+            <Text style={styles.checkboxLabel}>
+              Emergency SMS sent from my own SIM when offline (APK edition only).
+            </Text>
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.checkboxRow}
             activeOpacity={0.7}
@@ -350,7 +398,7 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
               )}
             </View>
             <Text style={styles.checkboxLabel}>
-              I have read and agree to the Safety Terms & Privacy Policy.
+              I have read and agree to the Safety Terms &amp; Privacy Policy.
             </Text>
           </TouchableOpacity>
         </View>
@@ -372,22 +420,31 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
           </View>
         )}
 
-        {/* Submit Button */}
-        <TouchableOpacity
-          style={[
-            styles.submitButton,
-            isLoading && styles.submitButtonDisabled,
-          ]}
-          onPress={handleSubmit}
-          disabled={isLoading}
-          activeOpacity={0.8}
-        >
-          {isLoading ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.submitButtonText}>Accept & Continue →</Text>
-          )}
-        </TouchableOpacity>
+        {/* Submit Button (read-only notice for guest sessions) */}
+        {isGuest ? (
+          <View style={styles.card}>
+            <Text style={[styles.bodyText, { textAlign: 'center' }]}>
+              You are browsing in Guest Mode. Sign in with an account to record
+              your 18+ confirmation and privacy consents.
+            </Text>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={[
+              styles.submitButton,
+              isLoading && styles.submitButtonDisabled,
+            ]}
+            onPress={handleSubmit}
+            disabled={isLoading}
+            activeOpacity={0.8}
+          >
+            {isLoading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.submitButtonText}>Accept & Continue →</Text>
+            )}
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </View>
   );

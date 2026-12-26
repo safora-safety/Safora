@@ -6,16 +6,59 @@ import {
   updateUserStatus,
   updateFcmToken,
   deleteMyAccount,
+  cancelMyDeletionRequest,
+  listDeletionRequests,
+  approveDeletionRequest,
+  rejectDeletionRequest,
+  uploadMyAvatar,
+  deleteMyAvatar,
+  getMyVisibility,
+  safeExit,
 } from "../controllers/userController";
 import { authMiddleware, requireStaff, requireAdmin } from "../middleware/auth";
+import { validateBody } from "../middleware/validate";
+import { deleteAccountRateLimiter } from "../middleware/rateLimiter";
+import { avatarUploadMiddleware } from "../services/cloudinaryService";
+import {
+  deleteAccountSchema,
+  rejectDeletionRequestSchema,
+} from "../validation/schemas";
 
 const router = Router();
 
 router.use(authMiddleware as any);
 
 // User-level endpoints (any authenticated user)
+router.get("/me/visibility", getMyVisibility);
+router.post("/me/safe-exit", deleteAccountRateLimiter, safeExit);
+router.post("/me/avatar", avatarUploadMiddleware.single("avatar"), uploadMyAvatar);
+router.delete("/me/avatar", deleteMyAvatar);
 router.post("/fcm-token", updateFcmToken);
-router.delete("/me", deleteMyAccount);
+router.delete(
+  "/me",
+  deleteAccountRateLimiter,
+  validateBody(deleteAccountSchema),
+  deleteMyAccount,
+);
+router.post(
+  "/me/cancel-deletion",
+  deleteAccountRateLimiter,
+  cancelMyDeletionRequest,
+);
+
+// Admin deletion review queue (must be registered before /:id/* routes)
+router.get("/deletion-requests", requireAdmin as any, listDeletionRequests);
+router.post(
+  "/deletion-requests/:id/approve",
+  requireAdmin as any,
+  approveDeletionRequest,
+);
+router.post(
+  "/deletion-requests/:id/reject",
+  requireAdmin as any,
+  validateBody(rejectDeletionRequestSchema),
+  rejectDeletionRequest,
+);
 
 // Staff and Admins can view user directory and statistics
 router.get("/", requireStaff as any, listUsers);

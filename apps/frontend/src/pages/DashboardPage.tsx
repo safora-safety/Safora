@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { reportService } from '../services/reportService';
 import { sosService, AdminSosAlert } from '../services/sosService';
 import { journeyService, ActiveJourney } from '../services/journeyService';
@@ -79,7 +79,10 @@ export const DashboardPage: React.FC = () => {
     }, 4500);
   };
 
+  const loadReqIdRef = useRef(0);
+
   const loadData = async () => {
+    const reqId = ++loadReqIdRef.current;
     setIsLoading(true);
     setLoadError(null);
     const t0 = Date.now();
@@ -89,6 +92,8 @@ export const DashboardPage: React.FC = () => {
         sosService.getAdminAlerts(),
         journeyService.getActiveJourneys(),
       ]);
+
+      if (reqId !== loadReqIdRef.current) return;
 
       const failures: string[] = [];
       if (hazardsRes.status === 'fulfilled') {
@@ -114,10 +119,13 @@ export const DashboardPage: React.FC = () => {
       }
       setLatencyMs(Date.now() - t0);
     } catch (err) {
+      if (reqId !== loadReqIdRef.current) return;
       console.warn('Could not load operational data:', err);
       setLoadError('Unable to reach backend services. Please retry.');
     } finally {
-      setIsLoading(false);
+      if (reqId === loadReqIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -349,7 +357,13 @@ export const DashboardPage: React.FC = () => {
                   {sos.isTest
                     ? 'System verification drill.'
                     : sos.source === 'watchdog'
-                    ? 'Watchdog escalation: route deviation unconfirmed.'
+                    ? sos.escalationReason === 'lost_contact'
+                      ? 'Watchdog escalation: lost contact (12 min).'
+                      : sos.escalationReason === 'overdue'
+                      ? 'Watchdog escalation: walk overdue past ETA.'
+                      : sos.escalationReason === 'checkin'
+                      ? 'Watchdog escalation: missed safety check-in.'
+                      : 'Watchdog escalation: route deviation unconfirmed.'
                     : `GPS: ${
                         Number.isFinite(Number(sos.latitude)) && Number.isFinite(Number(sos.longitude))
                           ? `${Number(sos.latitude).toFixed(4)}, ${Number(sos.longitude).toFixed(4)}`

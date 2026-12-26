@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Format** | Context → Decision → Consequences → Revisit when |
-| **Status values** | **Accepted** (decided by the product owner) · **Proposed** (recommendation awaiting a decision) · **Superseded** or **Dropped** |
+| **Status values** | **Implemented** (V2 Phases 0–8) · **Accepted** · **Proposed** · **Deferred** · **Dropped** |
 | **Sources** | [`references.md`](./references.md) |
 | **Updated** | 21 September 2026 (ADR-002, 003, 005, 006, 009, 010, 011 revised; ADR-013 to 015 added) and 22 September 2026 (ADR-016 to 018) |
 
@@ -11,24 +11,24 @@
 
 | ADR | Title | Status |
 |---|---|---|
-| 001 | Distribute as an APK | Accepted |
-| 002 | Free-by-default stack behind swappable interfaces | Accepted |
-| 003 | Online basemap: OpenFreeMap; PMTiles for offline and fallback; MapTiler only on the server | Proposed |
-| 004 | Routing behind a provider adapter (Stadia/Valhalla → ORS → FOSSGIS OSRM) | Proposed |
-| 005 | Guardian channels: FCM push and on-device SMS; no Telegram | Accepted |
-| 006 | E-mail through Brevo: SMTP primary, HTTPS API backup | Accepted |
-| 007 | Watchdog runs inside the backend with an external keep-warm ping | Proposed (implemented in V1 for the deviation rule) |
-| 008 | Layered no-unlock SOS triggers; volume pattern is opt-in | Proposed |
-| 009 | Chat: staged, contacts-only, text → voice and images | Accepted in principle; staging proposed |
-| 010 | Public reports show a display name only; per-report anonymity | Accepted (name shown); safeguards proposed |
-| 011 | Age policy: 18+ at launch, teen mode later after legal advice | Proposed (conflicts with the all-ages wish; needs a decision) |
-| 012 | Server-side breadcrumbs with 30-day retention | Proposed |
-| 013 | Emergency medical card: optional, encrypted, shown only in an SOS | Accepted; details proposed |
-| 014 | Staged public rollout: closed beta → public beta → v1 | Proposed |
-| 015 | Solo-developer scope order and cut list | Proposed |
-| 016 | Roles versus relationships | Accepted |
-| 017 | SOS delivery follows a priority-tier escalation ladder | Accepted |
-| 018 | Environmental hazard data sources | Accepted |
+| 001 | Distribute as an APK (`apk` and `play` flavors) | Implemented |
+| 002 | Free-by-default stack behind swappable interfaces | Implemented |
+| 003 | Online basemap: OpenFreeMap; PMTiles (`MAP-2`) deferred; MapTiler only on the server | Implemented (MAP-2 deferred) |
+| 004 | Routing behind a provider adapter (Stadia/Valhalla → ORS → FOSSGIS OSRM) | Implemented |
+| 005 | Guardian channels: FCM push and on-device SMS; no Telegram (`TRK-6` web link deferred) | Implemented |
+| 006 | E-mail through Brevo: SMTP primary, HTTPS API backup, `SENDER_EMAIL` (fallback `EMAIL_FROM`) | Implemented |
+| 007 | Watchdog runs inside the backend with an external keep-warm ping | Implemented |
+| 008 | Layered no-unlock SOS triggers; volume pattern is opt-in (`apk` flavor) | Implemented |
+| 009 | Chat: staged, contacts-only, text → voice and images + duress codeword | Implemented |
+| 010 | Public reports omit identity; display name/anonymity controls | Implemented |
+| 011 | Age policy: 18+ at launch, dormant `parent_links` (`AGE-2`) awaiting `PUB-4` legal review | Implemented (AGE-2 dormant) |
+| 012 | Server-side breadcrumbs with retention purge job (`POST /api/internal/retention`, dry-run default) | Implemented |
+| 013 | Emergency medical card: optional, AES-256-GCM encrypted, shown only in an SOS | Implemented |
+| 014 | Staged public rollout: closed beta → public beta → v1 (`PUB-1..5` external ops) | Active |
+| 015 | Solo-developer scope order and cut list | Accepted |
+| 016 | Roles (`'user' | 'moderator' | 'admin'`) versus relationships | Implemented |
+| 017 | SOS delivery follows a priority-tier escalation ladder | Implemented |
+| 018 | Environmental hazard data sources (Open-Meteo, USGS, BIS static zones) | Implemented |
 
 ## 2. Target Architecture
 

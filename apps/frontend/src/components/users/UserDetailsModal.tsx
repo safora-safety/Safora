@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal } from '../common/Modal';
 import { Badge, BadgeVariant } from '../common/Badge';
+import { UserAvatar } from '../common/UserAvatar';
 import { User, UserRole } from '@safora/shared-types';
 import {
   Phone,
@@ -10,10 +11,20 @@ import {
   UserCheck,
   Check,
   AlertTriangle,
+  Clock,
 } from 'lucide-react';
 
+type DirectoryUser = User & {
+  avatarUrl?: string | null;
+  avatar_url?: string | null;
+  deletionStatus?: string | null;
+  deletion_status?: string | null;
+  deletionScheduledFor?: string | null;
+  deletion_scheduled_for?: string | null;
+};
+
 interface UserDetailsModalProps {
-  user: User | null;
+  user: DirectoryUser | null;
   onClose: () => void;
   getRoleBadgeVariant: (role?: UserRole) => BadgeVariant;
 }
@@ -25,6 +36,11 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
 }) => {
   if (!user) return null;
 
+  const avatarUrl = user.avatarUrl ?? user.avatar_url ?? null;
+  const deletionStatus = user.deletionStatus ?? user.deletion_status ?? null;
+  const deletionScheduledFor = user.deletionScheduledFor ?? user.deletion_scheduled_for ?? null;
+  const isDeletionPending = deletionStatus === 'pending_review';
+
   return (
     <Modal
       isOpen={Boolean(user)}
@@ -35,23 +51,47 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
       <div className="space-y-4 font-mono text-xs">
         <div className="p-4 rounded-xl bg-obsidian-900 border border-white/5 space-y-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center font-black text-sm uppercase">
-              {user.name ? user.name.substring(0, 2) : 'US'}
-            </div>
-            <div>
-              <h4 className="text-white text-sm font-bold">{user.name}</h4>
-              <span className="text-gray-400 text-[11px]">{user.email}</span>
-              <div className="mt-1 flex items-center gap-2">
+            <UserAvatar name={user.name} avatarUrl={avatarUrl} size="lg" />
+            <div className="min-w-0">
+              <h4 className="text-white text-sm font-bold truncate">{user.name}</h4>
+              <span className="text-gray-400 text-[11px] block truncate">{user.email}</span>
+              <div className="mt-1.5 flex items-center flex-wrap gap-2">
                 <Badge variant={getRoleBadgeVariant(user.role)} size="sm">
                   {user.role || 'user'}
                 </Badge>
                 <Badge variant={user.isActive !== false ? 'success' : 'danger'} size="sm">
                   {user.isActive !== false ? 'ACTIVE' : 'SUSPENDED'}
                 </Badge>
+                {isDeletionPending && (
+                  <Badge variant="warning" size="sm">
+                    <Clock className="w-3 h-3" />
+                    <span>Deletion Pending</span>
+                  </Badge>
+                )}
               </div>
             </div>
           </div>
         </div>
+
+        {isDeletionPending && (
+          <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/35 flex items-start gap-2.5 text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-bold text-[11px] uppercase tracking-wider text-amber-300">
+                Account Deletion Request Pending Review
+              </div>
+              <div className="text-[11px] text-amber-200/80">
+                {deletionScheduledFor
+                  ? `Scheduled permanent deletion: ${new Date(deletionScheduledFor).toLocaleDateString(undefined, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}`
+                  : 'Scheduled deletion date awaiting confirmation. Review in Safety Operations Console.'}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-2.5">
           <div className="p-3 rounded-xl bg-obsidian-900/60 border border-white/5 flex items-center justify-between">
@@ -63,9 +103,11 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
 
           <div className="p-3 rounded-xl bg-obsidian-900/60 border border-white/5 flex items-center justify-between">
             <span className="text-gray-400 flex items-center gap-2">
-              <HeartPulse className="w-3.5 h-3.5 text-red-400" /> Blood Group:
+              <HeartPulse className="w-3.5 h-3.5 text-emerald-400" /> Medical Card:
             </span>
-            <span className="text-white font-bold">{user.bloodGroup || 'Not recorded'}</span>
+            <span className="text-gray-300 text-[11px] font-mono">
+              Encrypted — active SOS view only (audit-logged)
+            </span>
           </div>
 
           <div className="p-3 rounded-xl bg-obsidian-900/60 border border-white/5 flex items-center justify-between">
@@ -94,24 +136,26 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
             )}
           </div>
 
-          {user.age != null && (
+          {(user.ageConfirmed18Plus || user.age_confirmed_18_plus) ? (
             <div className="p-3 rounded-xl bg-obsidian-900/60 border border-white/5 flex items-center justify-between">
               <span className="text-gray-400 flex items-center gap-2">
-                <UserCheck className="w-3.5 h-3.5 text-indigo-400" /> Confirmed Age:
+                <UserCheck className="w-3.5 h-3.5 text-indigo-400" /> Age Policy (18+):
               </span>
-              <span className="text-white font-mono font-bold">
-                {user.age} years old {user.age < 18 ? '(Under 18)' : ''}
+              <span className="text-emerald-400 font-mono text-[11px] font-bold">
+                Confirmed 18+
               </span>
             </div>
-          )}
+          ) : user.age != null ? (
+            <div className="p-3 rounded-xl bg-obsidian-900/60 border border-white/5 flex items-center justify-between">
+              <span className="text-gray-400 flex items-center gap-2">
+                <UserCheck className="w-3.5 h-3.5 text-indigo-400" /> Legacy Age Notice:
+              </span>
+              <span className="text-gray-300 font-mono text-[11px]">
+                Pending 18+ re-confirmation
+              </span>
+            </div>
+          ) : null}
         </div>
-
-        {user.emergencyNotes && (
-          <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 space-y-1">
-            <span className="text-red-400 font-bold block text-[11px]">Emergency Health / SOS Notes:</span>
-            <p className="text-gray-300 leading-relaxed">{user.emergencyNotes}</p>
-          </div>
-        )}
 
         <div className="pt-2 flex justify-end">
           <button

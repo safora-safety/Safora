@@ -1,0 +1,699 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafetyCheckin, ScheduledWalk } from '@safora/shared-types';
+import { useTheme } from '../../theme/ThemeContext';
+import { Feather } from '../common/Icon';
+import { CheckinService } from '../../services/checkinService';
+import { triggerHapticPattern } from '../../utils/haptics';
+
+interface CheckinModalProps {
+  visible: boolean;
+  onClose: () => void;
+}
+
+const DURATION_PRESETS = [15, 30, 60, 120];
+const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+export const CheckinModal: React.FC<CheckinModalProps> = ({
+  visible,
+  onClose,
+}) => {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [activeTab, setActiveTab] = useState<'timer' | 'scheduled'>('timer');
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // TRK-5 Check-in Timer state
+  const [checkins, setCheckins] = useState<SafetyCheckin[]>([]);
+  const [reason, setReason] = useState('');
+  const [durationMinutes, setDurationMinutes] = useState(30);
+
+  // TRK-13 Scheduled Walks state
+  const [scheduledWalks, setScheduledWalks] = useState<ScheduledWalk[]>([]);
+  const [destLabel, setDestLabel] = useState('');
+  const [timeOfDay, setTimeOfDay] = useState('21:00');
+  const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [cList, sList] = await Promise.all([
+        CheckinService.listCheckins().catch(() => []),
+        CheckinService.listScheduledWalks().catch(() => []),
+      ]);
+      setCheckins(cList);
+      setScheduledWalks(sList);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (visible) {
+      loadData();
+    }
+  }, [visible]);
+
+  const handleStartCheckin = async () => {
+    setBusy(true);
+    try {
+      const created = await CheckinService.startCheckin({
+        reason: reason.trim().slice(0, 30) || undefined,
+        durationMinutes,
+      });
+      setCheckins(prev => [created, ...prev]);
+      setReason('');
+      triggerHapticPattern('checkin');
+      Alert.alert(
+        'Check-in Timer Started',
+        `We'll remind you in ${durationMinutes} minutes to confirm you're OK.`,
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Could Not Start Timer',
+        err?.response?.data?.message || 'Please check your connection and try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmOk = async (id: string | number) => {
+    setBusy(true);
+    try {
+      const updated = await CheckinService.confirmOk(id);
+      setCheckins(prev =>
+        prev.map(c => (String(c.id) === String(id) ? updated : c)),
+      );
+      triggerHapticPattern('arrival');
+    } catch (err: any) {
+      Alert.alert(
+        'Error',
+        err?.response?.data?.message || 'Could not confirm check-in.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExtend = async (id: string | number) => {
+    setBusy(true);
+    try {
+      const updated = await CheckinService.extendCheckin(id);
+      setCheckins(prev =>
+        prev.map(c => (String(c.id) === String(id) ? updated : c)),
+      );
+      triggerHapticPattern('checkin');
+    } catch (err: any) {
+      Alert.alert(
+        'Cannot Extend',
+        err?.response?.data?.message || 'Could not extend this timer.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelCheckin = (id: string | number) => {
+    Alert.alert('Cancel Timer?', 'Stop monitoring this safety check-in?', [
+      { text: 'Keep Active', style: 'cancel' },
+      {
+        text: 'Cancel Timer',
+        style: 'destructive',
+        onPress: async () => {
+          setBusy(true);
+          try {
+            await CheckinService.cancelCheckin(id);
+            setCheckins(prev => prev.filter(c => String(c.id) !== String(id)));
+          } catch (err: any) {
+            Alert.alert(
+              'Error',
+              err?.response?.data?.message || 'Could not cancel timer.',
+            );
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  };
+
+  const toggleDay = (dayIdx: number) => {
+    setDays(prev =>
+      prev.includes(dayIdx)
+        ? prev.length > 1
+          ? prev.filter(d => d !== dayIdx)
+          : prev
+        : [...prev, dayIdx].sort(),
+    );
+  };
+
+  const handleCreateScheduledWalk = async () => {
+    const trimmedTime = timeOfDay.trim();
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedTime)) {
+      Alert.alert('Invalid Time', 'Enter time in 24-hour HH:MM format (e.g. 21:30).');
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await CheckinService.createScheduledWalk({
+        destinationLabel: destLabel.trim() || 'Evening Commute',
+        dayOfWeek: days,
+        timeOfDay: trimmedTime,
+        active: true,
+      });
+      setScheduledWalks(prev => [created, ...prev]);
+      setDestLabel('');
+    } catch (err: any) {
+      Alert.alert(
+        'Could Not Save Schedule',
+        err?.response?.data?.message || 'Please check your connection and try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleScheduled = async (walk: ScheduledWalk, next: boolean) => {
+    setScheduledWalks(prev =>
+      prev.map(w => (String(w.id) === String(walk.id) ? { ...w, active: next } : w)),
+    );
+    try {
+      const updated = await CheckinService.updateScheduledWalk(walk.id, {
+        active: next,
+      });
+      setScheduledWalks(prev =>
+        prev.map(w => (String(w.id) === String(walk.id) ? updated : w)),
+      );
+    } catch {
+      setScheduledWalks(prev =>
+        prev.map(w =>
+          String(w.id) === String(walk.id) ? { ...w, active: !next } : w,
+        ),
+      );
+      Alert.alert('Update Failed', 'Could not update scheduled walk.');
+    }
+  };
+
+  const handleDeleteScheduled = (id: string | number) => {
+    Alert.alert('Delete Schedule?', 'Remove this recurring Safe Walk reminder?', [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          setBusy(true);
+          try {
+            await CheckinService.deleteScheduledWalk(id);
+            setScheduledWalks(prev =>
+              prev.filter(w => String(w.id) !== String(id)),
+            );
+          } catch {
+            Alert.alert('Error', 'Could not delete scheduled walk.');
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  };
+
+  const activeCheckins = checkins.filter(c => c.status === 'active');
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <View style={styles.backdrop}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.backgroundCard,
+              borderColor: colors.border,
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}
+        >
+          <View style={styles.header}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>
+                Check-ins &amp; Scheduled Walks
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.textSecondary }}>
+                Set safety timers or recurring commute reminders
+              </Text>
+            </View>
+            <TouchableOpacity onPress={onClose} accessibilityLabel="Close check-in modal">
+              <Feather name="x" size={20} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.tabRow}>
+            <TouchableOpacity
+              style={[
+                styles.tabBtn,
+                {
+                  backgroundColor:
+                    activeTab === 'timer' ? colors.primary : colors.backgroundInput,
+                  borderColor: activeTab === 'timer' ? colors.primary : colors.border,
+                },
+              ]}
+              onPress={() => setActiveTab('timer')}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  { color: activeTab === 'timer' ? '#FFFFFF' : colors.textSecondary },
+                ]}
+              >
+                Check-in Timer ({activeCheckins.length})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.tabBtn,
+                {
+                  backgroundColor:
+                    activeTab === 'scheduled'
+                      ? colors.primary
+                      : colors.backgroundInput,
+                  borderColor:
+                    activeTab === 'scheduled' ? colors.primary : colors.border,
+                },
+              ]}
+              onPress={() => setActiveTab('scheduled')}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  {
+                    color:
+                      activeTab === 'scheduled' ? '#FFFFFF' : colors.textSecondary,
+                  },
+                ]}
+              >
+                Scheduled ({scheduledWalks.length})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {loading ? (
+            <View style={styles.center}>
+              <ActivityIndicator color={colors.primary} />
+            </View>
+          ) : activeTab === 'timer' ? (
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: colors.backgroundInput,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.sectionLabel, { color: colors.textPrimary }]}>
+                  Start New Safety Timer
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.backgroundCard,
+                      borderColor: colors.border,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                  value={reason}
+                  onChangeText={setReason}
+                  placeholder="Optional note (e.g. Cab ride home)"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={30}
+                />
+                <View style={styles.presetRow}>
+                  {DURATION_PRESETS.map(mins => {
+                    const selected = durationMinutes === mins;
+                    return (
+                      <TouchableOpacity
+                        key={mins}
+                        style={[
+                          styles.presetChip,
+                          {
+                            backgroundColor: selected
+                              ? 'rgba(99, 102, 241, 0.2)'
+                              : colors.backgroundCard,
+                            borderColor: selected ? colors.primary : colors.border,
+                          },
+                        ]}
+                        onPress={() => setDurationMinutes(mins)}
+                      >
+                        <Text
+                          style={{
+                            color: selected ? colors.primary : colors.textSecondary,
+                            fontSize: 12,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TouchableOpacity
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: colors.primary, opacity: busy ? 0.6 : 1 },
+                  ]}
+                  disabled={busy}
+                  onPress={handleStartCheckin}
+                >
+                  <Feather name="clock" size={14} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>
+                    Start {durationMinutes}m Check-in
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {activeCheckins.length === 0 ? (
+                <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: 'center', marginTop: 8 }}>
+                  No active check-in timers right now.
+                </Text>
+              ) : (
+                activeCheckins.map(item => {
+                  const dueTime = new Date(item.dueAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  return (
+                    <View
+                      key={String(item.id)}
+                      style={[
+                        styles.card,
+                        {
+                          backgroundColor: colors.backgroundInput,
+                          borderColor: '#10B981',
+                        },
+                      ]}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 14 }}>
+                          {item.reason || 'Safety Check-in'}
+                        </Text>
+                        <Text style={{ color: '#10B981', fontWeight: '800', fontSize: 11 }}>
+                          DUE {dueTime}
+                        </Text>
+                      </View>
+                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                        Extensions used: {item.extensions || 0}
+                      </Text>
+                      <View style={styles.actionRow}>
+                        <TouchableOpacity
+                          style={[styles.smallBtn, { backgroundColor: '#10B981', flex: 1.2 }]}
+                          disabled={busy}
+                          onPress={() => handleConfirmOk(item.id)}
+                        >
+                          <Text style={styles.smallBtnTextWhite}>I&apos;m OK</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.smallBtn,
+                            {
+                              backgroundColor: colors.backgroundCard,
+                              borderColor: colors.border,
+                              borderWidth: 1,
+                              flex: 1,
+                            },
+                          ]}
+                          disabled={busy}
+                          onPress={() => handleExtend(item.id)}
+                        >
+                          <Text style={{ color: colors.textPrimary, fontSize: 12, fontWeight: '700' }}>
+                            Extend
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.smallBtn,
+                            {
+                              backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                              borderColor: 'rgba(239, 68, 68, 0.35)',
+                              borderWidth: 1,
+                            },
+                          ]}
+                          disabled={busy}
+                          onPress={() => handleCancelCheckin(item.id)}
+                        >
+                          <Feather name="trash-2" size={13} color="#EF4444" />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+          ) : (
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
+              <View
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: colors.backgroundInput,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.sectionLabel, { color: colors.textPrimary }]}>
+                  Add Recurring Walk Reminder
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: colors.backgroundCard,
+                      borderColor: colors.border,
+                      color: colors.textPrimary,
+                    },
+                  ]}
+                  value={destLabel}
+                  onChangeText={setDestLabel}
+                  placeholder="Destination label (e.g. Library to Hostel)"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={120}
+                />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+                    Time (24h):
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.input,
+                      {
+                        flex: 1,
+                        backgroundColor: colors.backgroundCard,
+                        borderColor: colors.border,
+                        color: colors.textPrimary,
+                      },
+                    ]}
+                    value={timeOfDay}
+                    onChangeText={setTimeOfDay}
+                    placeholder="21:00"
+                    placeholderTextColor={colors.textMuted}
+                    maxLength={5}
+                  />
+                </View>
+                <View style={styles.daysRow}>
+                  {DAY_LABELS.map((label, idx) => {
+                    const active = days.includes(idx);
+                    return (
+                      <TouchableOpacity
+                        key={`${label}-${idx}`}
+                        style={[
+                          styles.dayCircle,
+                          {
+                            backgroundColor: active
+                              ? colors.primary
+                              : colors.backgroundCard,
+                            borderColor: active ? colors.primary : colors.border,
+                          },
+                        ]}
+                        onPress={() => toggleDay(idx)}
+                      >
+                        <Text
+                          style={{
+                            color: active ? '#FFFFFF' : colors.textSecondary,
+                            fontSize: 11,
+                            fontWeight: '800',
+                          }}
+                        >
+                          {label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TouchableOpacity
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: colors.primary, opacity: busy ? 0.6 : 1 },
+                  ]}
+                  disabled={busy}
+                  onPress={handleCreateScheduledWalk}
+                >
+                  <Feather name="calendar" size={14} color="#FFFFFF" />
+                  <Text style={styles.primaryBtnText}>Save Schedule</Text>
+                </TouchableOpacity>
+              </View>
+
+              {scheduledWalks.length === 0 ? (
+                <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: 'center', marginTop: 8 }}>
+                  No scheduled walks yet.
+                </Text>
+              ) : (
+                scheduledWalks.map(walk => (
+                  <View
+                    key={String(walk.id)}
+                    style={[
+                      styles.card,
+                      {
+                        backgroundColor: colors.backgroundInput,
+                        borderColor: colors.border,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 13.5 }}>
+                        {walk.destinationLabel || 'Scheduled Safe Walk'}
+                      </Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 11.5, marginTop: 2 }}>
+                        {walk.timeOfDay} ·{' '}
+                        {(walk.dayOfWeek || [])
+                          .map(d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d] || d)
+                          .join(', ')}
+                      </Text>
+                    </View>
+                    <Switch
+                      value={Boolean(walk.active)}
+                      onValueChange={val => handleToggleScheduled(walk, val)}
+                      trackColor={{ false: '#334155', true: colors.primary }}
+                      thumbColor="#FFFFFF"
+                    />
+                    <TouchableOpacity
+                      onPress={() => handleDeleteScheduled(walk.id)}
+                      style={{ padding: 6 }}
+                      accessibilityLabel="Delete scheduled walk"
+                    >
+                      <Feather name="trash-2" size={15} color="#EF4444" />
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    padding: 18,
+    maxHeight: '85%',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  title: { fontSize: 17, fontWeight: '800' },
+  tabRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  tabText: { fontSize: 12.5, fontWeight: '800' },
+  center: { paddingVertical: 40, alignItems: 'center' },
+  card: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    gap: 10,
+  },
+  sectionLabel: { fontSize: 13, fontWeight: '800' },
+  input: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+  },
+  presetRow: { flexDirection: 'row', gap: 8 },
+  presetChip: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  primaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  actionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  smallBtn: {
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  smallBtnTextWhite: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  daysRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
+  dayCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
+
+export default CheckinModal;

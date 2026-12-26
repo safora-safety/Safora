@@ -19,6 +19,23 @@ import userRoutes from "./routes/userRoutes";
 import internalRoutes from "./routes/internalRoutes";
 import geoRoutes from "./routes/geoRoutes";
 import abuseFlagRoutes from "./routes/abuseFlagRoutes";
+import webhookRoutes from "./routes/webhookRoutes";
+import guardianRoutes from "./routes/guardianRoutes";
+import checkinRoutes from "./routes/checkinRoutes";
+import scheduledWalkRoutes from "./routes/scheduledWalkRoutes";
+import routeRoutes from "./routes/routeRoutes";
+import medicalCardRoutes from "./routes/medicalCardRoutes";
+import { contactsRouter, threadsRouter } from "./routes/chatRoutes";
+import {
+  weatherRouter,
+  advisoriesRouter,
+  safePlacesRouter,
+} from "./routes/environmentRoutes";
+import {
+  analyticsRouter,
+  appMetaRouter,
+} from "./routes/adminOpsRoutes";
+import placeAuditRoutes from "./routes/placeAuditRoutes";
 import { errorHandler } from "./middleware/errorHandler";
 import { renderLandingPage } from "./views/landingPage";
 import { AppError } from "./errors/AppError";
@@ -126,10 +143,28 @@ app.use((req: Request, res: Response, next) => {
 app.get("/", renderLandingPage);
 app.get("/api", renderLandingPage);
 
-// Health Check Endpoint
-app.get("/api/health", (_req: Request, res: Response) => {
-  res.status(200).json({
-    status: "online",
+// Health Check Endpoint (verifies DB reachability with 3s timeout)
+app.get("/api/health", async (_req: Request, res: Response) => {
+  let dbReachable = false;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      db.query("SELECT 1;"),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("DB health timeout")), 3000);
+        timer.unref();
+      }),
+    ]);
+    dbReachable = true;
+  } catch {
+    dbReachable = false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  res.status(dbReachable ? 200 : 503).json({
+    status: dbReachable ? "ok" : "degraded",
+    db: dbReachable ? "connected" : "unreachable",
     project: "SAFORA - Community Safety & Safe Walk App",
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
@@ -402,6 +437,20 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/internal", internalRoutes);
 app.use("/api/geo", geoRoutes);
 app.use("/api/abuse-flags", abuseFlagRoutes);
+app.use("/api/webhooks", webhookRoutes);
+app.use("/api/guardian", guardianRoutes);
+app.use("/api/checkins", checkinRoutes);
+app.use("/api/scheduled-walks", scheduledWalkRoutes);
+app.use("/api/route", routeRoutes);
+app.use("/api/medical-card", medicalCardRoutes);
+app.use("/api/contacts", contactsRouter);
+app.use("/api/threads", threadsRouter);
+app.use("/api/weather", weatherRouter);
+app.use("/api/advisories", advisoriesRouter);
+app.use("/api/safe-places", safePlacesRouter);
+app.use("/api/place-audits", placeAuditRoutes);
+app.use("/api/analytics", analyticsRouter);
+app.use("/api/app", appMetaRouter);
 
 // Centralized Error Handling Middleware (Always registered last)
 app.use(errorHandler);

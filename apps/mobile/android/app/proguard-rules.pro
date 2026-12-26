@@ -11,9 +11,27 @@
 
 # React Native & Native Modules
 -keep class com.facebook.react.** { *; }
+-keep @interface com.facebook.react.bridge.ReactMethod
+-keep @interface com.facebook.react.module.annotations.ReactModule
+-keep @com.facebook.react.module.annotations.ReactModule class * { *; }
 -keepclassmembers class * extends com.facebook.react.bridge.NativeModule {
     @com.facebook.react.bridge.ReactMethod *;
 }
+-keepclassmembers class * {
+    @com.facebook.react.bridge.ReactMethod <methods>;
+    @com.facebook.react.uimanager.annotations.ReactProp <methods>;
+    @com.facebook.react.uimanager.annotations.ReactPropGroup <methods>;
+}
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# OkHttp & Okio (used by NativeSosSender & React Native networking)
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
 
 # React Native Screens & Fragment preservation
 -keep class com.swmansion.rnscreens.** { *; }
@@ -49,8 +67,27 @@
 -dontwarn com.google.android.gms.**
 
 # Custom Foreground Service & Bridge
+-keep class com.mobile.BuildConfig { *; }
 -keep class com.mobile.SafeWalkService* { *; }
 -keep class com.mobile.SafeWalkService** { *; }
 -keep class com.mobile.SafeWalkServiceModule** { *; }
 -keep class com.mobile.SafeWalkServicePackage** { *; }
+
+# Phase 5 Native Triggers & Flavor Capabilities
+-keep class com.mobile.SafeWalkService { *; }
+-keep class com.mobile.SafeWalkServiceModule { *; }
+-keep class com.mobile.SafeWalkServicePackage { *; }
+-keep class com.mobile.SaforaTriggers* { *; }
+-keep class com.mobile.SaforaTriggersModule { *; }
+-keep class com.mobile.SaforaTriggersPackage { *; }
+-keep class com.mobile.SaforaTtsModule { *; }
+-keep class com.mobile.GuardForegroundService { *; }
+-keep class com.mobile.SaforaTileService { *; }
+-keep class com.mobile.SaforaSosWidgetProvider { *; }
+-keep class com.mobile.SaforaWidgetActionReceiver { *; }
+-keep class com.mobile.VolumePanicAccessibilityService { *; }
+-keep class com.mobile.SmsSentReceiver { *; }
+-keep class com.mobile.FlavorCapabilities { *; }
+-keep class com.mobile.NativeSosSender { *; }
+-keep class com.mobile.SecureTokenStore { *; }
 

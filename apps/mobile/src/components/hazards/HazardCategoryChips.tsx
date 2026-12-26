@@ -10,8 +10,10 @@ import { HazardCategory } from '@safora/shared-types';
 import { useTheme } from '../../theme/ThemeContext';
 import { Icon, IconFamily } from '../common/Icon';
 
+export type ExtendedHazardCategory = HazardCategory | 'damaged_bridge';
+
 export interface CategoryOption {
-  id: HazardCategory;
+  id: ExtendedHazardCategory;
   label: string;
   iconName: string;
   iconFamily: IconFamily;
@@ -46,6 +48,36 @@ export const HAZARD_CATEGORIES: CategoryOption[] = [
   },
   { id: 'traffic', label: 'Traffic Danger', iconName: 'car', iconFamily: 'fa' },
   {
+    id: 'harassment',
+    label: 'Harassment',
+    iconName: 'shield-off',
+    iconFamily: 'feather',
+  },
+  {
+    id: 'landslide',
+    label: 'Landslide / Block',
+    iconName: 'alert-octagon',
+    iconFamily: 'feather',
+  },
+  {
+    id: 'damaged_bridge',
+    label: 'Damaged Bridge',
+    iconName: 'alert-triangle',
+    iconFamily: 'feather',
+  },
+  {
+    id: 'wildlife',
+    label: 'Wildlife',
+    iconName: 'compass',
+    iconFamily: 'feather',
+  },
+  {
+    id: 'poor_coverage',
+    label: 'Low Signal',
+    iconName: 'wifi-off',
+    iconFamily: 'feather',
+  },
+  {
     id: 'other',
     label: 'Other Hazard',
     iconName: 'alert-triangle',
@@ -54,7 +86,7 @@ export const HAZARD_CATEGORIES: CategoryOption[] = [
 ];
 
 interface HazardCategoryChipsProps {
-  category: HazardCategory;
+  category: ExtendedHazardCategory;
   onSelectCategory: (category: HazardCategory) => void;
   customCategoryTitle: string;
   onChangeCustomCategoryTitle: (text: string) => void;
@@ -88,7 +120,7 @@ export const HazardCategoryChips: React.FC<HazardCategoryChipsProps> = ({
                   borderColor: category === cat.id ? '#38BDF8' : colors.border,
                 },
               ]}
-              onPress={() => onSelectCategory(cat.id)}
+              onPress={() => onSelectCategory(cat.id as HazardCategory)}
               activeOpacity={0.8}
             >
               <View style={styles.categoryIconWrap}>

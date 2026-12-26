@@ -1,6 +1,8 @@
 import { Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "../middleware/auth";
 import { SosService } from "../services/sosService";
+import { GuardianInviteService } from "../services/guardianInviteService";
+import { EscalationService } from "../services/escalationService";
 import { processSosAudioChunk } from "../services/sosAudioService";
 import { AppError } from "../errors/AppError";
 
@@ -29,9 +31,18 @@ export async function triggerSOS(
     const body = req.body || {};
     const requestedIsTest = Boolean(body.is_test ?? body.isTest);
     const isStaff = req.user.role === "admin" || req.user.role === "moderator";
-    const isTest = isStaff ? requestedIsTest : false;
+    // V2 Phase 3: Drills are strictly isolated from staff (skipStaff: true) and never coerced into a real SOS.
+    const isTest = requestedIsTest;
     const requestedSource = body.source;
-    const allowedCitizenSources = new Set(["user", "lockscreen_notification"]);
+    const allowedCitizenSources = new Set([
+      "user",
+      "lockscreen_notification",
+      "guard_notification",
+      "shake",
+      "quick_tile",
+      "widget",
+      "volume_pattern",
+    ]);
     const source = isTest
       ? "test"
       : isStaff
@@ -136,7 +147,29 @@ export async function deleteContact(
     await SosService.deleteContact(req.user.id, contactId);
     res.status(200).json({
       success: true,
-      message: "Contact deleted",
+      message: "Contact removed",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resendContactInvite(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+    const contactId = parsePositiveIntId(req.params.id, "contact ID");
+    const result = await GuardianInviteService.resendInvite(
+      req.user.id,
+      contactId,
+    );
+    res.status(200).json({
+      success: true,
+      message: "Guardian invitation resent.",
+      ...result,
     });
   } catch (err) {
     next(err);
@@ -332,11 +365,13 @@ export async function getAlerts(
     const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
     const offset = (page - 1) * limit;
     const status = req.query.status as string | undefined;
+    const includeTests = req.query.includeTests === "true";
 
     const { alerts, totalCount } = await SosService.getAllAlertsPaginated(
       limit,
       offset,
       status,
+      includeTests,
     );
     res.status(200).json({
       success: true,
@@ -363,7 +398,11 @@ export async function updateStatus(
 ): Promise<void> {
   try {
     const alertId = parsePositiveIntId(req.params.id, "SOS alert ID");
-    const updated = await SosService.updateStatus(alertId, req.body.status);
+    const updated = await SosService.updateStatus(
+      alertId,
+      req.body.status,
+      req.user?.id != null ? Number(req.user.id) : undefined,
+    );
     res.status(200).json({
       success: true,
       message: `SOS alert status updated to ${req.body.status}`,
@@ -429,6 +468,75 @@ export async function respondToGuardianRequest(
       success: true,
       message: `Guardian request ${action}ed successfully`,
       contact: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function acknowledgeSosAlert(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+    const sosId = parsePositiveIntId(req.params.id, "SOS alert ID");
+    const result = await EscalationService.acknowledgeAlert({
+      sosId,
+      guardianUserId: Number(req.user.id),
+      userRole: req.user.role,
+    });
+    res.status(200).json({
+      success: true,
+      message: result.alreadyAcked
+        ? "Alert was already acknowledged"
+        : "Acknowledged! Escalation ladder paused.",
+      ...result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reportSmsStatus(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+    const sosId = parsePositiveIntId(req.params.id, "SOS alert ID");
+    const result = await EscalationService.recordSmsStatus({
+      sosId,
+      userId: Number(req.user.id),
+      results: req.body.results,
+    });
+    res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getSosDeliveries(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+    const sosId = parsePositiveIntId(req.params.id, "SOS alert ID");
+    const data = await EscalationService.getDeliveryStatus(
+      sosId,
+      Number(req.user.id),
+      req.user.role,
+    );
+    res.status(200).json({
+      success: true,
+      ...data,
     });
   } catch (err) {
     next(err);

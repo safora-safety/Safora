@@ -12,13 +12,23 @@ import {
   updateJourneyStatus,
   getCorridorConfig,
   updateCorridorConfig,
+  extendJourney,
+  recordBatteryWarning,
+  getJourneyStatus,
 } from "../controllers/journeyController";
 import { authMiddleware, requireStaff } from "../middleware/auth";
 import { validateBody } from "../middleware/validate";
 import {
   startJourneySchema,
   updateLocationSchema,
+  extendJourneySchema,
+  batteryWarningSchema,
 } from "../validation/schemas";
+import {
+  journeyExtendRateLimiter,
+  batteryWarningRateLimiter,
+  journeyStatusReadRateLimiter,
+} from "../middleware/rateLimiter";
 
 const router = Router();
 
@@ -36,6 +46,19 @@ router.patch(
   updateLocation,
 );
 router.post("/:id/confirm-safe", confirmSafe);
+router.post(
+  "/:id/extend",
+  journeyExtendRateLimiter,
+  validateBody(extendJourneySchema),
+  extendJourney,
+);
+router.post(
+  "/:id/battery-warning",
+  batteryWarningRateLimiter,
+  validateBody(batteryWarningSchema),
+  recordBatteryWarning,
+);
+router.get("/:id/status", journeyStatusReadRateLimiter, getJourneyStatus);
 router.patch("/:id/complete", completeJourney);
 router.patch("/:id/cancel", cancelJourney);
 router.patch("/:id/status", requireStaff as any, updateJourneyStatus);

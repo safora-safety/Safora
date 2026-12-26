@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { AuthService } from "../services/authService";
+import { AccountDeletionService } from "../services/accountDeletionService";
 import { AuthenticatedRequest } from "../middleware/auth";
 import { AppError } from "../errors/AppError";
 
@@ -9,11 +10,16 @@ export async function register(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { user, token } = await AuthService.register(req.body);
+    const userAgent = req.header("User-Agent") || null;
+    const { user, token, refreshToken } = await AuthService.register(
+      req.body,
+      userAgent,
+    );
     res.status(201).json({
       success: true,
       message: "Account created successfully",
       token,
+      refreshToken,
       user,
     });
   } catch (err) {
@@ -27,14 +33,17 @@ export async function login(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { user, token } = await AuthService.login(
+    const userAgent = req.header("User-Agent") || null;
+    const { user, token, refreshToken } = await AuthService.login(
       req.body.email,
       req.body.password,
+      userAgent,
     );
     res.status(200).json({
       success: true,
       message: "Logged in successfully",
       token,
+      refreshToken,
       user,
     });
   } catch (err) {
@@ -48,12 +57,74 @@ export async function googleAuth(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { user, token } = await AuthService.loginWithGoogle(req.body.idToken);
+    const userAgent = req.header("User-Agent") || null;
+    const { user, token, refreshToken } = await AuthService.loginWithGoogle(
+      req.body.idToken,
+      userAgent,
+    );
     res.status(200).json({
       success: true,
       message: "Google authentication successful",
       token,
+      refreshToken,
       user,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function refresh(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const userAgent = req.header("User-Agent") || null;
+    const { token, refreshToken, user } = await AuthService.refreshSession(
+      req.body.refreshToken,
+      userAgent,
+    );
+    res.status(200).json({
+      success: true,
+      token,
+      refreshToken,
+      user,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function logout(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    await AuthService.logout(req.body?.refreshToken);
+    res.status(200).json({
+      success: true,
+      message: "Signed out successfully",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function logoutAll(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError("Unauthorized", 401);
+    }
+    await AuthService.logoutAll(req.user.id);
+    res.status(200).json({
+      success: true,
+      message: "Signed out from all devices",
     });
   } catch (err) {
     next(err);
@@ -117,16 +188,161 @@ export async function changePassword(
       );
     }
 
-    const { token } = await AuthService.changePassword(
+    const userAgent = req.header("User-Agent") || null;
+    const { token, refreshToken } = await AuthService.changePassword(
       req.user.id,
       oldPassword,
       newPassword,
+      { userAgent, deviceHint: userAgent },
     );
 
     res.status(200).json({
       success: true,
       message: "Password changed successfully",
       token,
+      refreshToken,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function requestVerifyEmail(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError("Unauthorized", 401);
+    }
+    const result = await AuthService.requestEmailVerification(req.user.id);
+    if (result.alreadyVerified) {
+      res.status(200).json({
+        success: true,
+        alreadyVerified: true,
+        message: "Email address is already verified.",
+      });
+      return;
+    }
+    res.status(200).json({
+      success: true,
+      alreadyVerified: false,
+      cooldownSeconds: result.cooldownSeconds,
+      message: "Verification code sent. Please check your inbox and spam folder.",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function confirmVerifyEmail(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError("Unauthorized", 401);
+    }
+    const { user } = await AuthService.confirmEmailVerification(
+      req.user.id,
+      req.body.code,
+    );
+    res.status(200).json({
+      success: true,
+      message: "Email address verified successfully.",
+      user,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function forgotPassword(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    await AuthService.forgotPassword(req.body.email);
+    // Always return identical 202 body whether or not account exists
+    res.status(202).json({
+      success: true,
+      message:
+        "If an account exists for that email, a 6-digit reset code has been sent. Please check your inbox and spam folder.",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetPassword(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const userAgent = req.header("User-Agent") || null;
+    await AuthService.resetPassword(
+      req.body.email,
+      req.body.code,
+      req.body.newPassword,
+      { deviceHint: userAgent },
+    );
+    res.status(200).json({
+      success: true,
+      message:
+        "Password reset successfully. All active sessions have been signed out.",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteAccount(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError("Unauthorized", 401);
+    }
+    const result = await AccountDeletionService.requestDeletion(req.user.id, {
+      password: req.body?.password,
+      confirmEmail: req.body?.confirmEmail,
+      reason: req.body?.reason,
+    });
+    res.status(202).json({
+      success: true,
+      status: result.status,
+      scheduledFor: result.scheduledFor,
+      graceDays: result.graceDays,
+      message:
+        "Your account deletion request has been submitted for admin review with a 7-day grace window. You can cancel anytime before it is finalized.",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function cancelDeletionRequest(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new AppError("Unauthorized", 401);
+    }
+    const result = await AccountDeletionService.cancelDeletionRequest(
+      req.user.id,
+    );
+    res.status(200).json({
+      success: true,
+      status: result.status,
+      message: "Your account deletion request has been cancelled.",
     });
   } catch (err) {
     next(err);

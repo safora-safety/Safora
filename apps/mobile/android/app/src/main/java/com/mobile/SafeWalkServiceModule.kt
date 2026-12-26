@@ -618,6 +618,12 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
         try {
             SafeWalkService.latestAuthToken = token
             SafeWalkService.activeInstance?.get()?.setAuthToken(token)
+            if (token.isNotBlank()) {
+                SecureTokenStore.saveTokenOnly(reactContext, token)
+            } else {
+                SecureTokenStore.clear(reactContext)
+            }
+            SafeWalkService.clearLegacyPlaintextToken(reactContext)
             promise.resolve(true)
         } catch (e: Exception) {
             Log.w("SafeWalkServiceModule", "updateAuthToken error: ${e.message}")

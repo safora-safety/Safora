@@ -1,6 +1,12 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { User } from '@safora/shared-types';
 import { authService } from '../services/authService';
+import {
+  setAuthCallbacks,
+  TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  USER_KEY,
+} from '../services/api';
 
 interface AuthContextType {
   user: User | null;
@@ -9,38 +15,95 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
-  updateToken: (newToken: string) => void;
+  updateToken: (newToken: string, newRefreshToken?: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => authService.getStoredUser());
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('safora_admin_token'));
-  const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(localStorage.getItem('safora_admin_token')));
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
+  const [isLoading, setIsLoading] = useState<boolean>(() =>
+    Boolean(localStorage.getItem(TOKEN_KEY) && !authService.getStoredUser())
+  );
+  const initialVerifiedRef = useRef(false);
+
+  useEffect(() => {
+    setAuthCallbacks({
+      onTokenRefreshed: (newToken: string, freshUser?: unknown) => {
+        if (freshUser && typeof freshUser === 'object') {
+          setUser(freshUser as User);
+        }
+        setToken(newToken);
+      },
+      onSessionCleared: () => {
+        initialVerifiedRef.current = false;
+        setUser(null);
+        setToken(null);
+        setIsLoading(false);
+      },
+    });
+
+    const onStorage = (evt: StorageEvent) => {
+      if (evt.key === TOKEN_KEY) {
+        if (!evt.newValue) {
+          initialVerifiedRef.current = false;
+          setUser(null);
+          setToken(null);
+          setIsLoading(false);
+        } else {
+          setToken(evt.newValue);
+        }
+      } else if (evt.key === USER_KEY && evt.newValue) {
+        try {
+          setUser(JSON.parse(evt.newValue) as User);
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    return () => {
+      setAuthCallbacks({});
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
 
     async function verifySession() {
       if (!token) {
+        initialVerifiedRef.current = false;
         if (!cancelled) setIsLoading(false);
         return;
       }
 
-      if (!cancelled) setIsLoading(true);
+      // Only show full-page loading gate on initial cold-start bootstrap without cached user.
+      // Silent 15-min token refreshes must NOT unmount admin routes or wipe UI state.
+      const shouldShowLoader = !initialVerifiedRef.current && !user;
+      if (shouldShowLoader && !cancelled) {
+        setIsLoading(true);
+      }
+
+      if (initialVerifiedRef.current) {
+        return;
+      }
+
       try {
         const freshUser = await authService.getMe();
         if (!cancelled) {
+          initialVerifiedRef.current = true;
           setUser(freshUser);
+          localStorage.setItem(USER_KEY, JSON.stringify(freshUser));
         }
       } catch (err: any) {
         const status = err?.response?.status;
-        // Only clear session on explicit unauthorized/forbidden responses.
-        // Preserve session across transient network errors, timeouts, or 5xx cold starts.
         if (status === 401 || status === 403) {
           authService.logout();
           if (!cancelled) {
+            initialVerifiedRef.current = false;
             setUser(null);
             setToken(null);
           }
@@ -67,22 +130,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw err;
     }
     if (res.token) {
-      localStorage.setItem('safora_admin_token', res.token);
-      localStorage.setItem('safora_admin_user', JSON.stringify(res.user));
+      localStorage.setItem(TOKEN_KEY, res.token);
+      if (res.refreshToken) {
+        localStorage.setItem(REFRESH_TOKEN_KEY, res.refreshToken);
+      }
+      localStorage.setItem(USER_KEY, JSON.stringify(res.user));
     }
+    initialVerifiedRef.current = true;
     setUser(res.user);
     setToken(res.token);
   };
 
   const logout = () => {
     authService.logout();
+    initialVerifiedRef.current = false;
     setUser(null);
     setToken(null);
   };
 
-  const updateToken = (newToken: string) => {
+  const updateToken = (newToken: string, newRefreshToken?: string) => {
     if (!newToken) return;
-    localStorage.setItem('safora_admin_token', newToken);
+    localStorage.setItem(TOKEN_KEY, newToken);
+    if (newRefreshToken) {
+      localStorage.setItem(REFRESH_TOKEN_KEY, newRefreshToken);
+    }
     setToken(newToken);
   };
 

@@ -37,17 +37,37 @@ export async function authMiddleware(
     const decoded = jwt.verify(token, JWT_SECRET!, {
       algorithms: ["HS256"],
     }) as {
-      id: number;
+      id?: number;
+      sub?: number;
       email: string;
       role?: string;
+      tv?: number;
       iat?: number;
     };
 
-    const user = await UserRepository.findById(decoded.id);
+    const userId = decoded.id ?? decoded.sub;
+    if (!userId || typeof decoded.tv !== "number") {
+      res.status(401).json({
+        success: false,
+        message: "Session expired. Please sign in again.",
+      });
+      return;
+    }
+
+    const user = await UserRepository.findById(userId);
     if (!user || user.is_active === false) {
       res.status(401).json({
         success: false,
         message: "User account is inactive or suspended",
+      });
+      return;
+    }
+
+    const currentTv = Number(user.token_version ?? 0);
+    if (decoded.tv !== currentTv) {
+      res.status(401).json({
+        success: false,
+        message: "Session expired. Please sign in again.",
       });
       return;
     }
@@ -124,19 +144,27 @@ export async function optionalAuth(
     const decoded = jwt.verify(token, JWT_SECRET!, {
       algorithms: ["HS256"],
     }) as {
-      id: number;
+      id?: number;
+      sub?: number;
       email: string;
       role?: string;
+      tv?: number;
       iat?: number;
     };
 
-    const user = await UserRepository.findById(decoded.id);
+    const userId = decoded.id ?? decoded.sub;
+    if (!userId || typeof decoded.tv !== "number") {
+      return next();
+    }
+
+    const user = await UserRepository.findById(userId);
     if (user && user.is_active !== false) {
+      const currentTv = Number(user.token_version ?? 0);
       const passwordChangedInvalidates =
         Boolean(decoded.iat && user.password_changed_at) &&
         decoded.iat! * 1000 <
           new Date(user.password_changed_at!).getTime() - 1000;
-      if (!passwordChangedInvalidates) {
+      if (decoded.tv === currentTv && !passwordChangedInvalidates) {
         req.user = {
           id: user.id,
           email: user.email,

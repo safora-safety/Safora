@@ -11,7 +11,7 @@ import { typography } from '../../theme/typography';
 import { MultiModalTravelTimes } from '../../services/routingService';
 import { Feather, FontAwesome5 } from '../common/Icon';
 
-export type TransportMode = 'walk' | 'bike' | 'car';
+export type TransportMode = 'walk' | 'bike' | 'scooter' | 'car';
 export type RouteStrategy = 'safest' | 'fastest';
 
 export interface MultiModalRouteSheetProps {
@@ -39,6 +39,8 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
   destinationName,
   distanceMeters = 800,
   travelTimes,
+  selectedMode = 'walk',
+  onSelectMode,
   selectedStrategy,
   onSelectStrategy,
   onStartWalk,
@@ -190,6 +192,60 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           </TouchableOpacity>
         )}
       </View>
+
+      {/* Transport Mode Selector (includes Scooter) */}
+      {onSelectMode && (
+        <View style={styles.modeChipsRow}>
+          {(
+            [
+              { id: 'walk', label: 'Walk', icon: 'walking' },
+              { id: 'bike', label: 'Bike', icon: 'bicycle' },
+              { id: 'scooter', label: 'Scooter', icon: 'motorcycle' },
+              { id: 'car', label: 'Car', icon: 'car' },
+            ] as Array<{ id: TransportMode; label: string; icon: string }>
+          ).map(m => {
+            const active = selectedMode === m.id;
+            return (
+              <TouchableOpacity
+                key={m.id}
+                onPress={() => onSelectMode(m.id)}
+                activeOpacity={0.8}
+                style={[
+                  styles.modeChip,
+                  {
+                    backgroundColor: active
+                      ? 'rgba(99, 102, 241, 0.16)'
+                      : isDark
+                        ? '#1E293B'
+                        : '#F8FAFC',
+                    borderColor: active
+                      ? colors.primary
+                      : isDark
+                        ? 'rgba(255, 255, 255, 0.1)'
+                        : colors.border,
+                  },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`${m.label} mode`}
+              >
+                <FontAwesome5
+                  name={m.icon}
+                  size={12}
+                  color={active ? colors.primaryLight : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.modeChipText,
+                    { color: active ? colors.primaryLight : colors.textSecondary },
+                  ]}
+                >
+                  {m.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
 
       {/* Dedicated Walking Route Header */}
       <View style={styles.walkHeaderBadgeRow}>
@@ -442,6 +498,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
+  },
+  modeChipsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  modeChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  modeChipText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   walkHeaderTitle: {
     fontSize: 11,

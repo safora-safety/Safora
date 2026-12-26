@@ -81,7 +81,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
     try {
       const res = await AuthService.changePassword(oldPassword, newPassword);
       if (res.token) {
-        await useAuthStore.getState().setToken(res.token);
+        await useAuthStore.getState().setToken(res.token, res.refreshToken);
       }
       resetForm();
       onClose();

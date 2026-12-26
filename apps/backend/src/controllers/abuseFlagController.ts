@@ -8,6 +8,17 @@ import { AppError } from "../errors/AppError";
 const VALID_STATUSES: AbuseFlagStatus[] = ["open", "actioned", "dismissed"];
 
 function parsePositiveIntId(raw: unknown, label = "ID"): number {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      throw new AppError(`Invalid ${label}`, 400);
+    }
+    const n = Number(trimmed);
+    if (!Number.isSafeInteger(n) || n <= 0) {
+      throw new AppError(`Invalid ${label}`, 400);
+    }
+    return n;
+  }
   const n = Number(raw);
   if (!Number.isSafeInteger(n) || n <= 0) {
     throw new AppError(`Invalid ${label}`, 400);
@@ -83,11 +94,15 @@ export async function listAbuseFlags(
       status = rawStatus as AbuseFlagStatus;
     }
 
-    const flags = await AbuseFlagRepository.findAll(status);
+    const [flags, counts] = await Promise.all([
+      AbuseFlagRepository.findAll(status),
+      AbuseFlagRepository.countByStatus(),
+    ]);
 
     res.status(200).json({
       success: true,
       count: flags.length,
+      counts,
       flags,
     });
   } catch (err) {

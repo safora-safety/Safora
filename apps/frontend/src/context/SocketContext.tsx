@@ -6,13 +6,23 @@ import { useAuth } from './AuthContext';
 
 export interface InboundSosAlert {
   alertId: string | number;
-  userId: string | number;
+  userId: string | number | null;
   userName?: string;
   latitude: number;
   longitude: number;
   batteryPercentage?: number;
   audioUrl?: string;
+  isTest?: boolean;
+  source?: string;
   timestamp: string;
+}
+
+export interface SosAckedEvent {
+  alertId: string | number;
+  ackedByUserId?: string | number;
+  ackedByName?: string;
+  tier?: number;
+  ackedAt?: string;
 }
 
 export interface LiveAudioChunk {
@@ -39,6 +49,7 @@ interface SocketContextType {
   latestLiveAudioChunk: LiveAudioChunk | null;
   liveAudioChunksByAlert: Record<string, LiveAudioChunk[]>;
   lastSosStatusUpdate: SosStatusUpdate | null;
+  lastSosAcked: SosAckedEvent | null;
   dismissEmergency: () => void;
   broadcastTestSos: (lat: number, lng: number) => Promise<void>;
   joinAlertRoom: (alertId: string | number) => void;
@@ -596,6 +607,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [latestLiveAudioChunk, setLatestLiveAudioChunk] = useState<LiveAudioChunk | null>(null);
   const [liveAudioChunksByAlert, setLiveAudioChunksByAlert] = useState<Record<string, LiveAudioChunk[]>>({});
   const [lastSosStatusUpdate, setLastSosStatusUpdate] = useState<SosStatusUpdate | null>(null);
+  const [lastSosAcked, setLastSosAcked] = useState<SosAckedEvent | null>(null);
   const [isAudioUnlocked, setIsAudioUnlocked] = useState(false);
   const [isVoiceClarityEnabled, setIsVoiceClarityEnabled] = useState<boolean>(() => isVoiceClarityGlobalEnabled);
   const joinedAlertRoomsRef = React.useRef<Set<string>>(new Set());
@@ -676,8 +688,19 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, []);
 
+  const isAuthenticated = Boolean(token);
+  const latestTokenRef = React.useRef<string | null>(token);
+  latestTokenRef.current = token;
+
+  // Update auth token in-place on silent 15-min refresh WITHOUT stopping live SOS audio or wiping state/rooms
   useEffect(() => {
-    if (!token) {
+    if (isAuthenticated && token && socket) {
+      socketService.connect(token);
+    }
+  }, [token, isAuthenticated, socket]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
       stopLiveAudioPlayback();
       joinedAlertRoomsRef.current.clear();
       setActiveEmergency(null);
@@ -689,7 +712,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
-    const s = socketService.connect(token);
+    const s = socketService.connect(latestTokenRef.current);
     if (!s) {
       return;
     }
@@ -813,6 +836,18 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     });
 
+    // Listen for real-time SOS acknowledgement events
+    s.on('sos:acked', (data: SosAckedEvent) => {
+      if (data?.alertId == null) return;
+      setLastSosAcked({
+        alertId: data.alertId,
+        ackedByUserId: data.ackedByUserId,
+        ackedByName: data.ackedByName,
+        tier: data.tier,
+        ackedAt: data.ackedAt || new Date().toISOString(),
+      });
+    });
+
     return () => {
       s.off('connect', onConnect);
       s.off('disconnect', onDisconnect);
@@ -820,6 +855,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       s.off('sos:live_audio_chunk');
       s.off('sos:audio');
       s.off('sos:status');
+      s.off('sos:acked');
       stopLiveAudioPlayback();
       joinedAlertRoomsRef.current.clear();
       setActiveEmergency(null);
@@ -827,7 +863,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setLiveAudioChunksByAlert({});
       socketService.disconnect();
     };
-  }, [token]);
+  }, [isAuthenticated]);
 
   const dismissEmergency = () => {
     setActiveEmergency(null);
@@ -890,6 +926,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         latestLiveAudioChunk,
         liveAudioChunksByAlert,
         lastSosStatusUpdate,
+        lastSosAcked,
         dismissEmergency,
         broadcastTestSos,
         joinAlertRoom,

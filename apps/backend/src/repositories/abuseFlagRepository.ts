@@ -119,6 +119,25 @@ export class AbuseFlagRepository {
     return result.rows.map((row: AbuseFlagRow) => toAbuseFlag(row));
   }
 
+  static async countByStatus(): Promise<{
+    open: number;
+    actioned: number;
+    dismissed: number;
+  }> {
+    const result = await db.query(
+      `SELECT status, COUNT(*)::int AS count
+       FROM abuse_flags
+       GROUP BY status;`,
+    );
+    const counts = { open: 0, actioned: 0, dismissed: 0 };
+    for (const row of result.rows) {
+      if (row.status === "open") counts.open = Number(row.count) || 0;
+      else if (row.status === "actioned") counts.actioned = Number(row.count) || 0;
+      else if (row.status === "dismissed") counts.dismissed = Number(row.count) || 0;
+    }
+    return counts;
+  }
+
   static async updateStatus(
     id: number,
     status: "actioned" | "dismissed",

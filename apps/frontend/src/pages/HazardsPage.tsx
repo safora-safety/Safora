@@ -591,6 +591,12 @@ export const HazardsPage: React.FC = () => {
                 className="w-full max-h-[60vh] object-contain"
               />
               <div className="absolute top-3 right-3 flex items-center gap-2">
+                {Boolean((inspectedReport as HazardReport & { exifFlagged?: boolean }).exifFlagged) && (
+                  <span className="px-2.5 py-1 rounded-full bg-amber-950/90 backdrop-blur-md border border-amber-500/50 text-[11px] font-mono text-amber-300 flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                    EXIF Flagged
+                  </span>
+                )}
                 <span className="px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-mono text-emerald-400 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   Cloudinary Verified
@@ -600,7 +606,7 @@ export const HazardsPage: React.FC = () => {
 
             {/* Tactical Evidence Dossier Bar */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-3.5 rounded-xl bg-obsidian-800/80 border border-white/10 text-xs font-mono">
-              {/* EXIF / Timestamp */}
+              {/* Reported Timestamp */}
               <div className="space-y-1">
                 <div className="text-[10px] uppercase text-gray-400 flex items-center gap-1 font-semibold">
                   <Calendar className="w-3 h-3 text-indigo-400" />
@@ -612,6 +618,12 @@ export const HazardsPage: React.FC = () => {
                     timeStyle: 'medium',
                   })}
                 </div>
+                {Boolean((inspectedReport as HazardReport & { exifFlagged?: boolean }).exifFlagged) && (
+                  <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-semibold">
+                    <AlertTriangle className="w-3 h-3 text-amber-400" />
+                    EXIF Flagged
+                  </span>
+                )}
               </div>
 
               {/* Verified GPS Coordinates */}

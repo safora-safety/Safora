@@ -10,21 +10,37 @@ import {
   Linking,
   RefreshControl,
   Platform,
+  TextInput,
+  Image,
+  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import { useAuthStore } from '../store/authStore';
+import { AuthService } from '../services/authService';
+import {
+  formatDeletionDate,
+  pickAvatarFromLibrary,
+} from '../utils/avatarPicker';
 import { EditProfileModal } from '../components/profile/EditProfileModal';
 import {
   ContactModal,
   EditableContact,
 } from '../components/emergency/ContactModal';
 import { MedicalNotesCard } from '../components/profile/MedicalNotesCard';
+import { MedicalCardModal } from '../components/profile/MedicalCardModal';
+import { MedicalCardService } from '../services/medicalCardService';
+import { MedicalCardData } from '@safora/shared-types';
 import { HelplinesSection } from '../components/profile/HelplinesSection';
+import { ContactsModal } from '../components/chat/ContactsModal';
 import { useTheme } from '../theme/ThemeContext';
 import { SosService } from '../services/sosService';
 import { getCurrentCoordinates } from '../services/locationService';
+import {
+  mapEligibleSmsContacts,
+  syncNativeSosConfig,
+} from '../services/nativeTriggersService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 
 interface Contact {
@@ -34,8 +50,9 @@ interface Contact {
   phone: string;
   email?: string;
   hasSaforaAccount?: boolean;
-  status?: 'pending' | 'accepted' | 'declined';
+  status?: 'pending' | 'accepted' | 'declined' | 'revoked';
   guardianUserId?: string | number | null;
+  priorityTier?: 1 | 2 | 3;
   isHelpline?: boolean;
 }
 
@@ -48,11 +65,17 @@ export const ProfileScreen: React.FC = () => {
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
   );
   const navigation = useNavigation<any>();
-  const { user, isGuest, logout } = useAuthStore();
+  const { user, isGuest, logout, setUser } = useAuthStore();
   const { colors, isDark } = useTheme();
 
   const [showEditModal, setShowEditModal] = useState(false);
+  const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [isCancellingDeletion, setIsCancellingDeletion] = useState(false);
+  const [showMedicalModal, setShowMedicalModal] = useState(false);
+  const [medicalCard, setMedicalCard] = useState<MedicalCardData | null>(null);
   const [showContactModal, setShowContactModal] = useState(false);
+  const [showMutualContactsModal, setShowMutualContactsModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [editingContact, setEditingContact] = useState<EditableContact | null>(
     null,
@@ -67,6 +90,8 @@ export const ProfileScreen: React.FC = () => {
   const [isRespondingRequest, setIsRespondingRequest] = useState<
     string | number | null
   >(null);
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [isAcceptingInvite, setIsAcceptingInvite] = useState(false);
 
   const fetchHandshakeData = async () => {
     if (isGuest || !user) return;
@@ -81,6 +106,16 @@ export const ProfileScreen: React.FC = () => {
       setPendingRequests(reqs);
       setEscortWards(wards);
     } catch {}
+  };
+
+  const syncContactsNative = (list: Contact[]) => {
+    const { token, user: activeUser } = useAuthStore.getState();
+    if (!token || isGuest) return;
+    syncNativeSosConfig({
+      token,
+      userName: activeUser?.name ?? null,
+      contacts: mapEligibleSmsContacts(list),
+    }).catch(() => {});
   };
 
   const onRefresh = async () => {
@@ -100,6 +135,11 @@ export const ProfileScreen: React.FC = () => {
       const notifs = await SosService.getNotifications();
       if (!isSameUser()) return;
       setUnreadNotifications(notifs.filter(n => !n.isRead).length);
+      MedicalCardService.getMyCard()
+        .then(card => {
+          if (isSameUser()) setMedicalCard(card);
+        })
+        .catch(() => {});
       await fetchHandshakeData();
       if (!isSameUser()) return;
       const dbContacts = await SosService.getContacts();
@@ -118,16 +158,19 @@ export const ProfileScreen: React.FC = () => {
           hasSaforaAccount: c.hasSaforaAccount,
           status: c.status,
           guardianUserId: c.guardianUserId,
+          priorityTier: c.priorityTier || 1,
           relationship: c.relationship || 'Guardian',
           isHelpline: false,
         }));
         setCustomContacts(mapped);
+        syncContactsNative(mapped);
         await AsyncStorage.setItem(
           CONTACTS_STORAGE_KEY,
           JSON.stringify(mapped),
         );
       } else {
         setCustomContacts([]);
+        syncContactsNative([]);
         await AsyncStorage.removeItem(CONTACTS_STORAGE_KEY);
       }
     } catch {
@@ -155,6 +198,26 @@ export const ProfileScreen: React.FC = () => {
     return unsub;
   }, [navigation, isGuest, user]);
   const [isContactsLoaded, setIsContactsLoaded] = useState(false);
+
+  useEffect(() => {
+    setMedicalCard(null);
+    if (isGuest || !user) {
+      return;
+    }
+    let cancelled = false;
+    MedicalCardService.getMyCard()
+      .then(card => {
+        if (!cancelled) setMedicalCard(card);
+      })
+      .catch(err => {
+        if (!cancelled) {
+          console.warn('[Profile] Failed loading medical card:', err?.message || err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, isGuest]);
 
   // Load custom contacts from persistent storage and sync from database
   useEffect(() => {
@@ -216,16 +279,19 @@ export const ProfileScreen: React.FC = () => {
               hasSaforaAccount: c.hasSaforaAccount,
               status: c.status,
               guardianUserId: c.guardianUserId,
+              priorityTier: c.priorityTier || 1,
               relationship: c.relationship || 'Guardian',
               isHelpline: false,
             }));
             setCustomContacts(mapped);
+            syncContactsNative(mapped);
             await AsyncStorage.setItem(
               CONTACTS_STORAGE_KEY,
               JSON.stringify(mapped),
             );
           } else {
             setCustomContacts([]);
+            syncContactsNative([]);
             await AsyncStorage.removeItem(CONTACTS_STORAGE_KEY);
           }
         } catch {
@@ -247,6 +313,7 @@ export const ProfileScreen: React.FC = () => {
     } catch {
       // Ignore storage error
     }
+    syncContactsNative(updated);
   };
 
   const handleRespondRequest = async (
@@ -256,8 +323,8 @@ export const ProfileScreen: React.FC = () => {
   ) => {
     setIsRespondingRequest(requestId);
     try {
-      const success = await SosService.respondToRequest(requestId, action);
-      if (success) {
+      const result = await SosService.respondToRequest(requestId, action);
+      if (result.ok) {
         Alert.alert(
           action === 'accept'
             ? 'Guardian Request Accepted'
@@ -267,10 +334,24 @@ export const ProfileScreen: React.FC = () => {
             : `Guardian request from ${wardName} was declined.`,
         );
         fetchHandshakeData();
+      } else if (result.status === 403 && action === 'accept') {
+        Alert.alert(
+          'Verify Your Email First',
+          result.message ||
+            'Please verify your email address before accepting a guardian invitation.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Verify Email',
+              onPress: () => navigation.navigate('VerifyEmail'),
+            },
+          ],
+        );
       } else {
         Alert.alert(
           'Request Failed',
-          `Could not ${action} the guardian request from ${wardName}. Please try again.`,
+          result.message ||
+            `Could not ${action} the guardian request from ${wardName}. Please try again.`,
         );
       }
     } catch {
@@ -280,6 +361,120 @@ export const ProfileScreen: React.FC = () => {
       );
     } finally {
       setIsRespondingRequest(null);
+    }
+  };
+
+  const handleBlockRequest = (requestId: string | number, wardName: string) => {
+    Alert.alert(
+      "I Don't Know This Person",
+      `Revoke this request and block future guardian invitations from ${wardName}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block Sender',
+          style: 'destructive',
+          onPress: async () => {
+            setIsRespondingRequest(requestId);
+            try {
+              await SosService.blockGuardianLink(requestId);
+              Alert.alert(
+                'Sender Blocked',
+                `${wardName} can no longer send you guardian invitations.`,
+              );
+              fetchHandshakeData();
+            } catch (err: any) {
+              Alert.alert(
+                'Error',
+                err?.response?.data?.message || 'Could not block sender.',
+              );
+            } finally {
+              setIsRespondingRequest(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleLeaveWard = (linkId: string | number, wardName: string) => {
+    Alert.alert(
+      'Step Down as Guardian',
+      `Stop receiving Safe Walk updates and SOS alerts from ${wardName}? They will be notified.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Leave',
+          style: 'destructive',
+          onPress: async () => {
+            setIsRespondingRequest(linkId);
+            try {
+              await SosService.leaveGuardianLink(linkId);
+              fetchHandshakeData();
+            } catch (err: any) {
+              Alert.alert(
+                'Error',
+                err?.response?.data?.message ||
+                  'Could not leave this guardian link.',
+              );
+            } finally {
+              setIsRespondingRequest(null);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleResendInvite = async (contact: Contact) => {
+    try {
+      const res = await SosService.resendContactInvite(contact.id);
+      Alert.alert(
+        'Invitation Resent',
+        res.message || `Reminder sent to ${contact.name}.`,
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Cannot Resend Yet',
+        err?.response?.data?.message ||
+          err?.message ||
+          'Please wait before resending this invitation.',
+      );
+    }
+  };
+
+  const handleAcceptInviteCode = async () => {
+    const trimmed = inviteCodeInput.trim();
+    if (!trimmed) {
+      Alert.alert('Missing Code', 'Paste the invite code from your email.');
+      return;
+    }
+    setIsAcceptingInvite(true);
+    try {
+      const res = await SosService.acceptGuardianInvite(trimmed);
+      setInviteCodeInput('');
+      Alert.alert(
+        'Invitation Accepted',
+        res.message || 'You are now an active Safety Guardian.',
+      );
+      fetchHandshakeData();
+    } catch (err: any) {
+      const status = err?.response?.status;
+      const msg =
+        err?.response?.data?.message ||
+        'Could not accept invite code. Please check it and try again.';
+      if (status === 403) {
+        Alert.alert('Verify Your Email First', msg, [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Verify Email',
+            onPress: () => navigation.navigate('VerifyEmail'),
+          },
+        ]);
+      } else {
+        Alert.alert('Invite Error', msg);
+      }
+    } finally {
+      setIsAcceptingInvite(false);
     }
   };
 
@@ -370,6 +565,7 @@ export const ProfileScreen: React.FC = () => {
     phone: string;
     email?: string;
     relationship: string;
+    priorityTier?: 1 | 2 | 3;
   }) => {
     let hasAccount = false;
     if (savedData.email) {
@@ -393,6 +589,7 @@ export const ProfileScreen: React.FC = () => {
             phone: savedData.phone,
             email: savedData.email,
             relationship: savedData.relationship,
+            priorityTier: savedData.priorityTier,
           });
           dbContactResult = dbContact;
           if (dbContact && dbContact.hasSaforaAccount !== undefined) {
@@ -419,6 +616,7 @@ export const ProfileScreen: React.FC = () => {
             phone: savedData.phone,
             email: savedData.email,
             relationship: savedData.relationship,
+            priorityTier: savedData.priorityTier,
           });
           if (!dbContact || !dbContact.id) {
             throw new Error('Server did not return a saved contact record.');
@@ -458,6 +656,11 @@ export const ProfileScreen: React.FC = () => {
                 dbContactResult && 'guardianUserId' in dbContactResult
                   ? dbContactResult.guardianUserId
                   : c.guardianUserId,
+              priorityTier:
+                dbContactResult?.priorityTier ??
+                savedData.priorityTier ??
+                c.priorityTier ??
+                1,
               relationship: savedData.relationship,
             }
           : c,
@@ -466,9 +669,11 @@ export const ProfileScreen: React.FC = () => {
       Alert.alert(
         'Contact Updated',
         `${savedData.name}'s details have been saved.${
-          hasAccount
-            ? '\n\nGuardian is registered on Safora! High-priority in-app push notifications enabled.'
-            : '\n\nGuardian will receive direct cellular SMS alerts.'
+          dbContactResult?.status === 'accepted'
+            ? '\n\nAccepted verified guardian — in-app alerts are active.'
+            : hasAccount
+              ? '\n\nVerified Safora account found! Invitation sent — live alerts activate once they accept.'
+              : '\n\nGuardian will receive direct cellular SMS alerts (invitation sent if email was provided).'
         }`,
       );
     } else {
@@ -482,6 +687,7 @@ export const ProfileScreen: React.FC = () => {
             phone: savedData.phone,
             email: savedData.email,
             relationship: savedData.relationship,
+            priorityTier: savedData.priorityTier,
           });
           if (!dbContact || !dbContact.id) {
             throw new Error('Server did not return a saved contact record.');
@@ -512,6 +718,8 @@ export const ProfileScreen: React.FC = () => {
             : hasAccount,
         status: dbContactResult?.status,
         guardianUserId: dbContactResult?.guardianUserId,
+        priorityTier:
+          dbContactResult?.priorityTier ?? savedData.priorityTier ?? 1,
         relationship: savedData.relationship,
         isHelpline: false,
       };
@@ -521,8 +729,8 @@ export const ProfileScreen: React.FC = () => {
         'Guardian Added',
         `${savedData.name} has been added to your emergency network.${
           hasAccount
-            ? '\n\nGuardian is registered on Safora! High-priority in-app push notifications enabled.'
-            : '\n\nGuardian will receive direct cellular SMS alerts.'
+            ? '\n\nVerified Safora account found! Invitation sent — live alerts activate once they accept.'
+            : '\n\nDirect SMS only until they join Safora with a verified email and accept your invite.'
         }`,
       );
     }
@@ -627,6 +835,113 @@ export const ProfileScreen: React.FC = () => {
     );
   };
 
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [user?.avatarUrl]);
+
+  const handleUploadNewAvatar = async () => {
+    if (!user || isGuest) return;
+    const pick = await pickAvatarFromLibrary();
+    if (pick.status === 'cancelled') return;
+    if (pick.status === 'error') {
+      Alert.alert('Photo Selection', pick.message);
+      return;
+    }
+    setIsUpdatingAvatar(true);
+    try {
+      const res = await AuthService.uploadAvatar(pick.asset);
+      await setUser({
+        ...user,
+        ...(res.user || {}),
+        avatarUrl: res.avatarUrl,
+      });
+      setAvatarLoadError(false);
+      Alert.alert('Photo Updated', 'Your profile photo has been updated.');
+    } catch (err: any) {
+      Alert.alert(
+        'Upload Failed',
+        err?.message || 'Could not upload profile photo. Please try again.',
+      );
+    } finally {
+      setIsUpdatingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!user || isGuest || !user.avatarUrl) return;
+    setIsUpdatingAvatar(true);
+    try {
+      const res = await AuthService.removeAvatar();
+      await setUser({
+        ...user,
+        ...(res.user || {}),
+        avatarUrl: undefined,
+        avatar_url: null,
+      });
+      Alert.alert('Photo Removed', 'Your profile photo has been removed.');
+    } catch (err: any) {
+      Alert.alert(
+        'Remove Failed',
+        err?.message || 'Could not remove profile photo. Please try again.',
+      );
+    } finally {
+      setIsUpdatingAvatar(false);
+    }
+  };
+
+  const handleAvatarPress = () => {
+    if (isGuest || !user) {
+      Alert.alert(
+        'Sign In Required',
+        'Please sign in with a citizen account to set a profile photo.',
+      );
+      return;
+    }
+    if (user.avatarUrl) {
+      Alert.alert('Profile Photo', 'Update or remove your profile photo.', [
+        { text: 'Change Photo', onPress: () => handleUploadNewAvatar() },
+        {
+          text: 'Remove Photo',
+          style: 'destructive',
+          onPress: () => handleRemoveAvatar(),
+        },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+    } else {
+      handleUploadNewAvatar();
+    }
+  };
+
+  const handleCancelDeletionRequest = async () => {
+    if (!user || isGuest) return;
+    setIsCancellingDeletion(true);
+    try {
+      const res = await AuthService.cancelAccountDeletion();
+      await setUser({
+        ...user,
+        ...(res.user || {}),
+        deletionStatus: 'none',
+        deletion_status: 'none',
+        deletionScheduledFor: null,
+        deletion_scheduled_for: null,
+        deletionRequestedAt: null,
+        deletion_requested_at: null,
+      });
+      Alert.alert(
+        'Deletion Cancelled',
+        res.message || 'Your account is active and will not be deleted.',
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Could Not Cancel',
+        err?.message ||
+          'Failed to cancel deletion request. Please try again.',
+      );
+    } finally {
+      setIsCancellingDeletion(false);
+    }
+  };
+
   const handleLogout = () => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out of SAFORA?', [
       { text: 'Cancel', style: 'cancel' },
@@ -723,6 +1038,101 @@ export const ProfileScreen: React.FC = () => {
           />
         }
       >
+        {/* Pending 7-Day Account Deletion Banner */}
+        {!isGuest && user?.deletionStatus === 'pending_review' && (
+          <View
+            style={[
+              styles.deletionBanner,
+              {
+                backgroundColor: isDark
+                  ? 'rgba(245, 158, 11, 0.14)'
+                  : 'rgba(245, 158, 11, 0.12)',
+                borderColor: 'rgba(245, 158, 11, 0.5)',
+              },
+            ]}
+          >
+            <View style={styles.deletionBannerHeader}>
+              <Feather name="alert-triangle" size={16} color="#F59E0B" />
+              <Text style={styles.deletionBannerTitle}>
+                Deletion Request Pending Review
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.deletionBannerBody,
+                { color: colors.textSecondary },
+              ]}
+            >
+              Scheduled for {formatDeletionDate(user.deletionScheduledFor)}{' '}
+              (7-day grace period). You can cancel anytime before an admin
+              approves permanent deletion.
+            </Text>
+            <TouchableOpacity
+              style={[
+                styles.deletionCancelBtn,
+                { opacity: isCancellingDeletion ? 0.65 : 1 },
+              ]}
+              onPress={handleCancelDeletionRequest}
+              disabled={isCancellingDeletion}
+              activeOpacity={0.85}
+            >
+              {isCancellingDeletion ? (
+                <ActivityIndicator size="small" color="#0F172A" />
+              ) : (
+                <Text style={styles.deletionCancelBtnText}>
+                  Cancel Deletion Request
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Verify Email Banner (ACC-2) */}
+        {!isGuest &&
+          user &&
+          !user.emailVerified &&
+          !user.emailVerifiedAt && (
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                borderWidth: 1,
+                borderColor: 'rgba(245, 158, 11, 0.4)',
+                borderRadius: 14,
+                padding: 12,
+                marginBottom: 14,
+              }}
+              onPress={() => navigation.navigate('VerifyEmail')}
+              activeOpacity={0.8}
+            >
+              <Feather name="mail" size={18} color="#F59E0B" />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    color: '#FBBF24',
+                    fontSize: 13,
+                    fontWeight: '800',
+                  }}
+                >
+                  Verify your email address
+                </Text>
+                <Text
+                  style={{
+                    color: colors.textSecondary,
+                    fontSize: 11,
+                    marginTop: 2,
+                  }}
+                >
+                  Required for password recovery and guardian invitations. Tap
+                  to enter your 6-digit code.
+                </Text>
+              </View>
+              <Feather name="chevron-right" size={18} color="#F59E0B" />
+            </TouchableOpacity>
+          )}
+
         {/* Profile Card */}
         <View
           style={[
@@ -733,20 +1143,52 @@ export const ProfileScreen: React.FC = () => {
             },
           ]}
         >
-          <View
-            style={[
-              styles.avatarCircle,
-              { backgroundColor: isGuest ? '#F59E0B' : colors.primary },
-            ]}
+          <TouchableOpacity
+            style={styles.avatarTouchWrap}
+            onPress={handleAvatarPress}
+            disabled={isUpdatingAvatar || isGuest}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Change profile photo"
           >
-            {isGuest ? (
-              <Feather name="user" size={24} color="#FFFFFF" />
-            ) : (
-              <Text style={styles.avatarText}>
-                {user?.name?.charAt(0) || 'U'}
-              </Text>
+            <View
+              style={[
+                styles.avatarCircle,
+                { backgroundColor: isGuest ? '#F59E0B' : colors.primary },
+              ]}
+            >
+              {user?.avatarUrl && !avatarLoadError ? (
+                <Image
+                  source={{ uri: user.avatarUrl }}
+                  style={styles.avatarImage}
+                  onError={() => setAvatarLoadError(true)}
+                />
+              ) : isGuest ? (
+                <Feather name="user" size={24} color="#FFFFFF" />
+              ) : (
+                <Text style={styles.avatarText}>
+                  {(user?.name?.charAt(0) || 'U').toUpperCase()}
+                </Text>
+              )}
+            </View>
+            {!isGuest && (
+              <View
+                style={[
+                  styles.avatarCameraBadge,
+                  {
+                    backgroundColor: colors.primary,
+                    borderColor: colors.backgroundCard,
+                  },
+                ]}
+              >
+                {isUpdatingAvatar ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Feather name="camera" size={11} color="#FFFFFF" />
+                )}
+              </View>
             )}
-          </View>
+          </TouchableOpacity>
 
           <View style={styles.profileInfo}>
             <Text style={[styles.userName, { color: colors.textPrimary }]}>
@@ -803,11 +1245,28 @@ export const ProfileScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
 
-        {/* Emergency Medical Credentials Card */}
+        {/* Emergency Medical Credentials Card (MED-1 encrypted only — no plaintext fallback) */}
         <MedicalNotesCard
-          bloodGroup={user?.bloodGroup}
-          emergencyNotes={user?.emergencyNotes}
-          onPressUpdate={() => setShowEditModal(true)}
+          bloodGroup={medicalCard?.bloodGroup || null}
+          allergies={medicalCard?.allergies || null}
+          emergencyNotes={medicalCard?.notes || null}
+          isEncrypted={Boolean(medicalCard)}
+          onPressUpdate={() => {
+            if (isGuest) {
+              Alert.alert(
+                'Feature Locked in Guest Mode',
+                'Sign in to save an encrypted emergency medical card.',
+              );
+              return;
+            }
+            setShowMedicalModal(true);
+          }}
+        />
+        <MedicalCardModal
+          visible={showMedicalModal}
+          initialCard={medicalCard}
+          onClose={() => setShowMedicalModal(false)}
+          onSaved={card => setMedicalCard(card)}
         />
 
         {/* Guest Mode Banner */}
@@ -990,7 +1449,7 @@ export const ProfileScreen: React.FC = () => {
                       <Text
                         style={[styles.contactRel, { color: colors.textMuted }]}
                       >
-                        {contact.relationship}
+                        {contact.relationship} • Tier {contact.priorityTier || 1}
                       </Text>
                       <Text
                         style={[styles.contactPhone, { color: colors.primary }]}
@@ -1145,6 +1604,32 @@ export const ProfileScreen: React.FC = () => {
                         </Text>
                       </TouchableOpacity>
 
+                      {contact.status === 'pending' &&
+                        !contact.id.startsWith('custom-') &&
+                        !contact.id.startsWith('family-') && (
+                          <TouchableOpacity
+                            style={[
+                              styles.actionPill,
+                              {
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 3,
+                              },
+                            ]}
+                            onPress={() => handleResendInvite(contact)}
+                          >
+                            <Feather name="send" size={10} color="#F59E0B" />
+                            <Text
+                              style={[
+                                styles.actionPillText,
+                                { color: '#F59E0B' },
+                              ]}
+                            >
+                              Resend
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+
                       <TouchableOpacity
                         style={[
                           styles.testBtn,
@@ -1173,6 +1658,70 @@ export const ProfileScreen: React.FC = () => {
         {/* TAB 2: People I Escort */}
         {activeGuardianTab === 'escorting' && (
           <View style={styles.contactsList}>
+            {/* Accept Email Invite Code */}
+            {!isGuest && (
+              <View
+                style={[
+                  styles.contactItem,
+                  {
+                    backgroundColor: colors.backgroundCard,
+                    borderColor: colors.border,
+                    flexDirection: 'column',
+                    alignItems: 'stretch',
+                    gap: 8,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.contactName,
+                    { color: colors.textPrimary, fontSize: 13 },
+                  ]}
+                >
+                  Have an invite code from email?
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TextInput
+                    style={{
+                      flex: 1,
+                      backgroundColor: colors.backgroundInput,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      borderRadius: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                      color: colors.textPrimary,
+                      fontSize: 12,
+                    }}
+                    placeholder="Paste invite code"
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    value={inviteCodeInput}
+                    onChangeText={setInviteCodeInput}
+                  />
+                  <TouchableOpacity
+                    style={[
+                      styles.respondBtn,
+                      styles.acceptBtn,
+                      {
+                        flex: 0,
+                        paddingHorizontal: 14,
+                        justifyContent: 'center',
+                        opacity: isAcceptingInvite ? 0.6 : 1,
+                      },
+                    ]}
+                    onPress={handleAcceptInviteCode}
+                    disabled={isAcceptingInvite}
+                  >
+                    <Text style={styles.acceptBtnText}>
+                      {isAcceptingInvite ? '...' : 'Accept'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
             {/* Pending Incoming Requests */}
             {pendingRequests.length > 0 && (
               <View style={styles.pendingSection}>
@@ -1272,6 +1821,23 @@ export const ProfileScreen: React.FC = () => {
                         <Text style={styles.declineBtnText}>Decline</Text>
                       </TouchableOpacity>
                     </View>
+                    <TouchableOpacity
+                      style={{ alignSelf: 'flex-start', marginTop: 6 }}
+                      onPress={() =>
+                        handleBlockRequest(req.id, req.ward_name || 'this user')
+                      }
+                      disabled={isRespondingRequest === req.id}
+                    >
+                      <Text
+                        style={{
+                          color: '#F87171',
+                          fontSize: 11,
+                          fontWeight: '700',
+                        }}
+                      >
+                        I don&apos;t know this person (block)
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                 ))}
               </View>
@@ -1347,6 +1913,29 @@ export const ProfileScreen: React.FC = () => {
                         </View>
                       </View>
                     </View>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.actionPill,
+                        styles.deletePill,
+                        {
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 3,
+                        },
+                      ]}
+                      onPress={() =>
+                        handleLeaveWard(ward.id, ward.ward_name || 'this user')
+                      }
+                      disabled={isRespondingRequest === ward.id}
+                    >
+                      <Feather name="log-out" size={11} color="#EF4444" />
+                      <Text
+                        style={[styles.actionPillText, { color: '#EF4444' }]}
+                      >
+                        Leave
+                      </Text>
+                    </TouchableOpacity>
                   </View>
                 ))}
               </View>
@@ -1381,6 +1970,64 @@ export const ProfileScreen: React.FC = () => {
             )}
           </View>
         )}
+
+        {/* CHT-2: Mutual Contacts Shortcut */}
+        <TouchableOpacity
+          style={[
+            styles.settingsShortcutCard,
+            {
+              backgroundColor: colors.backgroundCard,
+              borderColor: colors.border,
+            },
+          ]}
+          onPress={() => {
+            if (isGuest) {
+              Alert.alert(
+                'Sign In Required',
+                'Sign in to manage mutual contacts and start 1:1 chats.',
+              );
+              return;
+            }
+            setShowMutualContactsModal(true);
+          }}
+          activeOpacity={0.8}
+        >
+          <View
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: 'rgba(56, 189, 248, 0.14)',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Feather name="message-circle" size={18} color="#38BDF8" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text
+              style={[
+                styles.settingsShortcutTitle,
+                { color: colors.textPrimary },
+              ]}
+            >
+              Mutual Contacts
+            </Text>
+            <Text
+              style={[
+                styles.settingsShortcutDesc,
+                { color: colors.textSecondary },
+              ]}
+            >
+              Manage accepted connections &amp; 1:1 safety chats
+            </Text>
+          </View>
+          <Text
+            style={[styles.settingsShortcutArrow, { color: colors.textMuted }]}
+          >
+            ›
+          </Text>
+        </TouchableOpacity>
 
         {/* Pinned Universal National Helplines */}
         <HelplinesSection onCall={testAlert} />
@@ -1491,6 +2138,12 @@ export const ProfileScreen: React.FC = () => {
         onSave={handleSaveContact}
         initialData={editingContact}
       />
+
+      {/* CHT-2: Mutual Contacts & Direct Chat Modal */}
+      <ContactsModal
+        visible={showMutualContactsModal}
+        onClose={() => setShowMutualContactsModal(false)}
+      />
     </View>
   );
 };
@@ -1526,14 +2179,70 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 14,
   },
+  avatarTouchWrap: {
+    position: 'relative',
+  },
   avatarCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+  },
+  avatarCameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: { fontSize: 24, fontWeight: '800', color: '#FFFFFF' },
+  deletionBanner: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 8,
+  },
+  deletionBannerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  deletionBannerTitle: {
+    color: '#F59E0B',
+    fontSize: 13.5,
+    fontWeight: '800',
+    flex: 1,
+  },
+  deletionBannerBody: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  deletionCancelBtn: {
+    marginTop: 2,
+    backgroundColor: '#F59E0B',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 40,
+  },
+  deletionCancelBtnText: {
+    color: '#0F172A',
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
   profileInfo: { flex: 1 },
   userName: { fontSize: 16, fontWeight: '800', marginBottom: 2 },
   userEmail: { fontSize: 12, marginBottom: 4 },
@@ -1553,9 +2262,11 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 9, fontWeight: '800', color: '#F8FAFC' },
   editBtn: {
     borderWidth: 1,
-    paddingVertical: 6,
+    paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: 10,
+    minHeight: 34,
+    justifyContent: 'center',
   },
   editBtnText: { fontSize: 11, fontWeight: '700' },
   medicalCard: {
@@ -1603,9 +2314,11 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 14, fontWeight: '800', letterSpacing: 0.5 },
   sectionSub: { fontSize: 11, marginTop: 1, lineHeight: 15 },
   addBtn: {
-    paddingVertical: 7,
-    paddingHorizontal: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 13,
     borderRadius: 12,
+    minHeight: 34,
+    justifyContent: 'center',
     flexShrink: 0,
   },
   addBtnText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },

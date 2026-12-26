@@ -8,27 +8,34 @@ import { FirebaseService } from "./firebaseService";
 import { SosRepository } from "../repositories/sosRepository";
 import { UserRepository } from "../repositories/userRepository";
 import { JourneyRepository } from "../repositories/journeyRepository";
+import { db } from "../config/database";
 import { SosAlertModel } from "../models/SosAlert";
 import { TrustedContactModel } from "../models/TrustedContact";
 import { NotificationModel } from "../models/Notification";
+import { GuardianInviteService } from "./guardianInviteService";
+import { MailService } from "../mail/mailService";
 import {
-  broadcastSosAlert,
   broadcastSosAudio,
   broadcastSosStatus,
+  broadcastSosAcked,
 } from "../sockets/journeySocket";
 import { AudioStitcherService } from "./audioStitcherService";
+import { EscalationService } from "./escalationService";
 
 export class SosService {
   static async triggerSOS(data: {
     userId: string | number;
     latitude: number;
     longitude: number;
+    hasLocation?: boolean;
     accuracy?: number;
     batteryPercentage?: number;
     journeyId?: string | number | null;
     audioUrl?: string | null;
     isTest?: boolean;
     source?: string | null;
+    escalationReason?: string | null;
+    allowedContactIds?: number[] | null;
   }): Promise<{ alert: SosAlert; contactsNotified: number }> {
     const finalAudioUrl = data.audioUrl || null;
     const isTest = Boolean(data.isTest);
@@ -58,6 +65,7 @@ export class SosService {
       audioUrl: finalAudioUrl,
       isTest,
       source,
+      escalationReason: data.escalationReason ?? null,
     });
 
     // Fetch user details for notification message
@@ -65,117 +73,34 @@ export class SosService {
     const userName = userRow?.name || "SAFORA Citizen";
     const userPhone = userRow?.phone || undefined;
 
-    // If this is an administrative or testing drill, isolate completely:
-    // Do NOT notify personal emergency contacts, do NOT send real FCM push.
-    if (isTest) {
-      broadcastSosAlert({
-        alertId: row.id,
-        userId: data.userId,
-        userName: `[DRILL TEST] ${userName}`,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        batteryPercentage: data.batteryPercentage,
-        audioUrl: finalAudioUrl,
-        isTest: true,
-        source: "test",
-      });
-
-      return {
-        alert: SosAlertModel.fromRow(row),
-        contactsNotified: 0,
-      };
-    }
-
-    const acceptedGuardians = await SosRepository.findAcceptedGuardiansForSos(
-      data.userId,
-    );
-    const guardianUserIds: (string | number)[] = [];
-    const guardianIdSet = new Set<string>();
-    const fcmTokenSet = new Set<string>();
-
-    // Deliver in-app notification strictly to accepted, linked Safora guardians
-    for (const guardianUser of acceptedGuardians) {
-      const gidKey = String(guardianUser.id);
-      if (!guardianIdSet.has(gidKey)) {
-        guardianIdSet.add(gidKey);
-        guardianUserIds.push(guardianUser.id);
-        try {
-          await SosRepository.createNotification({
-            userId: guardianUser.id,
-            senderId: data.userId,
-            senderName: userName,
-            senderPhone: userPhone,
-            type: "sos_alert",
-            title: `EMERGENCY SOS from ${userName}`,
-            body: `Immediate distress signal at ${data.latitude.toFixed(4)}°N, ${data.longitude.toFixed(4)}°E.${data.batteryPercentage != null ? ` Battery: ${data.batteryPercentage}%.` : ""}`,
-            latitude: data.latitude,
-            longitude: data.longitude,
-            batteryPercentage: data.batteryPercentage,
-            audioUrl: finalAudioUrl,
-            sosAlertId: row.id,
-            isTest: false,
-          });
-        } catch (e) {
-          console.log("[WARN] Error notifying accepted guardian:", e);
-        }
-      }
-
-      if (guardianUser.fcm_token) {
-        fcmTokenSet.add(guardianUser.fcm_token);
-      }
-    }
-
-    const fcmTokens = Array.from(fcmTokenSet);
-
-    // Send high-priority Push Notification via Firebase
-    if (fcmTokens.length > 0) {
-      FirebaseService.sendSosNotification(fcmTokens, {
-        alertId: row.id,
-        userName,
-        latitude: data.latitude,
-        longitude: data.longitude,
-        batteryPercentage: data.batteryPercentage,
-      }).catch((err) => console.log("[WARN] FCM broadcast error:", err));
-    }
-
-    // Broadcast emergency SOS strictly to authorized staff and confirmed guardians
-    broadcastSosAlert({
-      alertId: row.id,
+    // TRK-11: Dispatch via priority escalation ladder (drills use the same ladder labeled [DRILL], never paging staff)
+    const { contactsNotified } = await EscalationService.dispatchInitialTier({
+      sosId: Number(row.id),
       userId: data.userId,
       userName,
+      userPhone,
       latitude: data.latitude,
       longitude: data.longitude,
+      hasLocation: data.hasLocation,
       batteryPercentage: data.batteryPercentage,
       audioUrl: finalAudioUrl,
-      isTest: false,
+      isTest,
       source: row.source || source,
-      guardianUserIds,
+      escalationReason: data.escalationReason ?? null,
+      allowedContactIds: data.allowedContactIds ?? null,
     });
 
     return {
       alert: SosAlertModel.fromRow(row),
-      contactsNotified: guardianUserIds.length,
+      contactsNotified,
     };
   }
 
   static async getContacts(userId: string | number): Promise<TrustedContact[]> {
     const rows = await SosRepository.findContactsByUserId(userId);
-    const results: TrustedContact[] = [];
-
-    for (const r of rows) {
-      let hasAccount = false;
-      if (r.email) {
-        const u = await SosRepository.findUserByEmail(r.email);
-        hasAccount = Boolean(u);
-      }
-      if (!hasAccount && r.phone) {
-        const u = await SosRepository.findUserByPhone(r.phone);
-        hasAccount = Boolean(u);
-      }
-      results.push(TrustedContactModel.fromRow(r, hasAccount));
-    }
-
-    return results;
+    return rows.map((r) =>
+      TrustedContactModel.fromRow(r, Boolean(r.guardian_user_id)),
+    );
   }
 
   static async addContact(
@@ -185,18 +110,30 @@ export class SosService {
       phone: string;
       email?: string;
       relationship?: string;
+      priorityTier?: 1 | 2 | 3;
     },
   ): Promise<TrustedContact> {
     const row = await SosRepository.addContact(userId, data);
-    let hasAccount = false;
-    if (row.email) {
-      const u = await SosRepository.findUserByEmail(row.email);
-      hasAccount = Boolean(u);
+    const hasAccount = Boolean(row.guardian_user_id);
+
+    try {
+      const sender = await UserRepository.findById(userId);
+      const wardName = sender?.name || "A family member";
+      await GuardianInviteService.createAndSendInvite({
+        contactId: row.id,
+        contactName: row.name,
+        wardUserId: Number(userId),
+        wardName,
+        targetEmail: row.email || null,
+        channel: hasAccount ? "app" : "email",
+      });
+    } catch (inviteErr) {
+      console.warn(
+        "[SOS] Failed to create guardian invite token:",
+        inviteErr instanceof Error ? inviteErr.message : String(inviteErr),
+      );
     }
-    if (!hasAccount && row.phone) {
-      const u = await SosRepository.findUserByPhone(row.phone);
-      hasAccount = Boolean(u);
-    }
+
     return TrustedContactModel.fromRow(row, hasAccount);
   }
 
@@ -208,22 +145,42 @@ export class SosService {
       phone: string;
       email?: string;
       relationship?: string;
+      priorityTier?: 1 | 2 | 3;
     },
   ): Promise<TrustedContact> {
+    const existingContacts = await SosRepository.findContactsByUserId(userId);
+    const previous = existingContacts.find(
+      (c) => String(c.id) === String(contactId),
+    );
+    const previousEmail = previous?.email?.trim().toLowerCase() || null;
+
     const row = await SosRepository.updateContact(userId, contactId, data);
     if (!row) {
       throw new AppError("Contact not found or unauthorized", 404);
     }
-    let hasAccount = false;
-    if (row.email) {
-      const u = await SosRepository.findUserByEmail(row.email);
-      hasAccount = Boolean(u);
+
+    const nextEmail = row.email?.trim().toLowerCase() || null;
+    if (nextEmail && nextEmail !== previousEmail) {
+      try {
+        const sender = await UserRepository.findById(userId);
+        const wardName = sender?.name || "A family member";
+        await GuardianInviteService.createAndSendInvite({
+          contactId: row.id,
+          contactName: row.name,
+          wardUserId: Number(userId),
+          wardName,
+          targetEmail: nextEmail,
+          channel: row.guardian_user_id ? "app" : "email",
+        });
+      } catch (inviteErr) {
+        console.warn(
+          "[SOS] Failed to reissue guardian invite on email update:",
+          inviteErr instanceof Error ? inviteErr.message : String(inviteErr),
+        );
+      }
     }
-    if (!hasAccount && row.phone) {
-      const u = await SosRepository.findUserByPhone(row.phone);
-      hasAccount = Boolean(u);
-    }
-    return TrustedContactModel.fromRow(row, hasAccount);
+
+    return TrustedContactModel.fromRow(row, Boolean(row.guardian_user_id));
   }
 
   static async deleteContact(
@@ -281,29 +238,37 @@ export class SosService {
       );
     }
 
-    if (contact.status === "declined") {
+    if (contact.status === "declined" || contact.status === "revoked") {
       throw new AppError(
-        "Cannot send test drill to a guardian who declined your request",
+        `Cannot send test drill to a guardian who is ${contact.status}.`,
         400,
       );
     }
 
-    const targetEmail = contact.email?.trim().toLowerCase();
-    let guardianUser: any = null;
-    if (targetEmail) {
-      guardianUser = await SosRepository.findUserByEmail(targetEmail);
-    }
-    if (!guardianUser && contact.phone) {
-      guardianUser = await SosRepository.findUserByPhone(contact.phone);
-    }
-
-    if (!guardianUser) {
+    if (contact.status !== "accepted" || !contact.guardian_user_id) {
       return {
         success: true,
         deliveredToApp: false,
-        message: targetEmail
-          ? `Guardian (${targetEmail}) is not registered on Safora yet. Direct cellular SMS will be used.`
-          : `Guardian phone (${contact.phone}) is not registered on Safora yet. Direct cellular SMS will be used.`,
+        message: contact.guardian_user_id
+          ? "Guardian has not accepted your invitation yet. Direct cellular SMS will be used until they accept."
+          : "Guardian is not registered with a verified Safora account yet. Direct cellular SMS will be used.",
+      };
+    }
+
+    const guardianRes = await db.query(
+      `SELECT id, name, email, is_active, email_verified_at, fcm_token
+       FROM users
+       WHERE id = $1
+       LIMIT 1;`,
+      [contact.guardian_user_id],
+    );
+    const guardianUser = guardianRes.rows[0];
+    if (!guardianUser || guardianUser.is_active === false || !guardianUser.email_verified_at) {
+      return {
+        success: true,
+        deliveredToApp: false,
+        message:
+          "Guardian account is not verified right now. Direct cellular SMS will be used.",
       };
     }
 
@@ -412,8 +377,14 @@ export class SosService {
     limit = 100,
     offset = 0,
     status?: string,
+    includeTests = false,
   ): Promise<any[]> {
-    const rows = await SosRepository.findAllAlerts(limit, offset, status);
+    const rows = await SosRepository.findAllAlerts(
+      limit,
+      offset,
+      status,
+      includeTests,
+    );
     return rows.map((r) => ({
       id: r.id,
       userId: r.user_id,
@@ -430,6 +401,7 @@ export class SosService {
       audioUrl: r.audio_url || undefined,
       isTest: Boolean(r.is_test),
       source: r.source || "user",
+      escalationReason: r.escalation_reason || null,
       createdAt: r.created_at,
     }));
   }
@@ -438,10 +410,11 @@ export class SosService {
     limit = 100,
     offset = 0,
     status?: string,
+    includeTests = false,
   ): Promise<{ alerts: any[]; totalCount: number }> {
     const [rows, totalCount] = await Promise.all([
-      SosRepository.findAllAlerts(limit, offset, status),
-      SosRepository.countAllAlerts(status),
+      SosRepository.findAllAlerts(limit, offset, status, includeTests),
+      SosRepository.countAllAlerts(status, includeTests),
     ]);
     return {
       alerts: rows.map((r) => ({
@@ -462,6 +435,7 @@ export class SosService {
         audioUrl: r.audio_url || undefined,
         isTest: Boolean(r.is_test),
         source: r.source || "user",
+        escalationReason: r.escalation_reason || null,
         createdAt: r.created_at,
       })),
       totalCount,
@@ -471,6 +445,7 @@ export class SosService {
   static async updateStatus(
     alertId: string | number,
     status: string,
+    actorUserId?: number,
   ): Promise<SosAlert> {
     const allowed = ["dispatched", "acknowledged", "resolved"];
     if (!allowed.includes(status)) {
@@ -490,6 +465,68 @@ export class SosService {
       status: alert.status,
       isTest: Boolean(alert.isTest),
     });
+
+    if (status === "acknowledged") {
+      // Staff ack MUST stop the escalation ladder too
+      await db
+        .query(
+          `INSERT INTO sos_escalation_state (sos_id, current_tier, tier_notified_at, acked_at, acked_by_user_id, updated_at)
+           VALUES ($1, 1, NOW(), NOW(), $2, NOW())
+           ON CONFLICT (sos_id) DO UPDATE
+           SET acked_at = COALESCE(sos_escalation_state.acked_at, NOW()),
+               acked_by_user_id = COALESCE(sos_escalation_state.acked_by_user_id, $2),
+               updated_at = NOW();`,
+          [alert.id, actorUserId ?? null],
+        )
+        .catch(() => {});
+      if (actorUserId != null) {
+        broadcastSosAcked({
+          alertId: alert.id,
+          userId: alert.userId,
+          ackedByUserId: actorUserId,
+          ackedByName: "Operations Staff",
+          isTest: Boolean(alert.isTest),
+        });
+      }
+    }
+
+    if (status === "resolved") {
+      await db
+        .query(
+          `UPDATE sos_alerts SET resolved_at = COALESCE(resolved_at, NOW()) WHERE id = $1;`,
+          [Number(alert.id)],
+        )
+        .catch(() => {});
+      await db
+        .query(
+          `UPDATE threads SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours') WHERE kind = 'sos' AND ref_id = $1;`,
+          [Number(alert.id)],
+        )
+        .catch(() => {});
+      await EscalationService.sendAllClear({
+        sosId: Number(alert.id),
+        reason: "The SOS alert has been resolved.",
+      }).catch((err) =>
+        console.warn("[SosService] Failed to send all-clear:", err),
+      );
+    }
+
+    // ADM-1: Record status transition in sos_events timeline
+    await db
+      .query(
+        `INSERT INTO sos_events (sos_id, actor_id, event_type, note, metadata)
+         VALUES ($1, $2, 'status_change', $3, $4::jsonb);`,
+        [
+          Number(alert.id),
+          actorUserId ?? null,
+          `Status changed to ${status}`,
+          JSON.stringify({ status }),
+        ],
+      )
+      .catch((err: unknown) =>
+        console.warn("[SosService] Failed to record status_change event:", err),
+      );
+
     return alert;
   }
 
@@ -510,6 +547,18 @@ export class SosService {
     guardianUserId: string | number,
     action: "accept" | "decline",
   ): Promise<any> {
+    if (action === "accept") {
+      const guardian = await UserRepository.findById(guardianUserId);
+      if (!guardian || guardian.is_active === false) {
+        throw new AppError("User account not found or suspended", 401);
+      }
+      if (!guardian.email_verified_at) {
+        throw new AppError(
+          "Please verify your email address before accepting a guardian request.",
+          403,
+        );
+      }
+    }
     const updated = await SosRepository.respondToGuardianRequest(
       contactId,
       guardianUserId,
@@ -518,6 +567,40 @@ export class SosService {
     if (!updated) {
       throw new AppError("Guardian request not found", 404);
     }
+
+    // Non-blocking email notice to walker when guardian accepts or declines
+    Promise.all([
+      UserRepository.findById(updated.user_id),
+      UserRepository.findById(guardianUserId),
+    ])
+      .then(([ward, guardian]) => {
+        if (!ward?.email) return undefined;
+        const guardianName = guardian?.name || updated.name || "Your contact";
+        if (action === "accept") {
+          return MailService.enqueue(
+            "guardian-accepted",
+            ward.email,
+            {
+              name: ward.name || "there",
+              guardianName,
+              acceptedAt: new Date().toISOString(),
+            },
+            3,
+          );
+        }
+        return MailService.enqueue(
+          "guardian-declined",
+          ward.email,
+          {
+            name: ward.name || "there",
+            guardianName,
+            action: "declined",
+          },
+          3,
+        );
+      })
+      .catch(() => {});
+
     return updated;
   }
 }

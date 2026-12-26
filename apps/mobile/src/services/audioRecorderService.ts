@@ -14,6 +14,7 @@ import {
   joinSosAlertRoom,
   ensureSocketConnected,
 } from './socketService';
+import { getAccessToken } from './tokenService';
 
 let isRecording = false;
 let isStarting = false;
@@ -297,7 +298,7 @@ export class AudioRecorderService {
           const nativeId = String(
             currentPipelineAlertId || alertId || 'sos_emergency',
           );
-          const token = await AsyncStorage.getItem('@safora_token');
+          const token = await getAccessToken();
           if (myGen !== pipelineGeneration) return false;
           if (
             token &&
@@ -383,7 +384,7 @@ export class AudioRecorderService {
 
     // Notify native Android service so any subsequent chunks/master completion carry real alertId
     if (Platform.OS === 'android') {
-      AsyncStorage.getItem('@safora_token')
+      getAccessToken()
         .then(token => {
           if (
             token &&

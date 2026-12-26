@@ -90,11 +90,11 @@ export const UsersPage: React.FC = () => {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!createForm.name || !createForm.email || !createForm.password) {
-      showToast('Name, Email, and Password are required');
+      showToast('Name, Email, and Password are required', 'error');
       return;
     }
     if (createForm.password.length < 8) {
-      showToast('Password must be at least 8 characters');
+      showToast('Password must be at least 8 characters', 'error');
       return;
     }
     setCreateLoading(true);
@@ -111,7 +111,7 @@ export const UsersPage: React.FC = () => {
         loadData();
         showToast(err.message);
       } else {
-        showToast(err.response?.data?.message || err.message || 'Failed to create user');
+        showToast(err.response?.data?.message || err.message || 'Failed to create user', 'error');
       }
     } finally {
       setCreateLoading(false);
@@ -176,7 +176,7 @@ export const UsersPage: React.FC = () => {
       setRoleModalUser(null);
       userService.getUserStats().then(setStats).catch(() => {});
     } catch (err: any) {
-      showToast(err.response?.data?.message || 'Failed to update user role');
+      showToast(err.response?.data?.message || 'Failed to update user role', 'error');
     } finally {
       setActionLoadingId(null);
     }

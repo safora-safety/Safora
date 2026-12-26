@@ -142,7 +142,7 @@ export const SettingsPage: React.FC = () => {
 
       if (response.data?.success) {
         if (response.data.token) {
-          updateToken(response.data.token);
+          updateToken(response.data.token, response.data.refreshToken);
         }
         setSuccessMessage('Password changed successfully! Your account credentials have been updated.');
         setOldPassword('');

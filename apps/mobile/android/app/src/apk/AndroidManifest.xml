@@ -1,0 +1,26 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- APK flavor only (ADR-001 / ADR-005): isolated from Google Play build -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
+    <application>
+        <service
+            android:name=".VolumePanicAccessibilityService"
+            android:label="Safora Volume Panic Trigger"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/volume_panic_service" />
+        </service>
+
+        <receiver
+            android:name=".SmsSentReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

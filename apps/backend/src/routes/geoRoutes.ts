@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { reverseGeocode, searchGeocode } from "../controllers/geoController";
+import {
+  reverseGeocode,
+  searchGeocode,
+  getMapConfig,
+} from "../controllers/geoController";
 import { optionalAuth } from "../middleware/auth";
 import {
   geoReverseRateLimiter,
@@ -7,6 +11,8 @@ import {
 } from "../middleware/rateLimiter";
 
 const router = Router();
+
+router.get("/config", getMapConfig);
 
 router.get(
   "/reverse",

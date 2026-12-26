@@ -3,9 +3,18 @@ import {
   register,
   login,
   googleAuth,
+  refresh,
+  logout,
+  logoutAll,
   getMe,
   updateProfile,
   changePassword,
+  requestVerifyEmail,
+  confirmVerifyEmail,
+  forgotPassword,
+  resetPassword,
+  deleteAccount,
+  cancelDeletionRequest,
 } from "../controllers/authController";
 import { authMiddleware } from "../middleware/auth";
 import { validateBody } from "../middleware/validate";
@@ -15,13 +24,27 @@ import {
   loginEmailRateLimiter,
   loginIpRateLimiter,
   changePasswordRateLimiter,
+  refreshTokenRateLimiter,
+  logoutRateLimiter,
+  verifyEmailRequestRateLimiter,
+  verifyEmailConfirmRateLimiter,
+  forgotPasswordEmailRateLimiter,
+  forgotPasswordIpRateLimiter,
+  resetPasswordRateLimiter,
+  deleteAccountRateLimiter,
 } from "../middleware/rateLimiter";
 import {
   registerSchema,
   loginSchema,
   googleAuthSchema,
+  refreshTokenSchema,
+  logoutSchema,
   updateProfileSchema,
   changePasswordSchema,
+  verifyEmailConfirmSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  deleteAccountSchema,
 } from "../validation/schemas";
 
 const router = Router();
@@ -46,6 +69,15 @@ router.post(
   validateBody(googleAuthSchema),
   googleAuth,
 );
+router.post(
+  "/refresh",
+  refreshTokenRateLimiter,
+  validateBody(refreshTokenSchema),
+  refresh,
+);
+router.post("/logout", logoutRateLimiter, validateBody(logoutSchema), logout);
+router.post("/logout-all", authMiddleware as any, logoutAll);
+
 router.get("/me", authMiddleware as any, getMe);
 router.patch(
   "/profile",
@@ -59,6 +91,47 @@ router.post(
   changePasswordRateLimiter,
   validateBody(changePasswordSchema),
   changePassword,
+);
+
+router.post(
+  "/verify-email/request",
+  authMiddleware as any,
+  verifyEmailRequestRateLimiter,
+  requestVerifyEmail,
+);
+router.post(
+  "/verify-email/confirm",
+  authMiddleware as any,
+  verifyEmailConfirmRateLimiter,
+  validateBody(verifyEmailConfirmSchema),
+  confirmVerifyEmail,
+);
+router.post(
+  "/forgot-password",
+  forgotPasswordIpRateLimiter,
+  forgotPasswordEmailRateLimiter,
+  validateBody(forgotPasswordSchema),
+  forgotPassword,
+);
+router.post(
+  "/reset-password",
+  resetPasswordRateLimiter,
+  validateBody(resetPasswordSchema),
+  resetPassword,
+);
+
+router.delete(
+  "/account",
+  authMiddleware as any,
+  deleteAccountRateLimiter,
+  validateBody(deleteAccountSchema),
+  deleteAccount,
+);
+router.post(
+  "/account/cancel-deletion",
+  authMiddleware as any,
+  deleteAccountRateLimiter,
+  cancelDeletionRequest,
 );
 
 export default router;

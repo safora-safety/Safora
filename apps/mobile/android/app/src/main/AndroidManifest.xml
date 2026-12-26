@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -52,6 +53,42 @@
       <service
         android:name=".SafeWalkService"
         android:foregroundServiceType="location|microphone"
+        android:exported="false" />
+
+      <service
+        android:name=".GuardForegroundService"
+        android:foregroundServiceType="specialUse"
+        android:exported="false">
+        <property
+          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="personal_safety_guard_mode" />
+      </service>
+
+      <service
+        android:name=".SaforaTileService"
+        android:label="Safora SOS"
+        android:icon="@drawable/ic_notification"
+        android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+        android:exported="true">
+        <intent-filter>
+          <action android:name="android.service.quicksettings.action.QS_TILE" />
+        </intent-filter>
+      </service>
+
+      <receiver
+        android:name=".SaforaSosWidgetProvider"
+        android:label="Safora SOS"
+        android:exported="true">
+        <intent-filter>
+          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent-filter>
+        <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/sos_widget_info" />
+      </receiver>
+
+      <receiver
+        android:name=".SaforaWidgetActionReceiver"
         android:exported="false" />
     </application>
 </manifest>

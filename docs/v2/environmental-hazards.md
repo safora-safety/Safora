@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | V2 – planned |
+| **Version** | V2 – **Implemented** |
 | **Covers** | WX-1 (weather overlay), WX-2 (earthquake advisories), WX-3 (static seismic-zone weighting) |
 | **Added** | 22 September 2026 |
 | **Related** | [`map-routing-search.md`](./map-routing-search.md) §9, [`accounts-email-local.md`](./accounts-email-local.md) §6.2, ADR-018 |
@@ -54,8 +54,8 @@ The row expires and is refreshed on the first request after 15 minutes. This is 
 ## 3. WX-2 – Earthquake Advisories
 
 ### Design
-- Poll the USGS GeoJSON feed (for example the "past hour" or "past day" significant-earthquake feed) every 5 to 10 minutes from a scheduled job, reusing the external scheduler that already triggers the watchdog (`/api/internal/tick` or a sibling `/api/internal/quake-check`).
-- Filter to earthquakes within a configurable radius of Uttarakhand (for example 200 km) above a minimum magnitude (for example M3.5; smaller ones are neither felt nor relevant).
+- Poll the USGS GeoJSON feed every **10 minutes** via `POST /api/internal/quake-check` (protected by `X-Internal-Secret: <INTERNAL_TICK_SECRET>`).
+- Filter to earthquakes within `USGS_RADIUS_KM` (default `200` km) above `USGS_MIN_MAG` (default `3.5`).
 - On a match, create a row in the same `advisories` table that holds Sachet advisories, with `source = 'usgs'` and `event = 'earthquake'`, and a plain-language headline ("M4.2 earthquake detected 40 km from Dehradun, 2 hours ago – check for road damage before walking near hill cuttings or unstable slopes").
 - **Time-limited.** The advisory expires automatically after a configurable window (48 to 72 hours). Aftershock and landslide risk is real but must not linger as a stale warning.
 - Delivery uses the same channel as Sachet advisories. No separate notification system is needed.
@@ -66,7 +66,7 @@ It does **not** feed live route recalculation ("avoid this road because of the e
 ## 4. WX-3 – Static Seismic-Zone Weighting
 
 ### Design
-- A fixed multiplier is applied to the per-category decay weights ([`map-routing-search.md`](./map-routing-search.md) §9) for **landslide** and **damaged bridge or river crossing** reports when the report's location lies in India's officially mapped Seismic Zone IV or V, which covers Uttarakhand. Confirm the exact district boundaries against the current BIS map before hard-coding, because zone boundaries can be revised (V19).
+- A fixed multiplier is applied to the per-category decay weights ([`map-routing-search.md`](./map-routing-search.md) §9) for `landslide` and `damaged_bridge` (11th hazard category) reports when the report's location lies in India's officially mapped Seismic Zone IV or V, which covers Uttarakhand. Confirm the exact district boundaries against the current BIS map before hard-coding, because zone boundaries can be revised (V19).
 - This is **not a live call.** It is a static geographic lookup (a bounding polygon or district list built into the backend), which reflects a static fact about regional seismic risk.
 - Effect: a landslide report in a Zone V area is treated as more severe and slower to decay than the same report in a Zone II area elsewhere, because the geological risk differs independently of any current event.
 

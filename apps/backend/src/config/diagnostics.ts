@@ -16,6 +16,7 @@ import { initializeApp, getApps, getApp, cert } from "firebase-admin/app";
 import { execFileSync } from "child_process";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Pool } = require("pg");
+import { MailService } from "../mail/mailService";
 
 export interface ServiceStatus {
   database: {
@@ -28,6 +29,14 @@ export interface ServiceStatus {
   firebase: { initialized: boolean; message: string; projectId?: string };
   mapTiler: { valid: boolean; message: string };
   nominatim: { reachable: boolean; message: string };
+  emailQuota?: {
+    sentTodayUtc: number;
+    dailyCap: number;
+    warnThreshold: number;
+    warningActive: boolean;
+    capReached: boolean;
+    queuedCount: number;
+  } | null;
 }
 
 // Helper: HTTPS GET as Promise
@@ -374,6 +383,17 @@ export async function runSystemDiagnostics(): Promise<ServiceStatus> {
       const errorMsg = err instanceof Error ? err.message : String(err);
       status.nominatim.message = `Unreachable: ${errorMsg}`;
     }
+  }
+
+  // ── 6. Email Quota (Brevo daily cap) ──
+  if (status.database.connected) {
+    try {
+      status.emailQuota = await MailService.getQuotaStatus();
+    } catch {
+      status.emailQuota = null;
+    }
+  } else {
+    status.emailQuota = null;
   }
 
   // ── Print Terminal Summary ──

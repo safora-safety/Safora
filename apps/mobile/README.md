@@ -10,7 +10,7 @@ It combines crowdsourced hazard telemetry, background walking escorts, automated
 
 1. **Geospatial Safety Radar & Map**:
    - Hardware-accelerated Leaflet map canvas rendering real-time safety heatmaps via PostGIS DBSCAN clustering.
-   - Dynamic safety score badge (0–100) calibrated with exponential recency decay ($t_{1/2} = 168\text{ h}$ / 7 days, 0.25 floor) and community confirmation weighting.
+   - Dynamic safety score badge (0–100) calibrated with per-category exponential recency decay (`6 h`–`336 h` half-lives, static for landslide/damaged_bridge/isolated_area/poor_coverage, `168 h` default, `0.25` floor), BIS seismic zone weighting, cached waterlogging multiplier, and community confirmation weighting.
 
 2. **Safe Walk Escort**:
    - Background pedestrian monitoring powered by a native Android Kotlin Foreground Service (`SafeWalkService.kt`).
@@ -24,8 +24,9 @@ It combines crowdsourced hazard telemetry, background walking escorts, automated
    - **Server Watchdog Rescue**: 8-second server-side watchdog auto-assembles received slices into playable WAV evidence if the device is lost or destroyed mid-broadcast.
 
 4. **Covert Decoy Tools**:
-   - **Calculator Decoy**: Fully operational 4-function arithmetic calculator that silently triggers an emergency SOS and haptic feedback upon entering duress PIN `9999=`.
+   - **Calculator Decoy**: Fully operational 4-function arithmetic calculator that silently triggers an emergency SOS and haptic feedback upon entering the user's configured per-user duress PIN (4–6 digits, stored in Android Keystore via `react-native-keychain`, no hardcoded default).
    - **Fake Call Simulator**: Configurable bilingual (English/Hindi) incoming call simulator for discreet extraction from uncomfortable situations.
+   - **No-Unlock Triggers & Chatted Duress**: Persistent notification action, Quick Settings tile, widget, optional shake, opt-in volume pattern (`apk` flavor), and client-side chat duress codeword (`CHT-4`).
 
 ---
 
@@ -36,7 +37,8 @@ It combines crowdsourced hazard telemetry, background walking escorts, automated
 | **Core Framework** | React Native `0.87.1` | Native performance with **Fabric (New Architecture)** and **Hermes** engine. |
 | **Language** | TypeScript 5.x | Strict type safety aligned across `@safora/shared-types`. |
 | **Native Android Bridge** | Kotlin Foreground Service | Survives Android Doze mode and lock-screen deep sleep for continuous GPS and microphone capture. |
-| **Map Rendering** | Leaflet in Hardware-Accelerated WebView | High frame-rate vector rendering, smooth layer switching, and offline tile caching. |
+| **Map Rendering** | OpenFreeMap / MapLibre GL in Leaflet WebView | Vector basemap, English-first labels, smooth layer switching, and Esri satellite online-only. |
+| **Secure Storage** | `react-native-keychain` | Android Keystore storage for rotating refresh tokens and the per-user duress PIN. |
 | **Real-Time Transport** | Socket.IO Client | Persistent listener registry surviving network drops and socket reconnects. |
 | **State & Cache** | React Hooks + AsyncStorage | Local hazard queue that auto-synchronizes when network connectivity returns. |
 
@@ -46,7 +48,7 @@ It combines crowdsourced hazard telemetry, background walking escorts, automated
 
 ### Prerequisites
 - **Node.js**: `v20.x` or `v22.x`
-- **Android SDK**: API Platform 34 or 35, NDK `27.1.12297006`
+- **Android SDK**: `compileSdk 37` / `targetSdk 36`, NDK `27.1.12297006`
 - **JDK**: OpenJDK 17
 - Physical Android device (recommended) or Android Virtual Device (AVD)
 
@@ -62,28 +64,28 @@ In a separate terminal:
 npm run android --workspace=mobile
 ```
 
-### 3. Run Automated Tests
+### 3. Configure Environment
+Copy `apps/mobile/.env.example` to `apps/mobile/.env` and set `API_BASE_URL` (use `http://10.0.2.2:5000/api` for emulator or your machine's LAN URL for a physical device). Geocoding, routing, and weather are proxied server-side by the backend.
+
+### 4. Run Automated Tests
 ```bash
 npm test --workspace=mobile
 ```
-Executes all 5 Jest test suites (**20 / 20 tests passing**):
-- `ActiveWalkCockpitHud` & `HoldToConfirmButton`
-- `FloatingSearchCapsule`
-- `SosGracePeriodOverlay`
-- `CalculatorDecoyModal` (Duress PIN verification)
-- `FakeCallModal`
+Executes the mobile Jest test suites (component tests, safety overlays, decoy modals, services, and V2 workflows).
 
 ---
 
 ## Production Release Build
 
-To compile a signed standalone release APK:
+To compile a signed standalone release APK (or Play Store bundle), configure `SAFORA_UPLOAD_STORE_FILE`, `SAFORA_UPLOAD_STORE_PASSWORD`, `SAFORA_UPLOAD_KEY_ALIAS`, and `SAFORA_UPLOAD_KEY_PASSWORD` (or `MYAPP_UPLOAD_*` equivalents; pass `-PALLOW_DEBUG_SIGNING=true` only for local testing):
 ```powershell
 cd android
 .\gradlew.bat clean
-.\gradlew.bat assembleRelease
+.\gradlew.bat assembleApkRelease   # full standalone APK (SMS + volume trigger, version 2.0.0)
+# or: .\gradlew.bat bundlePlayRelease  # Play Store safe AAB (no SEND_SMS or AccessibilityService)
 ```
-The output APK is generated at:
+The release outputs are generated at:
 ```text
-android/app/build/outputs/apk/release/app-release.apk
+android/app/build/outputs/apk/apk/release/app-apk-release.apk
+android/app/build/outputs/bundle/playRelease/app-play-release.aab
 ```

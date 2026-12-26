@@ -23,6 +23,7 @@ export interface EditableContact {
   phone: string;
   email?: string;
   relationship: string;
+  priorityTier?: 1 | 2 | 3;
   isHelpline?: boolean;
 }
 
@@ -34,6 +35,7 @@ interface ContactModalProps {
     phone: string;
     email?: string;
     relationship: string;
+    priorityTier: 1 | 2 | 3;
     id?: string;
   }) => void | Promise<void>;
   initialData?: EditableContact | null;
@@ -63,6 +65,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({
   const [email, setEmail] = useState('');
   const [relationship, setRelationship] = useState('Guardian');
   const [customRel, setCustomRel] = useState('');
+  const [priorityTier, setPriorityTier] = useState<1 | 2 | 3>(1);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Real-time guardian account verification state
@@ -78,6 +81,13 @@ export const ContactModal: React.FC<ContactModalProps> = ({
       setName(initialData.name || '');
       setPhone(initialData.phone || '');
       setEmail(initialData.email || '');
+      setPriorityTier(
+        initialData.priorityTier === 2
+          ? 2
+          : initialData.priorityTier === 3
+            ? 3
+            : 1,
+      );
       if (RELATIONSHIP_PRESETS.includes(initialData.relationship)) {
         setRelationship(initialData.relationship);
         setCustomRel('');
@@ -91,6 +101,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({
       setEmail('');
       setRelationship('Guardian');
       setCustomRel('');
+      setPriorityTier(1);
     }
     checkSeqRef.current++;
     setIsCheckingEmail(false);
@@ -188,6 +199,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({
         phone: normalizedPhone,
         email: trimmedEmail || undefined,
         relationship: finalRel,
+        priorityTier,
       });
       onClose();
     } catch (err: any) {
@@ -346,8 +358,8 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                     style={{ marginRight: 6 }}
                   />
                   <Text style={[styles.badgeSuccessText, { flex: 1 }]}>
-                    Registered on Safora ({guardianName || 'Active Account'}) •
-                    In-app push notifications enabled!
+                    Verified Safora account found • Invitation required before
+                    live in-app alerts activate.
                   </Text>
                 </View>
               )}
@@ -474,6 +486,63 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                   onChangeText={setCustomRel}
                 />
               )}
+            </View>
+
+            {/* Escalation Priority Tier (ACC-5 / TRK-11 prep) */}
+            <View style={styles.group}>
+              <Text style={[styles.label, { color: colors.textPrimary }]}>
+                Alert Priority Tier
+              </Text>
+              <View style={styles.presetsWrap}>
+                {(
+                  [
+                    { tier: 1 as const, label: 'Tier 1 • Primary' },
+                    { tier: 2 as const, label: 'Tier 2 • Secondary' },
+                    { tier: 3 as const, label: 'Tier 3 • Tertiary' },
+                  ]
+                ).map(item => (
+                  <TouchableOpacity
+                    key={item.tier}
+                    style={[
+                      styles.presetChip,
+                      {
+                        backgroundColor:
+                          priorityTier === item.tier
+                            ? 'rgba(99, 102, 241, 0.18)'
+                            : colors.backgroundInput,
+                        borderColor:
+                          priorityTier === item.tier ? '#6366F1' : colors.border,
+                      },
+                    ]}
+                    onPress={() => setPriorityTier(item.tier)}
+                  >
+                    <Text
+                      style={[
+                        styles.presetChipText,
+                        {
+                          color:
+                            priorityTier === item.tier
+                              ? '#818CF8'
+                              : colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text
+                style={{
+                  fontSize: 11,
+                  color: colors.textSecondary,
+                  lineHeight: 16,
+                }}
+              >
+                Accepted guardians receive live location during Safe Walks you
+                start and SOS alerts. Only verified email accounts can accept
+                in-app alerts.
+              </Text>
             </View>
           </ScrollView>
 

@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { sosService, AdminSosAlert } from '../services/sosService';
+import {
+  sosService,
+  AdminSosAlert,
+  AlertDeliveryStatusResponse,
+  SosDispatchEventItem,
+  SosCallbackOutcome,
+} from '../services/sosService';
 import { useSocket, LiveAudioChunk, InboundSosAlert } from '../context/SocketContext';
 import { Badge } from '../components/common/Badge';
 import { AudioPlayer } from '../components/common/AudioPlayer';
@@ -18,6 +24,12 @@ import {
   Radio,
   ShieldAlert,
   Sparkles,
+  UserPlus,
+  MessageSquarePlus,
+  PhoneCall,
+  Flag,
+  FileDown,
+  History,
 } from 'lucide-react';
 
 export const SosAlertsPage: React.FC = () => {
@@ -31,8 +43,39 @@ export const SosAlertsPage: React.FC = () => {
   const [actionFeedback, setActionFeedback] = useState<{ type: 'error' | 'warning' | 'success'; message: string } | null>(null);
   const [isResolvingAll, setIsResolvingAll] = useState(false);
   const [playingChunkSeq, setPlayingChunkSeq] = useState<number | null>(null);
+  const [deliveryStatus, setDeliveryStatus] =
+    useState<AlertDeliveryStatusResponse | null>(null);
+  const [loadingDeliveries, setLoadingDeliveries] = useState(false);
+  const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
+  const [timeline, setTimeline] = useState<SosDispatchEventItem[]>([]);
+  const [loadingTimeline, setLoadingTimeline] = useState(false);
+  const [timelineError, setTimelineError] = useState<string | null>(null);
+  const [responderName, setResponderName] = useState('');
+  const [responderPhone, setResponderPhone] = useState('');
+  const [dispatchNote, setDispatchNote] = useState('');
+  const [callbackOutcome, setCallbackOutcome] = useState<SosCallbackOutcome>('answered');
+  const [callbackNote, setCallbackNote] = useState('');
+  const [falseAlarmReason, setFalseAlarmReason] = useState('');
+  const [opsSubmitting, setOpsSubmitting] = useState<string | null>(null);
+  const [evidenceDownloading, setEvidenceDownloading] = useState<'json' | 'pdf' | null>(null);
+  const [medicalCardState, setMedicalCardState] = useState<{
+    alertId: string | number;
+    loading: boolean;
+    error: string | null;
+    card: {
+      bloodGroup?: string | null;
+      allergies?: string | null;
+      conditions?: string | null;
+      medications?: string | null;
+      notes?: string | null;
+    } | null;
+    loaded: boolean;
+  } | null>(null);
   const activeChunkAudioRef = useRef<HTMLAudioElement | null>(null);
   const latestAlertChunksRef = useRef<LiveAudioChunk[]>([]);
+  const selectedAlertIdRef = useRef<string | number | null>(null);
+  const deliveriesReqSeqRef = useRef<number>(0);
+  const timelineReqSeqRef = useRef<number>(0);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
@@ -41,6 +84,7 @@ export const SosAlertsPage: React.FC = () => {
     latestLiveAudioChunk,
     liveAudioChunksByAlert,
     lastSosStatusUpdate,
+    lastSosAcked,
     joinAlertRoom,
     leaveAlertRoom,
     unlockAudio,
@@ -80,10 +124,11 @@ export const SosAlertsPage: React.FC = () => {
       : [];
   }, [selectedAlert, liveAudioChunksByAlert]);
 
-  // Pause and clean up chunk audio element and timers on unmount
+  // Pause and clean up chunk audio element, decrypted medical card state, and timers on unmount
   useEffect(() => {
     return () => {
       stopSliceAudio();
+      setMedicalCardState(null);
       if (feedbackTimerRef.current) {
         clearTimeout(feedbackTimerRef.current);
         feedbackTimerRef.current = null;
@@ -91,14 +136,95 @@ export const SosAlertsPage: React.FC = () => {
     };
   }, []);
 
-  // Automatically join the alert's dedicated room so 5s live audio slices stream directly
+  // Clear decrypted medical card PHI whenever switching alerts or when active alert resolves
   useEffect(() => {
-    if (!selectedAlert?.id) return;
-    joinAlertRoom(selectedAlert.id);
+    setMedicalCardState(null);
+  }, [selectedAlert?.id, selectedAlert?.status]);
+
+  const fetchDeliveriesForAlert = (alertId: string | number) => {
+    const seq = ++deliveriesReqSeqRef.current;
+    setLoadingDeliveries(true);
+    setDeliveriesError(null);
+    sosService
+      .getAlertDeliveries(alertId)
+      .then((res) => {
+        if (seq === deliveriesReqSeqRef.current) {
+          setDeliveryStatus(res);
+        }
+      })
+      .catch((err: any) => {
+        if (seq === deliveriesReqSeqRef.current) {
+          setDeliveryStatus(null);
+          setDeliveriesError(
+            err?.response?.data?.message || 'Unable to load delivery ledger.',
+          );
+        }
+      })
+      .finally(() => {
+        if (seq === deliveriesReqSeqRef.current) {
+          setLoadingDeliveries(false);
+        }
+      });
+  };
+
+  const fetchTimelineForAlert = (alertId: string | number) => {
+    const seq = ++timelineReqSeqRef.current;
+    setLoadingTimeline(true);
+    setTimelineError(null);
+    sosService
+      .getSosTimeline(alertId)
+      .then((events) => {
+        if (seq === timelineReqSeqRef.current) {
+          setTimeline(events);
+        }
+      })
+      .catch((err: any) => {
+        if (seq === timelineReqSeqRef.current) {
+          setTimeline([]);
+          setTimelineError(
+            err?.response?.data?.message || 'Unable to load dispatch timeline.',
+          );
+        }
+      })
+      .finally(() => {
+        if (seq === timelineReqSeqRef.current) {
+          setLoadingTimeline(false);
+        }
+      });
+  };
+
+  // Automatically join the alert's dedicated room and fetch escalation ladder deliveries & timeline
+  useEffect(() => {
+    selectedAlertIdRef.current = selectedAlert?.id ?? null;
+    if (!selectedAlert?.id) {
+      deliveriesReqSeqRef.current++;
+      timelineReqSeqRef.current++;
+      setDeliveryStatus(null);
+      setDeliveriesError(null);
+      setTimeline([]);
+      setTimelineError(null);
+      return;
+    }
+    const currentId = selectedAlert.id;
+    joinAlertRoom(currentId);
+    fetchDeliveriesForAlert(currentId);
+    if (!selectedAlert.isTest) {
+      fetchTimelineForAlert(currentId);
+    } else {
+      timelineReqSeqRef.current++;
+      setTimeline([]);
+      setTimelineError(null);
+      setLoadingTimeline(false);
+    }
+    setResponderName(selectedAlert.assignedResponderName || '');
+    setResponderPhone(selectedAlert.assignedResponderPhone || '');
+    setDispatchNote('');
+    setCallbackNote('');
+    setFalseAlarmReason('');
     return () => {
-      leaveAlertRoom(selectedAlert.id);
+      leaveAlertRoom(currentId);
     };
-  }, [selectedAlert?.id]);
+  }, [selectedAlert?.id, selectedAlert?.isTest]);
 
   const loadAlerts = async (silent = false): Promise<AdminSosAlert[] | undefined> => {
     if (!silent) setIsLoading(true);
@@ -153,6 +279,18 @@ export const SosAlertsPage: React.FC = () => {
     );
   }, [lastSosStatusUpdate]);
 
+  // Apply real-time sos:acked updates from global SocketContext without listener churn
+  useEffect(() => {
+    if (!lastSosAcked) return;
+    loadAlerts(true);
+    if (
+      selectedAlertIdRef.current != null &&
+      String(lastSosAcked.alertId) === String(selectedAlertIdRef.current)
+    ) {
+      fetchDeliveriesForAlert(selectedAlertIdRef.current);
+    }
+  }, [lastSosAcked]);
+
   // Real-time automatic background updates when new citizen SOS or audio arrives
   useEffect(() => {
     if (!socket) return;
@@ -178,6 +316,142 @@ export const SosAlertsPage: React.FC = () => {
       socket.off('sos:audio', handleAudio);
     };
   }, [socket]);
+
+  const handleAssignResponder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAlert || selectedAlert.isTest || selectedAlert.status === 'resolved') return;
+    if (responderName.trim().length < 2 || responderPhone.trim().length < 7) {
+      showFeedback('warning', 'Enter a valid responder name and phone number.');
+      return;
+    }
+    const targetId = selectedAlert.id;
+    setOpsSubmitting('assign');
+    try {
+      await sosService.assignResponder(targetId, responderName, responderPhone);
+      setAlerts((prev) =>
+        prev.map((a) =>
+          String(a.id) === String(targetId)
+            ? {
+                ...a,
+                assignedResponderName: responderName.trim(),
+                assignedResponderPhone: responderPhone.trim(),
+              }
+            : a,
+        ),
+      );
+      setSelectedAlert((prev) =>
+        prev && String(prev.id) === String(targetId)
+          ? {
+              ...prev,
+              assignedResponderName: responderName.trim(),
+              assignedResponderPhone: responderPhone.trim(),
+            }
+          : prev,
+      );
+      showFeedback('success', `Responder "${responderName.trim()}" assigned to Alert #${targetId}.`);
+      fetchTimelineForAlert(targetId);
+    } catch (err: any) {
+      showFeedback(
+        'error',
+        err?.response?.data?.message || 'Failed to assign responder.',
+      );
+    } finally {
+      setOpsSubmitting(null);
+    }
+  };
+
+  const handleAddNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAlert || selectedAlert.isTest || !dispatchNote.trim()) return;
+    const targetId = selectedAlert.id;
+    setOpsSubmitting('note');
+    try {
+      await sosService.addSosNote(targetId, dispatchNote);
+      setDispatchNote('');
+      showFeedback('success', `Dispatch note logged on Alert #${targetId}.`);
+      fetchTimelineForAlert(targetId);
+    } catch (err: any) {
+      showFeedback(
+        'error',
+        err?.response?.data?.message || 'Failed to add dispatch note.',
+      );
+    } finally {
+      setOpsSubmitting(null);
+    }
+  };
+
+  const handleLogCallback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAlert || selectedAlert.isTest) return;
+    const targetId = selectedAlert.id;
+    setOpsSubmitting('callback');
+    try {
+      await sosService.logSosCallback(targetId, callbackOutcome, callbackNote);
+      setCallbackNote('');
+      showFeedback('success', `Callback outcome (${callbackOutcome}) logged.`);
+      fetchTimelineForAlert(targetId);
+    } catch (err: any) {
+      showFeedback(
+        'error',
+        err?.response?.data?.message || 'Failed to log callback attempt.',
+      );
+    } finally {
+      setOpsSubmitting(null);
+    }
+  };
+
+  const handleMarkFalseAlarm = async () => {
+    if (!selectedAlert || selectedAlert.isTest) return;
+    const confirmed = window.confirm(
+      `Mark operational Alert #${selectedAlert.id} as a FALSE ALARM? This will be permanently audit-logged.`,
+    );
+    if (!confirmed) return;
+    const targetId = selectedAlert.id;
+    setOpsSubmitting('false_alarm');
+    try {
+      await sosService.markFalseAlarm(targetId, falseAlarmReason);
+      setFalseAlarmReason('');
+      setAlerts((prev) =>
+        prev.map((a) =>
+          String(a.id) === String(targetId) ? { ...a, isFalseAlarm: true } : a,
+        ),
+      );
+      setSelectedAlert((prev) =>
+        prev && String(prev.id) === String(targetId)
+          ? { ...prev, isFalseAlarm: true }
+          : prev,
+      );
+      showFeedback('warning', `Alert #${targetId} marked as FALSE ALARM.`);
+      fetchTimelineForAlert(targetId);
+    } catch (err: any) {
+      showFeedback(
+        'error',
+        err?.response?.data?.message || 'Failed to mark alert as false alarm.',
+      );
+    } finally {
+      setOpsSubmitting(null);
+    }
+  };
+
+  const handleDownloadEvidence = async (format: 'json' | 'pdf') => {
+    if (!selectedAlert || selectedAlert.isTest) return;
+    const targetId = selectedAlert.id;
+    setEvidenceDownloading(format);
+    try {
+      const res = await sosService.downloadEvidencePacket(targetId, format);
+      showFeedback(
+        'success',
+        `Evidence packet (${format.toUpperCase()}) downloaded. ${res.disclaimer}`,
+      );
+    } catch (err: any) {
+      showFeedback(
+        'error',
+        err?.response?.data?.message || `Failed to export ${format.toUpperCase()} evidence packet.`,
+      );
+    } finally {
+      setEvidenceDownloading(null);
+    }
+  };
 
   const handleUpdateStatus = async (
     id: string | number,
@@ -456,9 +730,15 @@ export const SosAlertsPage: React.FC = () => {
 
                   <p className="text-xs text-gray-300 mt-2 line-clamp-2">
                     {alert.isTest
-                      ? 'System verification drill (Staff simulated dispatch).'
+                      ? 'System verification drill (isolated from operations).'
                       : alert.source === 'watchdog'
-                      ? 'Automatic watchdog escalation: safe walk route deviation unconfirmed after 60s.'
+                      ? alert.escalationReason === 'lost_contact'
+                        ? 'Automatic watchdog escalation: no phone update received for 12 minutes.'
+                        : alert.escalationReason === 'overdue'
+                        ? 'Automatic watchdog escalation: Safe Walk overdue 20+ minutes past ETA.'
+                        : alert.escalationReason === 'checkin'
+                        ? 'Automatic watchdog escalation: safety check-in timer missed.'
+                        : 'Automatic watchdog escalation: safe walk route deviation unconfirmed after 60s.'
                       : alert.source === 'lockscreen_notification'
                       ? `SOS triggered via lock-screen notification at ${
                           Number.isFinite(Number(alert.latitude)) && Number.isFinite(Number(alert.longitude))
@@ -639,9 +919,434 @@ export const SosAlertsPage: React.FC = () => {
                 <p className="text-sm text-gray-200 leading-relaxed font-sans">
                   {selectedAlert.isTest
                     ? 'This is a verified test drill dispatched for operations team response training.'
-                    : `Emergency signal dispatched by user #${selectedAlert.userId}. Source: ${(selectedAlert.source || 'user').toUpperCase()}. Accuracy: ${selectedAlert.accuracy != null ? `±${selectedAlert.accuracy}m` : 'N/A'}. Journey ID: ${selectedAlert.journeyId || 'None (Direct SOS)'}.`}
+                    : `Emergency signal dispatched by ${selectedAlert.userId != null ? `user #${selectedAlert.userId}` : 'a deleted account'}. Source: ${(selectedAlert.source || 'user').toUpperCase()}. Accuracy: ${selectedAlert.accuracy != null ? `±${selectedAlert.accuracy}m` : 'N/A'}. Journey ID: ${selectedAlert.journeyId || 'None (Direct SOS)'}.`}
                 </p>
               </div>
+
+              {/* TRK-11 Escalation Ladder & Delivery Status Card */}
+              <div className="p-4 rounded-xl bg-obsidian-800/60 border border-white/5 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-gray-400 font-semibold">
+                    <Radio className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Escalation Ladder &amp; Deliveries</span>
+                  </div>
+                  {deliveryStatus?.escalationState && (
+                    <div className="flex items-center gap-2">
+                      <Badge variant="info" size="sm">
+                        TIER {deliveryStatus.escalationState.currentTier}
+                      </Badge>
+                      {deliveryStatus.escalationState.ackedAt && (
+                        <Badge variant="success" size="sm">
+                          ACKED BY {deliveryStatus.escalationState.ackedByName || 'GUARDIAN'}
+                        </Badge>
+                      )}
+                      {deliveryStatus.escalationState.allClearSentAt && (
+                        <Badge variant="neutral" size="sm">
+                          ALL-CLEAR SENT
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {loadingDeliveries ? (
+                  <p className="text-xs font-mono text-gray-500">
+                    Loading delivery ledger...
+                  </p>
+                ) : deliveriesError ? (
+                  <p className="text-xs font-mono text-red-400">
+                    {deliveriesError}
+                  </p>
+                ) : !deliveryStatus || deliveryStatus.deliveries.length === 0 ? (
+                  <p className="text-xs text-gray-500 font-mono">
+                    No guardian delivery records yet (no verified guardians linked at trigger time or legacy alert).
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {deliveryStatus.deliveries.map((d) => (
+                      <div
+                        key={`del-${d.id}`}
+                        className="px-3 py-2 rounded-lg bg-obsidian-900/70 border border-white/5 text-xs font-mono space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/30 text-indigo-300 text-[10px]">
+                              T{d.tier}
+                            </span>
+                            <span className="text-white truncate">
+                              {d.contactName || (d.contactId ? `Contact #${d.contactId}` : 'Guardian')}
+                            </span>
+                            <span className="text-gray-500 uppercase text-[10px]">
+                              {d.channel}
+                            </span>
+                          </div>
+                          <Badge
+                            size="sm"
+                            variant={
+                              d.status === 'acked' || d.status === 'delivered'
+                                ? 'success'
+                                : d.status === 'failed'
+                                ? 'danger'
+                                : 'warning'
+                            }
+                          >
+                            {d.status.toUpperCase()}
+                          </Badge>
+                        </div>
+                        {d.status === 'failed' && d.error && (
+                          <p className="text-[10px] text-red-400 truncate">
+                            Error: {d.error}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* MED-1: Audited Emergency Medical Card (active non-drill SOS only) */}
+              {!selectedAlert.isTest && selectedAlert.status !== 'resolved' && selectedAlert.userId != null && (
+                <div className="p-3 rounded-xl bg-obsidian-900/70 border border-sky-500/20 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-sky-300 font-semibold">
+                      Emergency Medical Card (Audit-Logged)
+                    </span>
+                    <button
+                      type="button"
+                      disabled={Boolean(
+                        medicalCardState?.loading &&
+                          String(medicalCardState.alertId) === String(selectedAlert.id),
+                      )}
+                      onClick={() => {
+                        const targetId = selectedAlert.id;
+                        const confirmed = window.confirm(
+                          'Viewing this encrypted medical card will be permanently recorded with your staff ID and timestamp in the audit log. Continue?',
+                        );
+                        if (!confirmed) return;
+                        setMedicalCardState({
+                          alertId: targetId,
+                          loading: true,
+                          error: null,
+                          card: null,
+                          loaded: false,
+                        });
+                        sosService
+                          .getSosMedicalCard(targetId)
+                          .then((res) => {
+                            if (String(selectedAlertIdRef.current) !== String(targetId)) return;
+                            setMedicalCardState({
+                              alertId: targetId,
+                              loading: false,
+                              error: null,
+                              card: res.card,
+                              loaded: true,
+                            });
+                          })
+                          .catch((err: any) => {
+                            if (String(selectedAlertIdRef.current) !== String(targetId)) return;
+                            setMedicalCardState({
+                              alertId: targetId,
+                              loading: false,
+                              error:
+                                err?.response?.data?.message ||
+                                'Unable to load medical card.',
+                              card: null,
+                              loaded: false,
+                            });
+                          });
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/40 text-sky-300 hover:bg-sky-500/25 disabled:opacity-50 text-[11px] font-mono font-bold transition-colors"
+                    >
+                      {medicalCardState?.loading &&
+                      String(medicalCardState.alertId) === String(selectedAlert.id)
+                        ? 'Loading...'
+                        : 'View Card'}
+                    </button>
+                  </div>
+                  {medicalCardState &&
+                    String(medicalCardState.alertId) === String(selectedAlert.id) && (
+                      <div className="text-xs font-mono space-y-1 pt-1 border-t border-white/5">
+                        {medicalCardState.loading ? (
+                          <p className="text-gray-400">Decrypting &amp; logging access...</p>
+                        ) : medicalCardState.error ? (
+                          <p className="text-red-400">{medicalCardState.error}</p>
+                        ) : !medicalCardState.card ? (
+                          <p className="text-gray-400">
+                            No encrypted medical card configured by this user.
+                          </p>
+                        ) : (
+                          <div className="text-gray-200 space-y-0.5">
+                            {medicalCardState.card.bloodGroup && (
+                              <p><span className="text-gray-400">Blood:</span> {medicalCardState.card.bloodGroup}</p>
+                            )}
+                            {medicalCardState.card.allergies && (
+                              <p><span className="text-gray-400">Allergies:</span> {medicalCardState.card.allergies}</p>
+                            )}
+                            {medicalCardState.card.conditions && (
+                              <p><span className="text-gray-400">Conditions:</span> {medicalCardState.card.conditions}</p>
+                            )}
+                            {medicalCardState.card.medications && (
+                              <p><span className="text-gray-400">Medications:</span> {medicalCardState.card.medications}</p>
+                            )}
+                            {medicalCardState.card.notes && (
+                              <p><span className="text-gray-400">Notes:</span> {medicalCardState.card.notes}</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                </div>
+              )}
+
+              {/* ADM-1 & ADM-4: Dispatch Operations Panel (operational non-drill alerts only) */}
+              {!selectedAlert.isTest && (
+                <div className="p-4 rounded-xl bg-obsidian-800/70 border border-indigo-500/20 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-indigo-300 font-semibold">
+                      <ShieldAlert className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Dispatch Operations Panel</span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {selectedAlert.assignedResponderName && (
+                        <Badge variant="info" size="sm">
+                          ASSIGNED: {selectedAlert.assignedResponderName}
+                        </Badge>
+                      )}
+                      {selectedAlert.isFalseAlarm && (
+                        <Badge variant="warning" size="sm">
+                          FALSE ALARM
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Assign Responder */}
+                  <form onSubmit={handleAssignResponder} className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-gray-400 uppercase">
+                      <UserPlus className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Assign Responder</span>
+                      {selectedAlert.status === 'resolved' && (
+                        <span className="text-gray-500 normal-case ml-1">(disabled on resolved alert)</span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        disabled={selectedAlert.status === 'resolved' || opsSubmitting === 'assign'}
+                        value={responderName}
+                        onChange={(e) => setResponderName(e.target.value)}
+                        placeholder="Responder name"
+                        className="sm:col-span-5 px-3 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 focus:border-indigo-500 text-xs text-white outline-none disabled:opacity-50"
+                      />
+                      <input
+                        type="text"
+                        required
+                        disabled={selectedAlert.status === 'resolved' || opsSubmitting === 'assign'}
+                        value={responderPhone}
+                        onChange={(e) => setResponderPhone(e.target.value)}
+                        placeholder="+91 9876543210"
+                        className="sm:col-span-4 px-3 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 focus:border-indigo-500 text-xs text-white font-mono outline-none disabled:opacity-50"
+                      />
+                      <button
+                        type="submit"
+                        disabled={selectedAlert.status === 'resolved' || opsSubmitting === 'assign'}
+                        className="sm:col-span-3 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        {opsSubmitting === 'assign' ? 'Saving...' : 'Assign'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Dispatch Note Composer */}
+                  <form onSubmit={handleAddNote} className="space-y-2 pt-2 border-t border-white/5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-gray-400 uppercase">
+                      <MessageSquarePlus className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Dispatch Note</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        maxLength={1000}
+                        disabled={opsSubmitting === 'note'}
+                        value={dispatchNote}
+                        onChange={(e) => setDispatchNote(e.target.value)}
+                        placeholder="Log operational update, patrol ETA, or dispatch directive..."
+                        className="flex-1 px-3 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 focus:border-emerald-500 text-xs text-white outline-none disabled:opacity-50"
+                      />
+                      <button
+                        type="submit"
+                        disabled={opsSubmitting === 'note' || !dispatchNote.trim()}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-semibold transition-colors disabled:opacity-40 shrink-0"
+                      >
+                        {opsSubmitting === 'note' ? 'Posting...' : 'Add Note'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Callback Logger */}
+                  <form onSubmit={handleLogCallback} className="space-y-2 pt-2 border-t border-white/5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono text-gray-400 uppercase">
+                      <PhoneCall className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Callback Logger</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <select
+                        value={callbackOutcome}
+                        onChange={(e) => setCallbackOutcome(e.target.value as SosCallbackOutcome)}
+                        disabled={opsSubmitting === 'callback'}
+                        className="sm:col-span-4 px-2.5 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-xs text-white font-mono outline-none"
+                      >
+                        <option value="answered">answered</option>
+                        <option value="no_answer">no_answer</option>
+                        <option value="busy">busy</option>
+                        <option value="unreachable">unreachable</option>
+                      </select>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        disabled={opsSubmitting === 'callback'}
+                        value={callbackNote}
+                        onChange={(e) => setCallbackNote(e.target.value)}
+                        placeholder="Optional callback note..."
+                        className="sm:col-span-5 px-3 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 focus:border-amber-500 text-xs text-white outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={opsSubmitting === 'callback'}
+                        className="sm:col-span-3 px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-600 text-white text-xs font-semibold transition-colors disabled:opacity-40"
+                      >
+                        {opsSubmitting === 'callback' ? 'Logging...' : 'Log Call'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* False Alarm & Evidence Packet */}
+                  <div className="pt-2 border-t border-white/5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={500}
+                        disabled={selectedAlert.isFalseAlarm || opsSubmitting === 'false_alarm'}
+                        value={falseAlarmReason}
+                        onChange={(e) => setFalseAlarmReason(e.target.value)}
+                        placeholder="Optional reason for false alarm..."
+                        className="flex-1 px-3 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-xs text-white outline-none disabled:opacity-40"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleMarkFalseAlarm}
+                        disabled={Boolean(selectedAlert.isFalseAlarm) || opsSubmitting === 'false_alarm'}
+                        className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 text-red-300 text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                        <span>
+                          {selectedAlert.isFalseAlarm
+                            ? 'Marked False Alarm'
+                            : opsSubmitting === 'false_alarm'
+                            ? 'Marking...'
+                            : 'Mark False Alarm'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-start sm:items-end gap-1">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadEvidence('json')}
+                          disabled={evidenceDownloading !== null}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-obsidian-900 hover:bg-obsidian-700 border border-white/15 text-indigo-300 text-[11px] font-mono font-semibold transition-colors disabled:opacity-50"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>{evidenceDownloading === 'json' ? 'Exporting...' : 'Download JSON'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadEvidence('pdf')}
+                          disabled={evidenceDownloading !== null}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-obsidian-900 hover:bg-obsidian-700 border border-white/15 text-cyan-300 text-[11px] font-mono font-semibold transition-colors disabled:opacity-50"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>{evidenceDownloading === 'pdf' ? 'Exporting...' : 'Download PDF'}</span>
+                        </button>
+                      </div>
+                      <span className="text-[10px] font-mono text-gray-500">
+                        Not certified evidence &bull; Exports are audit-logged
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Live Chronological Timeline */}
+                  <div className="pt-3 border-t border-white/5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-[11px] font-mono text-gray-400 uppercase font-semibold">
+                        <History className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>Chronological Dispatch Timeline ({timeline.length})</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => fetchTimelineForAlert(selectedAlert.id)}
+                        disabled={loadingTimeline}
+                        className="text-[10px] font-mono text-indigo-400 hover:text-indigo-300 disabled:opacity-50"
+                      >
+                        {loadingTimeline ? 'Refreshing...' : 'Refresh'}
+                      </button>
+                    </div>
+
+                    {timelineError ? (
+                      <p className="text-xs font-mono text-red-400">{timelineError}</p>
+                    ) : loadingTimeline && timeline.length === 0 ? (
+                      <p className="text-xs font-mono text-gray-500">Loading timeline events...</p>
+                    ) : timeline.length === 0 ? (
+                      <p className="text-xs font-mono text-gray-500">
+                        No dispatch timeline events logged yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        {timeline.map((ev) => (
+                          <div
+                            key={`tl-${ev.id}`}
+                            className="p-2.5 rounded-lg bg-obsidian-900/80 border border-white/5 text-xs font-mono flex flex-col gap-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Badge
+                                  size="sm"
+                                  variant={
+                                    ev.eventType === 'false_alarm'
+                                      ? 'warning'
+                                      : ev.eventType === 'assigned'
+                                      ? 'info'
+                                      : ev.eventType === 'callback_attempt'
+                                      ? 'neutral'
+                                      : 'success'
+                                  }
+                                >
+                                  {ev.eventType.replace(/_/g, ' ').toUpperCase()}
+                                </Badge>
+                                <span className="text-gray-300 truncate">
+                                  {ev.actorName || 'System'}
+                                </span>
+                              </div>
+                              <span className="text-[10px] text-gray-500 shrink-0">
+                                {new Date(ev.createdAt).toLocaleString()}
+                              </span>
+                            </div>
+                            {ev.note && (
+                              <p className="text-gray-200 font-sans text-xs pl-0.5">
+                                {ev.note}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Ambient Audio Evidence (Live Streaming Slices or Final Master Recording) */}
               <div className="space-y-3">

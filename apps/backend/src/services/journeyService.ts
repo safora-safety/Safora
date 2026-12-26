@@ -6,11 +6,13 @@ import { UserRepository } from "../repositories/userRepository";
 import { SosRepository } from "../repositories/sosRepository";
 import { WatchdogService } from "./watchdogService";
 import { FirebaseService } from "./firebaseService";
+import { EscalationService } from "./escalationService";
 import { db } from "../config/database";
 import {
   broadcastJourneyLocation,
   broadcastJourneyStarted,
   broadcastJourneyEnded,
+  broadcastSosStatus,
 } from "../sockets/journeySocket";
 
 // Default corridor deviation sensitivity is 150m (matches Cockpit HUD '150m SAFE CORRIDOR ACTIVE')
@@ -68,27 +70,42 @@ export class JourneyService {
   static async startJourney(data: {
     userId: string | number;
     origin: { latitude: number; longitude: number };
-    destination: { latitude: number; longitude: number };
+    destination?: { latitude: number; longitude: number } | null;
     plannedRoute?: [number, number][];
     expectedDurationMinutes?: number;
     trustedContactIds?: (string | number)[];
+    type?: "safe_walk" | "walk_with_me";
+    mode?: "walk" | "bike" | "scooter" | "car";
   }): Promise<Journey> {
-    // Always resolve caller's accepted guardians to prevent push-bombing strangers
-    const contacts = await SosRepository.findContactsByUserId(data.userId);
+    const journeyType: "safe_walk" | "walk_with_me" =
+      data.type === "walk_with_me" ? "walk_with_me" : "safe_walk";
+    const journeyMode: "walk" | "bike" | "scooter" | "car" =
+      data.mode === "bike" || data.mode === "scooter" || data.mode === "car"
+        ? data.mode
+        : "walk";
+    const effectiveDestination =
+      data.destination ||
+      (journeyType === "walk_with_me" ? data.origin : null);
+    if (!effectiveDestination) {
+      throw new AppError("Destination is required for Safe Walk sessions", 400);
+    }
+
+    // Always resolve caller's accepted, verified-email guardians to prevent push-bombing or alert interception
+    const acceptedGuardians = await SosRepository.findAcceptedGuardiansForSos(
+      data.userId,
+    );
     const acceptedGuardianIdSet = new Set<number>(
-      contacts
-        .filter((c: any) => c.status === "accepted" && c.guardian_user_id)
-        .map((c: any) => Number(c.guardian_user_id))
+      acceptedGuardians
+        .map((g: any) => Number(g.id))
         .filter((id: number) => Number.isSafeInteger(id) && id > 0),
     );
 
     let guardianUserIds: number[] = [];
     let trustedContactIdsToStore: number[] | null = [];
     if (data.trustedContactIds === undefined) {
-      // Legacy / omitted field: notify all accepted guardians, store acceptedIds or null if none
+      // Legacy / omitted field: snapshot currently accepted guardians (never store NULL so future guardians don't retroactively gain access)
       guardianUserIds = Array.from(acceptedGuardianIdSet);
-      trustedContactIdsToStore =
-        guardianUserIds.length > 0 ? guardianUserIds : null;
+      trustedContactIdsToStore = guardianUserIds;
     } else if (
       Array.isArray(data.trustedContactIds) &&
       data.trustedContactIds.length === 0
@@ -119,13 +136,18 @@ export class JourneyService {
     const row = await JourneyRepository.create({
       userId: data.userId,
       origin: data.origin,
-      destination: data.destination,
+      destination: effectiveDestination,
       plannedRoute: data.plannedRoute,
       expectedDurationMinutes: data.expectedDurationMinutes || 30,
       trustedContactIds: trustedContactIdsToStore,
+      type: journeyType,
+      mode: journeyMode,
     });
 
-    WatchdogService.registerJourney(Number(row.id));
+    WatchdogService.registerJourney(Number(row.id), {
+      type: journeyType,
+      expectedArrivalAt: row.expected_arrival_at,
+    });
 
     const walker = await UserRepository.findById(data.userId);
     broadcastJourneyStarted({
@@ -133,7 +155,7 @@ export class JourneyService {
       userId: data.userId,
       walkerName: walker?.name || "Companion Walker",
       origin: data.origin,
-      destination: data.destination,
+      destination: effectiveDestination,
       plannedRoute: data.plannedRoute,
       guardianUserIds,
     });
@@ -180,37 +202,20 @@ export class JourneyService {
     }
     const tokens: string[] = [];
     try {
-      if (Array.isArray(guardianUserIds)) {
-        if (guardianUserIds.length === 0) {
-          return [];
-        }
-        const { rows } = await db.query(
-          `SELECT id, fcm_token FROM users WHERE id = ANY($1) AND fcm_token IS NOT NULL;`,
-          [guardianUserIds.map((id) => Number(id))],
-        );
-        for (const r of rows) {
-          if (r.fcm_token && !tokens.includes(r.fcm_token)) {
-            tokens.push(r.fcm_token);
-          }
-        }
-        return tokens;
+      if (Array.isArray(guardianUserIds) && guardianUserIds.length === 0) {
+        return [];
       }
 
-      const contacts = await SosRepository.findContactsByUserId(userId);
-      const acceptedGuardianIds = contacts
-        .filter((c: any) => c.status === "accepted" && c.guardian_user_id)
-        .map((c: any) => Number(c.guardian_user_id))
-        .filter((id: number) => Number.isSafeInteger(id) && id > 0);
+      const acceptedGuardians =
+        await SosRepository.findAcceptedGuardiansForSos(userId);
+      const allowlist = Array.isArray(guardianUserIds)
+        ? new Set(guardianUserIds.map((id) => String(id)))
+        : null;
 
-      if (acceptedGuardianIds.length > 0) {
-        const { rows } = await db.query(
-          `SELECT id, fcm_token FROM users WHERE id = ANY($1) AND fcm_token IS NOT NULL;`,
-          [acceptedGuardianIds],
-        );
-        for (const r of rows) {
-          if (r.fcm_token && !tokens.includes(r.fcm_token)) {
-            tokens.push(r.fcm_token);
-          }
+      for (const g of acceptedGuardians) {
+        if (allowlist && !allowlist.has(String(g.id))) continue;
+        if (g.fcm_token && !tokens.includes(g.fcm_token)) {
+          tokens.push(g.fcm_token);
         }
       }
     } catch (err) {
@@ -372,13 +377,15 @@ export class JourneyService {
       minDistanceToCorridor = 0;
     }
 
-    // 2. Check if deviation alerts are snoozed by user confirmation
+    // 2. Check if deviation alerts are snoozed by user confirmation or walk_with_me (TRK-12)
     const snoozedUntil = journeyDeviationSnooze.get(jId) || 0;
     const isSnoozed = Date.now() < snoozedUntil;
+    const isWalkWithMe = row.type === "walk_with_me";
 
     let deviationMeters = Math.round(minDistanceToCorridor);
-    let isDeviated = !isSnoozed && deviationMeters > CORRIDOR_THRESHOLD_METERS;
-    if (isSnoozed) {
+    let isDeviated =
+      !isWalkWithMe && !isSnoozed && deviationMeters > CORRIDOR_THRESHOLD_METERS;
+    if (isSnoozed || isWalkWithMe) {
       deviationMeters = 0;
       isDeviated = false;
     }
@@ -484,6 +491,16 @@ export class JourneyService {
 
     journeyDeviationSnooze.delete(Number(journeyId));
     WatchdogService.unregisterJourney(Number(journeyId));
+    await JourneyService.resolveLinkedWatchdogSos(
+      Number(journeyId),
+      "The walker completed their Safe Walk safely.",
+    );
+    await db
+      .query(
+        `UPDATE threads SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours') WHERE kind = 'journey' AND ref_id = $1;`,
+        [Number(journeyId)],
+      )
+      .catch(() => {});
 
     broadcastJourneyEnded({
       journeyId,
@@ -545,6 +562,16 @@ export class JourneyService {
 
     journeyDeviationSnooze.delete(Number(journeyId));
     WatchdogService.unregisterJourney(Number(journeyId));
+    await JourneyService.resolveLinkedWatchdogSos(
+      Number(journeyId),
+      "The walker cancelled their Safe Walk.",
+    );
+    await db
+      .query(
+        `UPDATE threads SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours') WHERE kind = 'journey' AND ref_id = $1;`,
+        [Number(journeyId)],
+      )
+      .catch(() => {});
 
     broadcastJourneyEnded({
       journeyId,
@@ -572,6 +599,37 @@ export class JourneyService {
             .catch(() => {});
         })
         .catch(() => {});
+    }
+  }
+
+  private static async resolveLinkedWatchdogSos(
+    journeyId: number,
+    reason: string,
+  ): Promise<void> {
+    const linkedSos = await db
+      .query(
+        `UPDATE sos_alerts
+         SET status = 'resolved',
+             resolved_at = COALESCE(resolved_at, NOW())
+         WHERE journey_id = $1
+           AND source = 'watchdog'
+           AND status <> 'resolved'
+         RETURNING id, user_id, is_test;`,
+        [journeyId],
+      )
+      .catch(() => ({ rows: [] as any[] }));
+
+    for (const s of linkedSos.rows) {
+      broadcastSosStatus({
+        alertId: s.id,
+        userId: s.user_id,
+        status: "resolved",
+        isTest: Boolean(s.is_test),
+      });
+      await EscalationService.sendAllClear({
+        sosId: Number(s.id),
+        reason,
+      }).catch(() => {});
     }
   }
 
@@ -621,9 +679,238 @@ export class JourneyService {
       guardianUserIds: row.trusted_contact_ids,
     });
 
+    // TRK-4: If this journey had a watchdog SOS alert, resolve it and send idempotent all-clear
+    await JourneyService.resolveLinkedWatchdogSos(
+      jId,
+      "The walker confirmed they are safe.",
+    );
+
     return {
       confirmed: true,
       deviatedAt: null,
+    };
+  }
+
+  static async extendJourney(
+    journeyId: string | number,
+    userId: string | number,
+    userRole: string | undefined,
+    minutes = 15,
+  ): Promise<Journey> {
+    const row = await JourneyRepository.findById(journeyId);
+    if (!row) {
+      throw new AppError("Journey not found", 404);
+    }
+    if (
+      String(row.user_id) !== String(userId) &&
+      userRole !== "admin" &&
+      userRole !== "moderator"
+    ) {
+      throw new AppError("Forbidden: You do not own this journey", 403);
+    }
+    if (row.escalated_at) {
+      throw new AppError("Journey has already been escalated", 409);
+    }
+    const maxExtend = row.type === "walk_with_me" ? 30 : 120;
+    const safeMinutes = Math.min(maxExtend, Math.max(5, Math.round(minutes)));
+    const updated = await JourneyRepository.extendExpectedArrival(
+      Number(journeyId),
+      safeMinutes,
+    );
+    if (!updated) {
+      throw new AppError("Journey is not active or already escalated", 409);
+    }
+    if (updated.expected_arrival_at) {
+      WatchdogService.updateExpectedArrival(
+        Number(journeyId),
+        updated.expected_arrival_at,
+      );
+    }
+    return JourneyModel.fromRow(updated);
+  }
+
+  /**
+   * TRK-10: Battery dead-man's switch warning.
+   * Distinct from full SOS: no audio, no ladder, single message to primary tier only.
+   */
+  static async recordBatteryWarning(
+    journeyId: string | number,
+    userId: string | number,
+    userRole: string | undefined,
+    data: {
+      batteryLevel: number;
+      cancelled?: boolean;
+      latitude?: number;
+      longitude?: number;
+    },
+  ): Promise<{
+    recorded: boolean;
+    sent: boolean;
+    cancelled: boolean;
+    primaryNotified: number;
+  }> {
+    const row = await JourneyRepository.findById(journeyId);
+    if (!row || (row.status !== "active" && row.status !== "deviated")) {
+      throw new AppError("Active journey not found", 404);
+    }
+    if (
+      String(row.user_id) !== String(userId) &&
+      userRole !== "admin" &&
+      userRole !== "moderator"
+    ) {
+      throw new AppError("Forbidden: You do not own this journey", 403);
+    }
+
+    const jId = Number(journeyId);
+    const level = Math.min(100, Math.max(0, Math.round(data.batteryLevel)));
+    const isCancelled = Boolean(data.cancelled);
+
+    // Atomic single-statement upsert prevents race between cancelled:true and cancelled:false
+    const upsertRes = await db.query(
+      `INSERT INTO battery_warnings (journey_id, battery_level, sent, cancelled)
+       VALUES ($1, $2, false, $3)
+       ON CONFLICT (journey_id, battery_level) DO UPDATE
+       SET cancelled = CASE
+         WHEN battery_warnings.sent = false AND $3::boolean = true THEN true
+         ELSE battery_warnings.cancelled
+       END
+       RETURNING id, sent, cancelled, (xmax = 0) AS inserted;`,
+      [jId, level, isCancelled],
+    );
+    const bwRow = upsertRes.rows[0];
+    if (!bwRow) {
+      return {
+        recorded: false,
+        sent: false,
+        cancelled: isCancelled,
+        primaryNotified: 0,
+      };
+    }
+
+    if (isCancelled || bwRow.cancelled || bwRow.sent) {
+      return {
+        recorded: Boolean(bwRow.inserted) || isCancelled,
+        sent: Boolean(bwRow.sent),
+        cancelled: Boolean(bwRow.cancelled),
+        primaryNotified: 0,
+      };
+    }
+
+    // Filter guardians by allowlist FIRST, then compute lowest available tier
+    const allGuardians = await SosRepository.findAcceptedGuardiansWithTier(
+      row.user_id,
+    );
+    const allow = Array.isArray(row.trusted_contact_ids)
+      ? new Set(row.trusted_contact_ids.map(Number))
+      : null;
+    const eligible = allow
+      ? allGuardians.filter((g) => allow.has(g.id))
+      : allGuardians;
+
+    const tierSet = new Set(eligible.map((g) => g.priority_tier));
+    const primaryTier = tierSet.has(1) ? 1 : tierSet.has(2) ? 2 : 3;
+    const primaryGuardians = eligible.filter(
+      (g) => g.priority_tier === primaryTier,
+    );
+
+    const lat =
+      data.latitude ??
+      (row.last_lat != null ? Number(row.last_lat) : Number(row.origin_lat));
+    const lng =
+      data.longitude ??
+      (row.last_lng != null ? Number(row.last_lng) : Number(row.origin_lng));
+
+    const walker = await UserRepository.findById(row.user_id);
+    const walkerName = walker?.name || "Your contact";
+    const mapLink = `https://maps.google.com/?q=${lat.toFixed(5)},${lng.toFixed(5)}`;
+    const fcmTokens: string[] = [];
+    const seen = new Set<number>();
+
+    for (const g of primaryGuardians) {
+      if (seen.has(g.id)) continue;
+      seen.add(g.id);
+      await SosRepository.createNotification({
+        userId: g.id,
+        senderId: row.user_id,
+        senderName: walkerName,
+        type: "low_battery",
+        title: `${walkerName}'s battery is at ${level}%`,
+        body: `Low battery warning during an active Safe Walk. Last known location: ${mapLink} (Not an SOS.)`,
+        latitude: lat,
+        longitude: lng,
+        batteryPercentage: level,
+        isTest: false,
+      }).catch(() => {});
+      if (g.fcm_token) fcmTokens.push(g.fcm_token);
+    }
+
+    const actuallySent = seen.size > 0;
+    if (actuallySent) {
+      await db
+        .query(
+          `UPDATE battery_warnings SET sent = true WHERE id = $1 AND cancelled = false;`,
+          [bwRow.id],
+        )
+        .catch(() => {});
+    }
+
+    if (fcmTokens.length > 0) {
+      FirebaseService.sendSafetyAlert(fcmTokens, {
+        title: `${walkerName}'s battery is at ${level}%`,
+        body: `Last known location shared before phone powers off.`,
+        data: {
+          type: "LOW_BATTERY",
+          journeyId: String(jId),
+          batteryLevel: String(level),
+          latitude: String(lat),
+          longitude: String(lng),
+        },
+        color: "#F59E0B",
+      }).catch(() => {});
+    }
+
+    return {
+      recorded: true,
+      sent: actuallySent,
+      cancelled: false,
+      primaryNotified: seen.size,
+    };
+  }
+
+  static async getJourneyStatus(
+    journeyId: string | number,
+    userId: string | number,
+    userRole?: string,
+  ): Promise<any> {
+    const row = await JourneyRepository.findById(journeyId);
+    if (!row) {
+      throw new AppError("Journey not found", 404);
+    }
+    const isStaff = userRole === "admin" || userRole === "moderator";
+    const isOwner = String(row.user_id) === String(userId);
+    const hasExplicitAllowlist = Array.isArray(row.trusted_contact_ids);
+    const inAllowlist =
+      !hasExplicitAllowlist ||
+      row.trusted_contact_ids!.map(String).includes(String(userId));
+    const isGuardian =
+      !isStaff &&
+      !isOwner &&
+      inAllowlist &&
+      (await SosRepository.isUserGuardian(row.user_id, userId));
+    if (!isStaff && !isOwner && !isGuardian) {
+      throw new AppError("Forbidden", 403);
+    }
+
+    return {
+      id: row.id,
+      status: row.status,
+      type: row.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+      mode: row.mode || "walk",
+      escalationReason: row.escalation_reason || null,
+      deviatedAt: row.deviated_at || null,
+      escalatedAt: row.escalated_at || null,
+      lastSeenAt: row.last_seen_at || row.started_at,
+      expectedArrivalAt: row.expected_arrival_at || null,
     };
   }
 
@@ -689,6 +976,18 @@ export class JourneyService {
     ) {
       throw new AppError("Forbidden: You do not own this journey", 403);
     }
+
+    // Resolve linked watchdog SOS BEFORE delete (FK ON DELETE SET NULL would orphan it)
+    await JourneyService.resolveLinkedWatchdogSos(
+      Number(journeyId),
+      "The walker deleted their Safe Walk.",
+    );
+    await db
+      .query(
+        `UPDATE threads SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours') WHERE kind = 'journey' AND ref_id = $1;`,
+        [Number(journeyId)],
+      )
+      .catch(() => {});
 
     await JourneyRepository.delete(journeyId, row.user_id);
     journeyDeviationSnooze.delete(Number(journeyId));

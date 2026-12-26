@@ -41,6 +41,33 @@ import {
 import { navigationRef } from '../navigation/RootNavigator';
 import { Icon, Feather, FontAwesome5 } from '../components/common/Icon';
 import { getSafetyScoreColor } from '../utils';
+import { triggerHapticPattern } from '../utils/haptics';
+import {
+  EnvironmentService,
+  AppVersionInfo,
+} from '../services/environmentService';
+import {
+  getFlavorInfo,
+  hasSmsPermission,
+  mapEligibleSmsContacts,
+  sendEmergencySms,
+} from '../services/nativeTriggersService';
+import { CheckinModal } from '../components/safety/CheckinModal';
+import { ContactsModal } from '../components/chat/ContactsModal';
+
+const CURRENT_APP_VERSION = '2.0.0';
+
+function isNewerVersion(remote: string, current: string): boolean {
+  const r = remote.split('.').map(n => parseInt(n, 10) || 0);
+  const c = current.split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(r.length, c.length); i++) {
+    const rv = r[i] ?? 0;
+    const cv = c[i] ?? 0;
+    if (rv > cv) return true;
+    if (rv < cv) return false;
+  }
+  return false;
+}
 
 interface HomeScreenProps {
   onNavigateTab?: (
@@ -84,6 +111,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const isDispatchingSosRef = useRef(false);
   const sosCancelledRef = useRef(false);
   const [sosHapticsEnabled, setSosHapticsEnabled] = useState(true);
+  const [updateBanner, setUpdateBanner] = useState<AppVersionInfo | null>(null);
+  const [showCheckinModal, setShowCheckinModal] = useState(false);
+  const [showContactsModal, setShowContactsModal] = useState(false);
 
   const checkActiveEscort = async () => {
     if (isGuest || !user) return;
@@ -307,6 +337,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       setIsAudioRecording(AudioRecorderService.isCurrentlyRecording());
     }, 1500);
 
+    // ENG-7: Soft app version check on mount
+    EnvironmentService.checkAppVersion().then(info => {
+      if (
+        info &&
+        (info.criticalUpdate ||
+          isNewerVersion(info.latestVersion, CURRENT_APP_VERSION))
+      ) {
+        setUpdateBanner(info);
+      }
+    });
+
     return () => clearInterval(audioCheckTimer);
   }, []);
 
@@ -405,7 +446,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       if (sosCancelledRef.current) return;
 
       if (hapticEnabled) {
-        Vibration.vibrate([0, 800, 300, 800]);
+        triggerHapticPattern('sos');
       }
 
       // Start deterrent siren immediately before GPS wait
@@ -477,6 +518,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       // Determine target primary contact for carrier SMS
       let targetPhone = '112';
       let contactName = 'Emergency Helpline';
+      let eligibleContacts: any[] = [];
       try {
         const stored = await AsyncStorage.getItem(
           '@safora_custom_emergency_contacts',
@@ -484,6 +526,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) {
+            eligibleContacts = parsed;
             const firstReal = parsed.find(
               c => c.phone && c.phone.replace(/\D/g, '').length >= 10,
             );
@@ -498,20 +541,58 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       if (sosCancelledRef.current) return;
 
       const mapsLink = `https://maps.google.com/?q=${activeCoords.latitude.toFixed(5)},${activeCoords.longitude.toFixed(5)}`;
-      const body = encodeURIComponent(
-        `EMERGENCY SOS! I need immediate help. My live GPS coordinates: ${mapsLink} (${activeCoords.areaName}) - Sent via SAFORA`,
-      );
+      const plainSosMessage = `EMERGENCY SOS! I need immediate help. My live GPS coordinates: ${mapsLink} (${activeCoords.areaName}) - Sent via SAFORA`;
+      const body = encodeURIComponent(plainSosMessage);
+
+      // APK build: send silent direct emergency SMS when supported & permitted
+      let nativeSmsSentCount = 0;
+      try {
+        const flavor = await getFlavorInfo();
+        if (flavor.smsSupported && (await hasSmsPermission())) {
+          const nativeTargets = mapEligibleSmsContacts(eligibleContacts);
+          if (nativeTargets.length > 0) {
+            let subId = -1;
+            try {
+              const savedSub = await AsyncStorage.getItem(
+                '@safora_pref_sms_sub_id',
+              );
+              if (savedSub !== null && Number.isFinite(Number(savedSub))) {
+                subId = Number(savedSub);
+              }
+            } catch {}
+            const smsResults = await sendEmergencySms(
+              plainSosMessage,
+              nativeTargets,
+              subId,
+            );
+            nativeSmsSentCount = smsResults.filter(
+              r => r.status === 'sent' || r.status === 'queued',
+            ).length;
+            if (alertId != null && smsResults.length > 0) {
+              SosService.reportSmsStatus(alertId, smsResults).catch(() => {});
+            }
+          }
+        }
+      } catch {
+        nativeSmsSentCount = 0;
+      }
+
+      if (sosCancelledRef.current) return;
 
       const audioStatusLine = isLoudSiren
         ? '• Loud emergency siren active (ambient audio recording paused while siren sounds).'
         : '• 30s ambient audio evidence is recording.';
+      const smsStatusLine =
+        nativeSmsSentCount > 0
+          ? `\n• Direct emergency SMS dispatched to ${nativeSmsSentCount} guardian(s).`
+          : '';
 
-      // Dual Dispatch Dialog: Confirms online dispatch and offers direct carrier SMS
+      // Dual Dispatch Dialog: Confirms online dispatch and offers direct carrier SMS fallback
       Alert.alert(
         'EMERGENCY SOS BROADCAST',
         onlineSuccess
-          ? `Emergency broadcast transmitted!\n\n• GPS: ${activeCoords.latitude.toFixed(4)}°N, ${activeCoords.longitude.toFixed(4)}°E (${activeCoords.areaName})\n• ${contactsCount} guardian(s) alerted via push notification.\n${audioStatusLine}\n\nOpen SMS now to send direct carrier text to ${contactName} (${targetPhone})?`
-          : `Network offline or server unreachable.\n\nImmediate cellular failover: Send emergency SMS to ${contactName} (${targetPhone}) now with live GPS coordinates?`,
+          ? `Emergency broadcast transmitted!\n\n• GPS: ${activeCoords.latitude.toFixed(4)}°N, ${activeCoords.longitude.toFixed(4)}°E (${activeCoords.areaName})\n• ${contactsCount} guardian(s) alerted via push notification.\n${audioStatusLine}${smsStatusLine}\n\nOpen SMS app now to send text to ${contactName} (${targetPhone})?`
+          : `Network offline or server unreachable.${smsStatusLine}\n\nImmediate cellular failover: Send emergency SMS to ${contactName} (${targetPhone}) now with live GPS coordinates?`,
         [
           { text: 'Dismiss', style: 'cancel' },
           {
@@ -651,6 +732,67 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           </View>
         </TouchableOpacity>
       </View>
+
+      {/* ENG-7: Dismissible App Update Banner */}
+      {updateBanner && (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            paddingHorizontal: 16,
+            paddingVertical: 10,
+            backgroundColor: updateBanner.criticalUpdate
+              ? 'rgba(239, 68, 68, 0.2)'
+              : 'rgba(56, 189, 248, 0.14)',
+            borderBottomWidth: 1,
+            borderBottomColor: updateBanner.criticalUpdate
+              ? '#EF4444'
+              : '#38BDF8',
+          }}
+        >
+          <Feather
+            name="download-cloud"
+            size={15}
+            color={updateBanner.criticalUpdate ? '#EF4444' : '#38BDF8'}
+          />
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 12,
+              fontWeight: '700',
+              color: colors.textPrimary,
+            }}
+          >
+            {updateBanner.criticalUpdate
+              ? `Critical update v${updateBanner.latestVersion} available`
+              : `Update v${updateBanner.latestVersion} available`}
+          </Text>
+          {updateBanner.releasesUrl ? (
+            <TouchableOpacity
+              onPress={() =>
+                Linking.openURL(updateBanner.releasesUrl!).catch(() => {})
+              }
+            >
+              <Text
+                style={{
+                  color: updateBanner.criticalUpdate ? '#EF4444' : '#38BDF8',
+                  fontSize: 12,
+                  fontWeight: '800',
+                }}
+              >
+                Update
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={() => setUpdateBanner(null)}
+            accessibilityLabel="Dismiss update banner"
+          >
+            <Feather name="x" size={14} color={colors.textMuted} />
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Live Hardware GPS Bar */}
       <View
@@ -1053,6 +1195,84 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           </Text>
         </View>
 
+        {/* Compact Quick Actions: Check-in Timer (TRK-5/13) & Mutual Contacts (CHT-2) */}
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              backgroundColor: colors.backgroundCard,
+              borderColor: colors.border,
+              borderWidth: 1,
+              borderRadius: 14,
+              paddingVertical: 11,
+              paddingHorizontal: 10,
+            }}
+            activeOpacity={0.8}
+            onPress={() => {
+              if (isGuest) {
+                Alert.alert(
+                  'Sign In Required',
+                  'Sign in to start safety check-in timers and scheduled walks.',
+                );
+                return;
+              }
+              setShowCheckinModal(true);
+            }}
+          >
+            <Feather name="clock" size={15} color="#10B981" />
+            <Text
+              style={{
+                color: colors.textPrimary,
+                fontSize: 12.5,
+                fontWeight: '800',
+              }}
+            >
+              Check-in Timer
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={{
+              flex: 1,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              backgroundColor: colors.backgroundCard,
+              borderColor: colors.border,
+              borderWidth: 1,
+              borderRadius: 14,
+              paddingVertical: 11,
+              paddingHorizontal: 10,
+            }}
+            activeOpacity={0.8}
+            onPress={() => {
+              if (isGuest) {
+                Alert.alert(
+                  'Sign In Required',
+                  'Sign in to view mutual contacts and start 1:1 chats.',
+                );
+                return;
+              }
+              setShowContactsModal(true);
+            }}
+          >
+            <Feather name="message-circle" size={15} color="#38BDF8" />
+            <Text
+              style={{
+                color: colors.textPrimary,
+                fontSize: 12.5,
+                fontWeight: '800',
+              }}
+            >
+              Mutual Contacts
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Human Safety Features: Discrete Escape & Stealth Decoy */}
         <View
           style={[
@@ -1332,6 +1552,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       <CalculatorDecoyModal
         visible={showDecoyCalculator}
         onClose={() => setShowDecoyCalculator(false)}
+      />
+
+      {/* Check-in Timer & Scheduled Walks Modal (TRK-5 / TRK-13) */}
+      <CheckinModal
+        visible={showCheckinModal}
+        onClose={() => setShowCheckinModal(false)}
+      />
+
+      {/* Mutual Contacts & Direct Chat Modal (CHT-2) */}
+      <ContactsModal
+        visible={showContactsModal}
+        onClose={() => setShowContactsModal(false)}
       />
 
       {/* 5-Second Emergency SOS Grace-Period Abort Overlay */}

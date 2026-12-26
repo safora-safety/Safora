@@ -71,6 +71,13 @@ class GuardianSosService {
   private gapSkipTimer: any = null;
   private isInitialized = false;
   private audioGeneration = 0;
+  private currentUserIdProvider: (() => string | number | null) | null = null;
+
+  public setCurrentUserIdProvider(
+    fn: () => string | number | null,
+  ): void {
+    this.currentUserIdProvider = fn;
+  }
 
   public initialize(): void {
     if (this.isInitialized) return;
@@ -155,6 +162,16 @@ class GuardianSosService {
     const resolvedAlertId = data?.id ?? data?.alertId;
     if (!data || !resolvedAlertId) return;
 
+    // CHT-4 life-safety guard: never vibrate or pop up GuardianSosLiveModal on sender's own device
+    const myUserId = this.currentUserIdProvider?.();
+    if (
+      myUserId != null &&
+      data.userId != null &&
+      String(data.userId) === String(myUserId)
+    ) {
+      return;
+    }
+
     this.audioGeneration++;
     this.clearChunkTimers();
     this.stopLiveAudio();
@@ -203,9 +220,9 @@ class GuardianSosService {
   private handleIncomingChunk(chunk: GuardianLiveAudioChunk): void {
     if (!chunk || !chunk.alertId) return;
 
-    // Prevent late chunks from an older alert from hijacking the current active emergency
+    // Ignore chunks unless a guardian emergency modal is actively open for this alert
     if (
-      this.state.activeEmergency &&
+      !this.state.activeEmergency ||
       String(this.state.activeEmergency.alertId) !== String(chunk.alertId)
     ) {
       return;

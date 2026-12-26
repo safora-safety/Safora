@@ -22,10 +22,16 @@ export const SosBannerAlert: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <span className="font-bold text-sm tracking-wide text-red-200 uppercase">
-              EMERGENCY SOS DISPATCH TRIGGERED
+              {activeEmergency.isTest
+                ? '[DRILL] SOS TEST ALERT'
+                : 'EMERGENCY SOS DISPATCH TRIGGERED'}
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-red-600 text-[10px] font-mono font-black">
-              LIVE BEACON
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-black ${
+                activeEmergency.isTest ? 'bg-sky-600' : 'bg-red-600'
+              }`}
+            >
+              {activeEmergency.isTest ? 'DRILL' : 'LIVE BEACON'}
             </span>
             {isLiveAudioStreaming && (
               <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-600/90 text-[10px] font-mono font-bold animate-pulse">
@@ -36,7 +42,7 @@ export const SosBannerAlert: React.FC = () => {
             )}
           </div>
           <p className="text-xs text-red-300">
-            User <span className="font-semibold text-white">{activeEmergency.userName || activeEmergency.userId}</span> triggered an emergency alert at GPS [
+            User <span className="font-semibold text-white">{activeEmergency.userName || (activeEmergency.userId != null ? `#${activeEmergency.userId}` : 'Deleted User')}</span> triggered an emergency alert at GPS [
             <span className="font-mono">
               {Number.isFinite(Number(activeEmergency.latitude)) &&
               Number.isFinite(Number(activeEmergency.longitude))

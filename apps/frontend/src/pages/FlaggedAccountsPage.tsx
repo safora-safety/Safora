@@ -60,30 +60,16 @@ export const FlaggedAccountsPage: React.FC = () => {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const [filteredRes, allCountsRes] = await Promise.allSettled([
-        abuseFlagService.getAbuseFlags(statusFilter === 'all' ? undefined : statusFilter),
-        statusFilter === 'all' ? Promise.resolve(null) : abuseFlagService.getAbuseFlags(),
-      ]);
-
-      if (filteredRes.status === 'fulfilled') {
-        setFlags(filteredRes.value.flags);
-        if (statusFilter === 'all') {
-          setCounts(filteredRes.value.counts);
-        } else if (allCountsRes.status === 'fulfilled' && allCountsRes.value) {
-          setCounts(allCountsRes.value.counts);
-        } else {
-          setCounts(filteredRes.value.counts);
-        }
-      } else {
-        setFlags([]);
-        setLoadError(
-          filteredRes.reason?.response?.data?.message ||
-            'Unable to load flagged accounts queue from the backend API.'
-        );
-      }
+      const res = await abuseFlagService.getAbuseFlags(
+        statusFilter === 'all' ? undefined : statusFilter
+      );
+      setFlags(res.flags);
+      setCounts(res.counts);
     } catch (err: any) {
+      setFlags([]);
       setLoadError(
-        err?.response?.data?.message || 'Failed to retrieve flagged accounts.'
+        err?.response?.data?.message ||
+          'Unable to load flagged accounts queue from the backend API.'
       );
     } finally {
       setIsLoading(false);
@@ -125,14 +111,8 @@ export const FlaggedAccountsPage: React.FC = () => {
             : item
         );
       });
-      // Re-sync joined metadata & exact open counts from server
-      loadFlags();
-      setCounts((prev) => ({
-        open: Math.max(0, prev.open - (flag.status === 'open' ? 1 : 0)),
-        actioned: prev.actioned + (nextStatus === 'actioned' && flag.status !== 'actioned' ? 1 : 0),
-        dismissed:
-          prev.dismissed + (nextStatus === 'dismissed' && flag.status !== 'dismissed' ? 1 : 0),
-      }));
+      // Re-sync joined metadata & exact server counts cleanly (avoids race with optimistic updates)
+      await loadFlags();
     } catch (err: any) {
       showToast(
         'error',

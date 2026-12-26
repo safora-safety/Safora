@@ -72,6 +72,8 @@ Desktop.ini
 # Temporary / Bundling files
 .metro-health-check*
 *.jsbundle
+**/assets/index.android.bundle
+*.bundle.map
 *.tsbuildinfo
 .project
 .classpath

@@ -4,8 +4,13 @@ import { UserRepository } from "../repositories/userRepository";
 import { UserModel } from "../models/User";
 import { WatchdogService } from "../services/watchdogService";
 import { JourneyService } from "../services/journeyService";
+import { RefreshTokenService } from "../services/refreshTokenService";
+import { AccountDeletionService } from "../services/accountDeletionService";
+import { CloudinaryService } from "../services/cloudinaryService";
+import { MailService } from "../mail/mailService";
 import { disconnectUserSockets } from "../sockets/journeySocket";
 import { db } from "../config/database";
+import { AppError } from "../errors/AppError";
 
 function parsePositiveIntId(raw: unknown): number | null {
   if (typeof raw !== "string" && typeof raw !== "number") return null;
@@ -201,7 +206,24 @@ export async function updateUserStatus(
     }
 
     if (!isActive) {
+      await RefreshTokenService.revokeAllForUser(id);
       await cleanupUserActiveState(id);
+    }
+
+    // Non-blocking status change email notification
+    if (updated.email && !updated.email_bounced_at) {
+      const reason =
+        typeof req.body?.reason === "string" ? req.body.reason.trim() : undefined;
+      MailService.enqueue(
+        isActive ? "account-reactivated" : "account-suspended",
+        updated.email,
+        {
+          name: updated.name || "there",
+          changedAt: new Date().toISOString(),
+          ...(reason ? { reason } : {}),
+        },
+        2,
+      ).catch(() => {});
     }
 
     res.status(200).json({
@@ -262,44 +284,564 @@ export async function deleteMyAccount(
       return;
     }
 
-    const userId = req.user.id;
-    let activeJourneyIds: number[] = [];
-    try {
-      const activeRes = await db.query(
-        `SELECT id FROM journeys WHERE user_id = $1 AND status IN ('active', 'deviated');`,
-        [userId],
-      );
-      activeJourneyIds = activeRes.rows.map((r: any) => Number(r.id));
-    } catch (err) {
-      console.warn(
-        "[WARN] Failed to snapshot active journeys before delete:",
-        err,
-      );
-    }
+    const result = await AccountDeletionService.requestDeletion(req.user.id, {
+      password: req.body?.password,
+      confirmEmail: req.body?.confirmEmail,
+      reason: req.body?.reason,
+    });
 
-    const deleted = await UserRepository.deleteUser(userId);
-    if (!deleted) {
-      res
-        .status(404)
-        .json({ success: false, message: "User account not found" });
-      return;
-    }
-
-    for (const jId of activeJourneyIds) {
-      JourneyService.clearDeviationSnooze(jId);
-      WatchdogService.unregisterJourney(jId);
-    }
-    disconnectUserSockets(userId);
-
-    res.status(200).json({
+    res.status(202).json({
       success: true,
-      message: "Your account and personal data have been permanently deleted.",
+      status: result.status,
+      scheduledFor: result.scheduledFor,
+      graceDays: result.graceDays,
+      message:
+        "Your account deletion request has been submitted for admin review with a 7-day grace window. You can cancel anytime before it is finalized.",
     });
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+      });
+      return;
+    }
     console.error("[UserController.deleteMyAccount]:", err);
     res.status(500).json({
       success: false,
-      message: "An error occurred while deleting your account",
+      message: "An error occurred while scheduling your account deletion",
     });
+  }
+}
+
+export async function cancelMyDeletionRequest(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    if (!req.user?.id) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const result = await AccountDeletionService.cancelDeletionRequest(
+      req.user.id,
+    );
+
+    res.status(200).json({
+      success: true,
+      status: result.status,
+      message: "Your account deletion request has been cancelled.",
+    });
+  } catch (err: unknown) {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+      });
+      return;
+    }
+    console.error("[UserController.cancelMyDeletionRequest]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to cancel account deletion request",
+    });
+  }
+}
+
+export async function listDeletionRequests(
+  _req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    const requests = await AccountDeletionService.listDeletionRequests();
+    res.status(200).json({
+      success: true,
+      requests,
+    });
+  } catch (err: unknown) {
+    console.error("[UserController.listDeletionRequests]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to load account deletion requests",
+    });
+  }
+}
+
+export async function approveDeletionRequest(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    const rawId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const targetId = parsePositiveIntId(rawId);
+    if (!targetId) {
+      res.status(400).json({ success: false, message: "Invalid user ID" });
+      return;
+    }
+
+    const targetRes = await db.query(
+      `SELECT id, deletion_status, deletion_requested_at, deletion_scheduled_for
+       FROM users
+       WHERE id = $1
+       LIMIT 1;`,
+      [targetId],
+    );
+    const target = targetRes.rows[0];
+    if (!target) {
+      res.status(404).json({ success: false, message: "User not found" });
+      return;
+    }
+    if (target.deletion_status !== "pending_review") {
+      res.status(409).json({
+        success: false,
+        message: "This user does not have a pending account deletion request.",
+      });
+      return;
+    }
+
+    const outcome = await AccountDeletionService.deleteAccount(targetId, {
+      adminApproved: true,
+    });
+
+    await db
+      .query(
+        `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)
+         VALUES ($1, 'account_deletion_approved', 'user', $2, $3::jsonb);`,
+        [
+          req.user?.id ?? null,
+          targetId,
+          JSON.stringify({
+            subjectDeleted: true,
+            graceDays: AccountDeletionService.GRACE_DAYS,
+            requestedAt: target.deletion_requested_at || null,
+            scheduledFor: target.deletion_scheduled_for || null,
+          }),
+        ],
+      )
+      .catch((auditErr: unknown) => {
+        console.warn("[Audit] Failed to log account_deletion_approved:", auditErr);
+      });
+
+    res.status(200).json({
+      success: true,
+      message: "Account deletion approved and permanently completed.",
+      audioDeleted: outcome.audioDeleted,
+      audioFailed: outcome.audioFailed,
+      avatarDeleted: outcome.avatarDeleted,
+    });
+  } catch (err: unknown) {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+      });
+      return;
+    }
+    console.error("[UserController.approveDeletionRequest]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to approve account deletion request",
+    });
+  }
+}
+
+export async function rejectDeletionRequest(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    const rawId = Array.isArray(req.params.id)
+      ? req.params.id[0]
+      : req.params.id;
+    const targetId = parsePositiveIntId(rawId);
+    if (!targetId) {
+      res.status(400).json({ success: false, message: "Invalid user ID" });
+      return;
+    }
+
+    const targetRes = await db.query(
+      `SELECT id, deletion_status
+       FROM users
+       WHERE id = $1
+       LIMIT 1;`,
+      [targetId],
+    );
+    const target = targetRes.rows[0];
+    if (!target) {
+      res.status(404).json({ success: false, message: "User not found" });
+      return;
+    }
+    if (target.deletion_status !== "pending_review") {
+      res.status(409).json({
+        success: false,
+        message: "This user does not have a pending account deletion request.",
+      });
+      return;
+    }
+
+    const note =
+      typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : undefined;
+
+    await AccountDeletionService.cancelDeletionRequest(targetId, {
+      rejectedByAdmin: true,
+      note,
+    });
+
+    await db
+      .query(
+        `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)
+         VALUES ($1, 'account_deletion_rejected', 'user', $2, $3::jsonb);`,
+        [
+          req.user?.id ?? null,
+          targetId,
+          JSON.stringify({ note: note || null }),
+        ],
+      )
+      .catch((auditErr: unknown) => {
+        console.warn("[Audit] Failed to log account_deletion_rejected:", auditErr);
+      });
+
+    res.status(200).json({
+      success: true,
+      status: "cancelled",
+      message: "Account deletion request rejected and account restored.",
+    });
+  } catch (err: unknown) {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+      });
+      return;
+    }
+    console.error("[UserController.rejectDeletionRequest]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to reject account deletion request",
+    });
+  }
+}
+
+export async function uploadMyAvatar(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    if (!req.user?.id) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+    const file = (req as any).file as
+      | { buffer?: Buffer; mimetype?: string }
+      | undefined;
+    if (!file?.buffer) {
+      res.status(400).json({
+        success: false,
+        message: "Please attach an image file in the 'avatar' field.",
+      });
+      return;
+    }
+
+    const current = await UserRepository.findById(req.user.id);
+    if (!current) {
+      res.status(404).json({ success: false, message: "User not found" });
+      return;
+    }
+    const oldPublicId = current.avatar_public_id
+      ? String(current.avatar_public_id)
+      : null;
+
+    const { url, publicId } = await CloudinaryService.uploadAvatar(
+      file.buffer,
+      req.user.id,
+      file.mimetype,
+    );
+
+    const updated = await UserRepository.updateUser(req.user.id, {
+      avatar_url: url,
+      avatar_public_id: publicId,
+    });
+    if (!updated) {
+      await CloudinaryService.deleteAvatar(publicId).catch(() => {});
+      res.status(404).json({ success: false, message: "User not found" });
+      return;
+    }
+
+    if (oldPublicId && oldPublicId !== publicId) {
+      CloudinaryService.deleteAvatar(oldPublicId).catch(() => {});
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Profile photo updated successfully",
+      avatarUrl: url,
+      user: UserModel.fromRow(updated),
+    });
+  } catch (err: unknown) {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+      });
+      return;
+    }
+    console.error("[UserController.uploadMyAvatar]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to upload profile photo",
+    });
+  }
+}
+
+export async function deleteMyAvatar(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    if (!req.user?.id) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const current = await UserRepository.findById(req.user.id);
+    if (!current) {
+      res.status(404).json({ success: false, message: "User not found" });
+      return;
+    }
+    const oldPublicId = current.avatar_public_id
+      ? String(current.avatar_public_id)
+      : null;
+
+    const updated = await UserRepository.updateUser(req.user.id, {
+      avatar_url: null,
+      avatar_public_id: null,
+    });
+    if (!updated) {
+      res.status(404).json({ success: false, message: "User not found" });
+      return;
+    }
+
+    if (oldPublicId) {
+      CloudinaryService.deleteAvatar(oldPublicId).catch(() => {});
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Profile photo removed successfully",
+      user: UserModel.fromRow(updated),
+    });
+  } catch (err: unknown) {
+    console.error("[UserController.deleteMyAvatar]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to remove profile photo",
+    });
+  }
+}
+
+/**
+ * D8 (Anti-Coercion): Shows who can currently see the user —
+ * active/deviated journeys, accepted guardians, and pending invites.
+ */
+export async function getMyVisibility(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    if (!req.user?.id) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+    const userId = req.user.id;
+
+    const [journeysRes, guardiansRes, pendingRes, checkinsRes, sosRes] =
+      await Promise.all([
+        db.query(
+          `SELECT id, type, status, started_at, expected_arrival_at, trusted_contact_ids
+           FROM journeys
+           WHERE user_id = $1 AND status IN ('active', 'deviated')
+           ORDER BY started_at DESC;`,
+          [userId],
+        ),
+        db.query(
+          `SELECT id, name, phone, email, relationship, priority_tier, accepted_at
+           FROM trusted_contacts
+           WHERE user_id = $1 AND status = 'accepted'
+           ORDER BY priority_tier ASC, accepted_at DESC NULLS LAST;`,
+          [userId],
+        ),
+        db.query(
+          `SELECT tc.id, tc.name, tc.phone, tc.email, tc.relationship, tc.priority_tier, tc.created_at,
+                  MAX(gi.expires_at) AS invite_expires_at
+           FROM trusted_contacts tc
+           LEFT JOIN guardian_invites gi
+             ON gi.contact_id = tc.id AND gi.used_at IS NULL
+           WHERE tc.user_id = $1 AND tc.status = 'pending'
+           GROUP BY tc.id
+           ORDER BY tc.created_at DESC;`,
+          [userId],
+        ),
+        db.query(
+          `SELECT id, due_at, status
+           FROM checkins
+           WHERE user_id = $1 AND status = 'active'
+           ORDER BY due_at ASC;`,
+          [userId],
+        ),
+        db.query(
+          `SELECT id, status, created_at
+           FROM sos_alerts
+           WHERE user_id = $1
+             AND status <> 'resolved'
+             AND COALESCE(is_test, FALSE) = FALSE
+           ORDER BY created_at DESC;`,
+          [userId],
+        ),
+      ]);
+
+    res.status(200).json({
+      success: true,
+      visibility: {
+        activeJourneys: journeysRes.rows.map((r: any) => ({
+          id: Number(r.id),
+          type: r.type || "safe_walk",
+          status: r.status,
+          startedAt:
+            r.started_at instanceof Date
+              ? r.started_at.toISOString()
+              : String(r.started_at),
+          expectedArrivalAt: r.expected_arrival_at
+            ? new Date(r.expected_arrival_at).toISOString()
+            : null,
+          trustedContactIds: Array.isArray(r.trusted_contact_ids)
+            ? r.trusted_contact_ids.map((id: any) => Number(id))
+            : [],
+        })),
+        guardiansWhoCanSeeYou: guardiansRes.rows.map((r: any) => ({
+          id: Number(r.id),
+          name: r.name,
+          phone: r.phone,
+          email: r.email || null,
+          relationship: r.relationship || null,
+          priorityTier: (Number(r.priority_tier) || 1) as 1 | 2 | 3,
+          acceptedAt: r.accepted_at
+            ? new Date(r.accepted_at).toISOString()
+            : null,
+        })),
+        pendingInvites: pendingRes.rows.map((r: any) => ({
+          id: Number(r.id),
+          name: r.name,
+          phone: r.phone,
+          email: r.email || null,
+          relationship: r.relationship || null,
+          priorityTier: (Number(r.priority_tier) || 1) as 1 | 2 | 3,
+          inviteExpiresAt: r.invite_expires_at
+            ? new Date(r.invite_expires_at).toISOString()
+            : null,
+          createdAt:
+            r.created_at instanceof Date
+              ? r.created_at.toISOString()
+              : String(r.created_at),
+        })),
+        activeCheckins: checkinsRes.rows.map((r: any) => ({
+          id: Number(r.id),
+          dueAt:
+            r.due_at instanceof Date
+              ? r.due_at.toISOString()
+              : String(r.due_at),
+          status: r.status,
+        })),
+        activeSosAlerts: sosRes.rows.map((r: any) => ({
+          id: Number(r.id),
+          status: r.status,
+          createdAt:
+            r.created_at instanceof Date
+              ? r.created_at.toISOString()
+              : String(r.created_at),
+        })),
+      },
+    });
+  } catch (err: unknown) {
+    console.error("[UserController.getMyVisibility]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to load visibility summary",
+    });
+  }
+}
+
+/**
+ * D10 (Anti-Coercion): Transactionally stops all sharing in one safe action:
+ * completes active journeys, invalidates pending guardian invites, revokes all
+ * trusted_contacts where user is ward, and unregisters journeys from watchdog.
+ */
+export async function safeExit(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  if (!req.user?.id) {
+    res.status(401).json({ success: false, message: "Unauthorized" });
+    return;
+  }
+  const userId = Number(req.user.id);
+  const client = await db.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const journeysRes = await client.query(
+      `UPDATE journeys
+       SET status = 'completed', ended_at = CURRENT_TIMESTAMP
+       WHERE user_id = $1 AND status IN ('active', 'deviated')
+       RETURNING id;`,
+      [userId],
+    );
+    const completedJourneyIds = journeysRes.rows.map((r: any) => Number(r.id));
+
+    const invitesRes = await client.query(
+      `UPDATE guardian_invites gi
+       SET used_at = CURRENT_TIMESTAMP
+       FROM trusted_contacts tc
+       WHERE gi.contact_id = tc.id
+         AND tc.user_id = $1
+         AND gi.used_at IS NULL
+       RETURNING gi.id;`,
+      [userId],
+    );
+
+    const contactsRes = await client.query(
+      `UPDATE trusted_contacts
+       SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP
+       WHERE user_id = $1 AND status IN ('accepted', 'pending')
+       RETURNING id;`,
+      [userId],
+    );
+
+    await client.query("COMMIT");
+
+    for (const journeyId of completedJourneyIds) {
+      JourneyService.clearDeviationSnooze(journeyId);
+      WatchdogService.unregisterJourney(journeyId);
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Safe exit completed. All active tracking and guardian access revoked.",
+      completedJourneys: completedJourneyIds.length,
+      revokedContacts: contactsRes.rowCount ?? contactsRes.rows.length,
+      invalidatedInvites: invitesRes.rowCount ?? invitesRes.rows.length,
+    });
+  } catch (err: unknown) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[UserController.safeExit]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to complete safe exit",
+    });
+  } finally {
+    client.release();
   }
 }

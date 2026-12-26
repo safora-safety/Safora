@@ -72,6 +72,25 @@ class SafeWalkService : Service(), LocationListener {
         private const val KEY_DEST_LNG = "dest_lng_bits"
         private const val KEY_DEST_NAME = "dest_name"
         private const val KEY_TOTAL_DISTANCE = "total_distance_bits"
+        private const val KEY_AUTH_TOKEN = "auth_token"
+
+        internal fun clearLegacyPlaintextToken(context: Context) {
+            try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_AUTH_TOKEN)
+                    .commit()
+            } catch (_: Exception) {}
+        }
+
+        internal fun persistAuthToken(context: Context, token: String) {
+            clearLegacyPlaintextToken(context)
+            SecureTokenStore.saveTokenOnly(context, token)
+        }
+
+        internal fun readPersistedAuthToken(context: Context): String {
+            return SecureTokenStore.getToken(context)
+        }
 
         private const val DEFAULT_API_BASE_URL = "https://safora-backend.onrender.com/api"
         private const val MAX_AUDIO_FILE_AGE_MS = 24L * 60L * 60L * 1000L
@@ -206,12 +225,15 @@ class SafeWalkService : Service(), LocationListener {
     fun setAuthToken(newToken: String) {
         authToken = newToken
         latestAuthToken = newToken
+        persistAuthToken(this, newToken)
     }
 
     private fun clearAuthTokenIfMatches(failedToken: String) {
         if (failedToken.isNotEmpty() && (authToken == failedToken || latestAuthToken == failedToken)) {
             if (authToken == failedToken) authToken = ""
             if (latestAuthToken == failedToken) latestAuthToken = ""
+            clearLegacyPlaintextToken(this)
+            SecureTokenStore.clearTokenIfMatches(this, failedToken)
         }
     }
 
@@ -244,7 +266,14 @@ class SafeWalkService : Service(), LocationListener {
 
     private fun clearSafeWalkState() {
         try {
-            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existingToken = prefs.getString(KEY_AUTH_TOKEN, "") ?: ""
+            val editor = prefs.edit().clear()
+            // Preserve persisted token while user stays logged in; logout clears it explicitly via updateAuthToken("")
+            if (existingToken.isNotEmpty()) {
+                editor.putString(KEY_AUTH_TOKEN, existingToken)
+            }
+            editor.commit()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to clear SafeWalk state: ${e.message}")
         }
@@ -826,6 +855,12 @@ class SafeWalkService : Service(), LocationListener {
         if (latestAuthToken.isNotEmpty()) {
             authToken = latestAuthToken
             return authToken
+        }
+
+        readPersistedAuthToken(this).takeIf { it.isNotEmpty() }?.let { token ->
+            authToken = token
+            latestAuthToken = token
+            return token
         }
 
         // AsyncStorage v3 Room DB ("AsyncStorage" / "Storage")
@@ -1871,7 +1906,8 @@ class SafeWalkService : Service(), LocationListener {
         }
 
         if (!isRecordingAudio) {
-            clearAuthTokenIfMatches(tokenAtStop)
+            // Only clear in-memory token on stopping Safe Walk; keep Keystore token for Guard Mode / Widget / Tile
+            if (authToken == tokenAtStop) authToken = ""
         }
 
         try {

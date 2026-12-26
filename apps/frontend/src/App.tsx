@@ -42,6 +42,9 @@ const FlaggedAccountsPage = React.lazy(() =>
 const SettingsPage = React.lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
+const SafetyOpsPage = React.lazy(() =>
+  import('./pages/SafetyOpsPage').then((m) => ({ default: m.SafetyOpsPage }))
+);
 
 // High-visibility Error Boundary
 interface ErrorBoundaryState {
@@ -233,6 +236,14 @@ const AppRoutes: React.FC = () => {
           element={
             <AdminOnlyRoute>
               <LogsPage />
+            </AdminOnlyRoute>
+          }
+        />
+        <Route
+          path="safety-ops"
+          element={
+            <AdminOnlyRoute>
+              <SafetyOpsPage />
             </AdminOnlyRoute>
           }
         />

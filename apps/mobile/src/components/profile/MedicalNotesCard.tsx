@@ -6,12 +6,16 @@ import { Feather } from '../common/Icon';
 interface MedicalNotesCardProps {
   bloodGroup?: string | null;
   emergencyNotes?: string | null;
+  isEncrypted?: boolean;
+  allergies?: string | null;
   onPressUpdate: () => void;
 }
 
 export const MedicalNotesCard: React.FC<MedicalNotesCardProps> = ({
   bloodGroup,
   emergencyNotes,
+  isEncrypted = false,
+  allergies,
   onPressUpdate,
 }) => {
   const { colors } = useTheme();
@@ -31,7 +35,23 @@ export const MedicalNotesCard: React.FC<MedicalNotesCardProps> = ({
       <View style={styles.medicalHeader}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Feather name="activity" size={15} color="#EF4444" />
-          <Text style={styles.medicalTitle}>Emergency Medical Info</Text>
+          <Text style={styles.medicalTitle}>Emergency Medical Card</Text>
+          {isEncrypted && (
+            <View
+              style={{
+                backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                paddingHorizontal: 6,
+                paddingVertical: 2,
+                borderRadius: 6,
+              }}
+            >
+              <Text
+                style={{ color: '#10B981', fontSize: 9, fontWeight: '800' }}
+              >
+                ENCRYPTED
+              </Text>
+            </View>
+          )}
         </View>
         <Text style={[styles.medicalActionText, { color: colors.primary }]}>
           Update ›
@@ -47,8 +67,10 @@ export const MedicalNotesCard: React.FC<MedicalNotesCardProps> = ({
           style={[styles.medicalNotes, { color: colors.textSecondary }]}
           numberOfLines={2}
         >
-          {emergencyNotes ||
-            'Tap to add allergy or critical medical notes for first responders'}
+          {allergies
+            ? `Allergies: ${allergies}${emergencyNotes ? ` · ${emergencyNotes}` : ''}`
+            : emergencyNotes ||
+              'Tap to add encrypted allergies, conditions & responder notes'}
         </Text>
       </View>
     </TouchableOpacity>

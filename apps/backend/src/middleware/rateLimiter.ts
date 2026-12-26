@@ -285,3 +285,182 @@ export const geoSearchRateLimiter = createRateLimiter({
   keyGenerator: userOrIpKeyGenerator,
   message: "Too many location search requests. Please try again shortly.",
 });
+
+// V2 Phase 1: E-mail verification, password reset, refresh & account deletion limiters
+export const verifyEmailRequestRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000, // 5 per hour per user
+  max: 5,
+  keyGenerator: userOrIpKeyGenerator,
+  message:
+    "Too many verification email requests. Please wait before requesting another code.",
+});
+
+export const verifyEmailConfirmRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many verification attempts. Please try again later.",
+});
+
+export const forgotPasswordEmailRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000, // 3 per hour per email
+  max: 3,
+  keyGenerator: loginEmailKeyGenerator,
+  message:
+    "Too many password reset requests for this email. Please try again later.",
+});
+
+export const forgotPasswordIpRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000, // 10 per hour per IP
+  max: 10,
+  keyGenerator: loginIpKeyGenerator,
+  message:
+    "Too many password reset requests from this network. Please try again later.",
+});
+
+export const resetPasswordRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: loginIpKeyGenerator,
+  message: "Too many password reset attempts. Please try again later.",
+});
+
+export const refreshTokenRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  keyGenerator: loginIpKeyGenerator,
+  message: "Too many token refresh requests. Please try again later.",
+});
+
+export const deleteAccountRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many account deletion attempts. Please wait before retrying.",
+});
+
+export const logoutRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  keyGenerator: loginIpKeyGenerator,
+  message: "Too many logout requests. Please try again later.",
+});
+
+// V2 Phase 2: Guardian invitation limits (ACC-5)
+export const guardianInviteDailyRateLimiter = createRateLimiter({
+  windowMs: 24 * 60 * 60 * 1000,
+  max: 10,
+  keyGenerator: userOrIpKeyGenerator,
+  message:
+    "Daily guardian invitation limit reached (10 per day). Please try again tomorrow.",
+});
+
+export const guardianResendRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  keyGenerator: userOrIpKeyGenerator,
+  message:
+    "Too many invitation resend attempts. Please wait before trying again.",
+});
+
+// V2 Phase 3: Escalation ladder, check-ins, battery warnings & scheduled walks limiters
+export const sosAckRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many acknowledgement requests. Please wait a moment.",
+});
+
+export const smsStatusRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many SMS delivery status reports. Please wait a moment.",
+});
+
+export const deliveriesReadRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many delivery status requests. Please wait a moment.",
+});
+
+export const journeyExtendRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many journey extension requests. Please wait.",
+});
+
+export const batteryWarningRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many battery warning updates. Please wait.",
+});
+
+export const journeyStatusReadRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many journey status requests. Please wait.",
+});
+
+export const checkinWriteRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many check-in requests. Please wait before trying again.",
+});
+
+export const scheduledWalkRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many scheduled walk changes. Please wait before trying again.",
+});
+
+// V2 Phase 7: Chat rate limiters (CHT-1..3: 20 messages/min/user per spec)
+export const chatMessageRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many messages sent. Please wait a moment before sending again.",
+});
+
+export const chatMediaRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Daily/hourly chat media upload limit reached.",
+});
+
+export const citizenDrillRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyGenerator: userOrIpKeyGenerator,
+  message:
+    "Too many SOS drills triggered. Please wait 15 minutes before testing again.",
+});
+
+// V2 Phase 4: Routing API rate limiter (MAP-4: 20/min per user)
+export const routeRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many route requests. Please wait a moment.",
+});
+
+export const spatialReadRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many spatial safety queries. Please wait a moment.",
+});
+
+export const adminOpsWriteRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many administrative update requests. Please slow down.",
+});

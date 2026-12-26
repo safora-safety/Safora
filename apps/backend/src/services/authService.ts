@@ -7,12 +7,42 @@ import { UserRepository } from "../repositories/userRepository";
 import { UserModel } from "../models/User";
 import { disconnectUserSockets } from "../sockets/journeySocket";
 import { db } from "../config/database";
+import { RefreshTokenService } from "./refreshTokenService";
+import { OtpService } from "./otpService";
+import { MailService } from "../mail/mailService";
 
 const JWT_SECRET: string = process.env.JWT_SECRET || "";
 if (!JWT_SECRET) {
   throw new Error("FATAL: JWT_SECRET environment variable is missing.");
 }
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "7d";
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "15m";
+
+function signAccessToken(payload: {
+  id: number;
+  email: string;
+  role: string;
+  tokenVersion: number;
+  passwordChangedAt?: Date | string | null;
+}): string {
+  const claims: Record<string, unknown> = {
+    id: payload.id,
+    email: payload.email,
+    role: payload.role,
+    tv: payload.tokenVersion,
+  };
+  if (payload.passwordChangedAt) {
+    const changedAtMs = new Date(payload.passwordChangedAt).getTime();
+    if (!Number.isNaN(changedAtMs)) {
+      claims.iat = Math.max(
+        Math.floor(Date.now() / 1000),
+        Math.ceil(changedAtMs / 1000),
+      );
+    }
+  }
+  return jwt.sign(claims, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN as any });
+}
+
+const VERIFY_EMAIL_COOLDOWN_MS = 60 * 1000;
 
 const GOOGLE_CLIENT_IDS = (
   process.env.GOOGLE_CLIENT_IDS ||
@@ -29,7 +59,8 @@ const googleClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 export class AuthService {
   static async loginWithGoogle(
     idToken: string,
-  ): Promise<{ user: User; token: string }> {
+    userAgent?: string | null,
+  ): Promise<{ user: User; token: string; refreshToken: string }> {
     if (!idToken || !idToken.trim()) {
       throw new AppError("Google ID token is required", 400);
     }
@@ -140,6 +171,7 @@ export class AuthService {
         auth_provider?: string;
         password?: string | null;
         password_changed_at?: "CURRENT_TIMESTAMP";
+        email_verified_at?: "CURRENT_TIMESTAMP";
       } = {};
       const isLinkingLocalAccount =
         !row.google_id &&
@@ -149,6 +181,9 @@ export class AuthService {
       if (!row.avatar_url && avatarUrl) updates.avatar_url = avatarUrl;
       if (!row.auth_provider || row.auth_provider === "local") {
         updates.auth_provider = "google";
+      }
+      if (!row.email_verified_at) {
+        updates.email_verified_at = "CURRENT_TIMESTAMP";
       }
       // Mitigate pre-account takeover: invalidate any pre-registered local password upon verified Google link
       if (isLinkingLocalAccount) {
@@ -161,7 +196,11 @@ export class AuthService {
         if (updatedRow) row = updatedRow;
       }
       if (isLinkingLocalAccount) {
+        await UserRepository.incrementTokenVersion(row.id);
+        await RefreshTokenService.revokeAllForUser(row.id);
         disconnectUserSockets(row.id);
+        const refreshed = await UserRepository.findById(row.id);
+        if (refreshed) row = refreshed;
       }
     } else {
       // Create new user via Google Sign-In (Option B: direct login, phone optional)
@@ -174,22 +213,32 @@ export class AuthService {
     }
 
     const user = UserModel.fromRow(row);
+    const tokenVersion = Number(row.token_version ?? 0);
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role },
-      JWT_SECRET,
-      { expiresIn: JWT_EXPIRES_IN as any },
-    );
+    const token = signAccessToken({
+      id: Number(user.id),
+      email: user.email,
+      role: user.role || "user",
+      tokenVersion,
+      passwordChangedAt: row.password_changed_at,
+    });
+    const issuedRefresh = await RefreshTokenService.issueToken({
+      userId: Number(user.id),
+      userAgent,
+    });
 
-    return { user, token };
+    return { user, token, refreshToken: issuedRefresh.refreshToken };
   }
 
-  static async register(userData: {
-    name: string;
-    email: string;
-    phone?: string;
-    password: string;
-  }): Promise<{ user: User; token: string }> {
+  static async register(
+    userData: {
+      name: string;
+      email: string;
+      phone?: string;
+      password: string;
+    },
+    userAgent?: string | null,
+  ): Promise<{ user: User; token: string; refreshToken: string }> {
     const email = userData.email.toLowerCase().trim();
 
     const existing = await UserRepository.findByEmail(email);
@@ -216,20 +265,48 @@ export class AuthService {
     }
 
     const user = UserModel.fromRow(row);
+    const tokenVersion = Number(row.token_version ?? 0);
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role },
-      JWT_SECRET,
-      { expiresIn: JWT_EXPIRES_IN as any },
-    );
+    const token = signAccessToken({
+      id: Number(user.id),
+      email: user.email,
+      role: user.role || "user",
+      tokenVersion,
+      passwordChangedAt: row.password_changed_at,
+    });
+    const issuedRefresh = await RefreshTokenService.issueToken({
+      userId: Number(user.id),
+      userAgent,
+    });
 
-    return { user, token };
+    // Best-effort welcome verification email (never fail registration if mail hiccups)
+    try {
+      const { code } = await OtpService.issueCode({
+        userId: Number(user.id),
+        email: user.email,
+        purpose: "verify_email",
+      });
+      await MailService.enqueue(
+        "verify-email",
+        user.email,
+        { name: user.name, code, isWelcome: true },
+        1,
+      );
+    } catch (mailErr) {
+      console.warn(
+        "[Auth] Failed to enqueue welcome verification email:",
+        mailErr instanceof Error ? mailErr.message : String(mailErr),
+      );
+    }
+
+    return { user, token, refreshToken: issuedRefresh.refreshToken };
   }
 
   static async login(
     emailInput: string,
     passwordInput: string,
-  ): Promise<{ user: User; token: string }> {
+    userAgent?: string | null,
+  ): Promise<{ user: User; token: string; refreshToken: string }> {
     const email = emailInput.toLowerCase().trim();
 
     const row = await UserRepository.findByEmail(email);
@@ -247,14 +324,64 @@ export class AuthService {
     }
 
     const user = UserModel.fromRow(row);
+    const tokenVersion = Number(row.token_version ?? 0);
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role },
-      JWT_SECRET,
-      { expiresIn: JWT_EXPIRES_IN as any },
-    );
+    const token = signAccessToken({
+      id: Number(user.id),
+      email: user.email,
+      role: user.role || "user",
+      tokenVersion,
+      passwordChangedAt: row.password_changed_at,
+    });
+    const issuedRefresh = await RefreshTokenService.issueToken({
+      userId: Number(user.id),
+      userAgent,
+    });
 
-    return { user, token };
+    return { user, token, refreshToken: issuedRefresh.refreshToken };
+  }
+
+  static async refreshSession(
+    refreshToken: string,
+    userAgent?: string | null,
+  ): Promise<{ token: string; refreshToken: string; user: User }> {
+    const result = await RefreshTokenService.rotateToken({
+      refreshToken,
+      userAgent,
+    });
+    if (!result.ok) {
+      const err = new AppError(result.message, 401);
+      (err as any).code = result.code;
+      throw err;
+    }
+
+    const row = await UserRepository.findById(result.userId);
+    if (!row || row.is_active === false) {
+      await RefreshTokenService.revokeAllForUser(result.userId);
+      throw new AppError("User account is inactive or suspended", 401);
+    }
+
+    const user = UserModel.fromRow(row);
+    const token = signAccessToken({
+      id: Number(user.id),
+      email: user.email,
+      role: user.role || "user",
+      tokenVersion: Number(row.token_version ?? 0),
+    });
+
+    return { token, refreshToken: result.refreshToken, user };
+  }
+
+  static async logout(refreshToken?: string): Promise<void> {
+    if (refreshToken) {
+      await RefreshTokenService.revokeFamilyByToken(refreshToken);
+    }
+  }
+
+  static async logoutAll(userId: string | number): Promise<void> {
+    await UserRepository.incrementTokenVersion(userId);
+    await RefreshTokenService.revokeAllForUser(userId);
+    disconnectUserSockets(userId);
   }
 
   static async getUserProfile(userId: string | number): Promise<User> {
@@ -276,6 +403,11 @@ export class AuthService {
       age?: number | null;
       age_notice_ack?: boolean | null;
       ageNoticeAck?: boolean | null;
+      ageConfirmed18Plus?: boolean | null;
+      age_confirmed_18_plus?: boolean | null;
+      ageConfirmedAt?: string | null;
+      age_confirmed_at?: string | null;
+      consents?: Record<string, boolean>;
       terms_accepted_at?: string | null;
       termsAcceptedAt?: string | null;
     },
@@ -283,7 +415,14 @@ export class AuthService {
     const normalizedEmail = data.email
       ? data.email.toLowerCase().trim()
       : undefined;
+    let emailChanged = false;
+    let previousEmail: string | null = null;
     if (normalizedEmail) {
+      const current = await UserRepository.findById(userId);
+      if (current && current.email.toLowerCase().trim() !== normalizedEmail) {
+        emailChanged = true;
+        previousEmail = current.email.toLowerCase().trim();
+      }
       const existing = await UserRepository.findByEmail(normalizedEmail);
       if (existing && String(existing.id) !== String(userId)) {
         throw new AppError(
@@ -292,6 +431,13 @@ export class AuthService {
         );
       }
     }
+
+    const nextAge18 =
+      data.ageConfirmed18Plus !== undefined
+        ? data.ageConfirmed18Plus
+        : data.age_confirmed_18_plus;
+    const hasTermsFlag =
+      data.termsAcceptedAt !== undefined || data.terms_accepted_at !== undefined;
 
     const payload: Parameters<typeof UserRepository.updateUser>[1] = {
       name: data.name,
@@ -304,10 +450,19 @@ export class AuthService {
         data.ageNoticeAck !== undefined
           ? data.ageNoticeAck
           : data.age_notice_ack,
-      terms_accepted_at:
-        data.termsAcceptedAt !== undefined
-          ? data.termsAcceptedAt
-          : data.terms_accepted_at,
+      age_confirmed_18_plus: nextAge18,
+      // Always stamp confirmation timestamps server-side (never trust client-supplied dates)
+      age_confirmed_at:
+        nextAge18 === true
+          ? "CURRENT_TIMESTAMP"
+          : nextAge18 === false
+            ? null
+            : undefined,
+      consents: data.consents,
+      terms_accepted_at: hasTermsFlag ? "CURRENT_TIMESTAMP" : undefined,
+      ...(emailChanged
+        ? { email_verified_at: null, email_bounced_at: null }
+        : {}),
     };
 
     let updatedRow;
@@ -326,6 +481,23 @@ export class AuthService {
       throw new AppError("User not found", 404);
     }
 
+    if (emailChanged) {
+      try {
+        await db.query(
+          `UPDATE otp_codes
+           SET used_at = NOW()
+           WHERE used_at IS NULL
+             AND (user_id = $1 OR ($2::text IS NOT NULL AND email = $2));`,
+          [userId, previousEmail],
+        );
+      } catch (otpErr) {
+        console.warn(
+          "[Auth] Failed to invalidate stale OTPs after email change:",
+          otpErr instanceof Error ? otpErr.message : String(otpErr),
+        );
+      }
+    }
+
     return UserModel.fromRow(updatedRow);
   }
 
@@ -333,7 +505,8 @@ export class AuthService {
     userId: string | number,
     oldPassword: string,
     newPassword: string,
-  ): Promise<{ token: string }> {
+    options: { userAgent?: string | null; deviceHint?: string | null } = {},
+  ): Promise<{ token: string; refreshToken: string }> {
     if (!newPassword || newPassword.length < 8) {
       throw new AppError(
         "New password must be at least 8 characters long",
@@ -342,7 +515,7 @@ export class AuthService {
     }
 
     const userRow = await db.query(
-      "SELECT id, email, role, password FROM users WHERE id = $1 LIMIT 1;",
+      "SELECT id, name, email, role, password FROM users WHERE id = $1 LIMIT 1;",
       [userId],
     );
     if (userRow.rows.length === 0 || !userRow.rows[0].password) {
@@ -358,29 +531,259 @@ export class AuthService {
     const newHashed = await bcrypt.hash(newPassword, salt);
 
     const updatedRes = await db.query(
-      "UPDATE users SET password = $1, password_changed_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING id, email, role, password_changed_at;",
+      `UPDATE users
+       SET password = $1,
+           password_changed_at = CURRENT_TIMESTAMP,
+           token_version = token_version + 1
+       WHERE id = $2
+       RETURNING id, name, email, role, token_version, password_changed_at;`,
       [newHashed, userId],
     );
     const updatedUser = updatedRes.rows[0] || userRow.rows[0];
-    const changedAtMs = updatedUser.password_changed_at
-      ? new Date(updatedUser.password_changed_at).getTime()
-      : Date.now();
-    // Ensure fresh token's iat is strictly >= password_changed_at (in seconds)
-    const freshIat = Math.ceil(changedAtMs / 1000);
+    const tokenVersion = Number(updatedUser.token_version ?? 0);
 
+    await RefreshTokenService.revokeAllForUser(userId);
     disconnectUserSockets(userId);
 
-    const token = jwt.sign(
-      {
-        id: updatedUser.id,
-        email: updatedUser.email,
-        role: updatedUser.role,
-        iat: freshIat,
-      },
-      JWT_SECRET,
-      { expiresIn: JWT_EXPIRES_IN as any },
+    const token = signAccessToken({
+      id: Number(updatedUser.id),
+      email: updatedUser.email,
+      role: updatedUser.role || "user",
+      tokenVersion,
+      passwordChangedAt: updatedUser.password_changed_at,
+    });
+    const issuedRefresh = await RefreshTokenService.issueToken({
+      userId: Number(updatedUser.id),
+      userAgent: options.userAgent,
+    });
+
+    try {
+      await MailService.enqueue(
+        "password-changed",
+        updatedUser.email,
+        {
+          name: updatedUser.name || "there",
+          changedAt: new Date().toISOString(),
+          deviceHint: options.deviceHint || options.userAgent || "Unknown device",
+        },
+        2,
+      );
+    } catch (mailErr) {
+      console.warn(
+        "[Auth] Failed to enqueue password-changed notice:",
+        mailErr instanceof Error ? mailErr.message : String(mailErr),
+      );
+    }
+
+    return { token, refreshToken: issuedRefresh.refreshToken };
+  }
+
+  static async requestEmailVerification(
+    userId: number,
+  ): Promise<{ alreadyVerified: boolean; cooldownSeconds?: number }> {
+    const user = await UserRepository.findById(userId);
+    if (!user) {
+      throw new AppError("User not found", 404);
+    }
+    if (user.email_verified_at) {
+      return { alreadyVerified: true };
+    }
+
+    const recentRes = await db.query(
+      `SELECT created_at
+       FROM otp_codes
+       WHERE user_id = $1
+         AND purpose = 'verify_email'
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1;`,
+      [userId],
+    );
+    const lastCreatedAt = recentRes.rows[0]?.created_at;
+    if (lastCreatedAt) {
+      const elapsedMs = Date.now() - new Date(lastCreatedAt).getTime();
+      if (elapsedMs >= 0 && elapsedMs < VERIFY_EMAIL_COOLDOWN_MS) {
+        const retryAfter = Math.ceil(
+          (VERIFY_EMAIL_COOLDOWN_MS - elapsedMs) / 1000,
+        );
+        throw new AppError(
+          `Please wait ${retryAfter} seconds before requesting another verification code.`,
+          429,
+        );
+      }
+    }
+
+    const { code } = await OtpService.issueCode({
+      userId,
+      email: user.email,
+      purpose: "verify_email",
+    });
+
+    await MailService.enqueue(
+      "verify-email",
+      user.email,
+      { name: user.name, code, isWelcome: false },
+      1,
     );
 
-    return { token };
+    return { alreadyVerified: false, cooldownSeconds: 60 };
+  }
+
+  static async confirmEmailVerification(
+    userId: number,
+    code: string,
+  ): Promise<{ user: User }> {
+    const user = await UserRepository.findById(userId);
+    if (!user) {
+      throw new AppError("User not found", 404);
+    }
+    if (user.email_verified_at) {
+      return { user: UserModel.fromRow(user) };
+    }
+
+    const result = await OtpService.verifyAndConsumeCode({
+      email: user.email,
+      purpose: "verify_email",
+      code,
+    });
+
+    if (!result.ok) {
+      if (result.reason === "max_attempts") {
+        throw new AppError(
+          "Too many incorrect attempts. Please request a new verification code.",
+          429,
+        );
+      }
+      if (result.reason === "expired_or_missing") {
+        throw new AppError(
+          "Verification code expired or not found. Please request a new code.",
+          400,
+        );
+      }
+      throw new AppError("Invalid verification code.", 400);
+    }
+
+    const updated = await UserRepository.updateUser(userId, {
+      email_verified_at: "CURRENT_TIMESTAMP",
+    });
+    if (!updated) {
+      throw new AppError("User not found", 404);
+    }
+
+    // Non-blocking welcome email after successful verification
+    MailService.enqueue(
+      "welcome",
+      updated.email,
+      { name: updated.name || "there" },
+      3,
+    ).catch(() => {});
+
+    return { user: UserModel.fromRow(updated) };
+  }
+
+  static async forgotPassword(emailInput: string): Promise<void> {
+    const email = emailInput.toLowerCase().trim();
+    const row = await UserRepository.findByEmail(email);
+
+    if (!row || row.is_active === false || !row.password) {
+      OtpService.performDummyWork(email);
+      return;
+    }
+
+    const { code } = await OtpService.issueCode({
+      userId: row.id,
+      email,
+      purpose: "reset_password",
+    });
+
+    await MailService.enqueue(
+      "reset-password",
+      email,
+      { name: row.name, code },
+      1,
+    );
+  }
+
+  static async resetPassword(
+    emailInput: string,
+    code: string,
+    newPassword: string,
+    options: { deviceHint?: string | null } = {},
+  ): Promise<void> {
+    const email = emailInput.toLowerCase().trim();
+    if (!newPassword || newPassword.length < 8) {
+      throw new AppError(
+        "New password must be at least 8 characters long",
+        400,
+      );
+    }
+
+    const otpResult = await OtpService.verifyAndConsumeCode({
+      email,
+      purpose: "reset_password",
+      code,
+    });
+
+    if (!otpResult.ok) {
+      if (otpResult.reason === "max_attempts") {
+        throw new AppError(
+          "Too many incorrect attempts. Please request a new reset code.",
+          429,
+        );
+      }
+      throw new AppError(
+        "Invalid or expired reset code. Please request a new code.",
+        400,
+      );
+    }
+
+    const userRow = await UserRepository.findByEmail(email);
+    if (!userRow || userRow.is_active === false || !userRow.password) {
+      throw new AppError(
+        "Invalid or expired reset code. Please request a new code.",
+        400,
+      );
+    }
+    if (
+      otpResult.userId == null ||
+      Number(otpResult.userId) !== Number(userRow.id)
+    ) {
+      throw new AppError(
+        "Invalid or expired reset code. Please request a new code.",
+        400,
+      );
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const newHashed = await bcrypt.hash(newPassword, salt);
+
+    await db.query(
+      `UPDATE users
+       SET password = $1,
+           password_changed_at = CURRENT_TIMESTAMP,
+           token_version = token_version + 1
+       WHERE id = $2;`,
+      [newHashed, userRow.id],
+    );
+
+    await RefreshTokenService.revokeAllForUser(userRow.id);
+    disconnectUserSockets(userRow.id);
+
+    try {
+      await MailService.enqueue(
+        "password-changed",
+        email,
+        {
+          name: userRow.name || "there",
+          changedAt: new Date().toISOString(),
+          deviceHint: options.deviceHint || "Password reset flow",
+        },
+        2,
+      );
+    } catch (mailErr) {
+      console.warn(
+        "[Auth] Failed to enqueue password-changed notice after reset:",
+        mailErr instanceof Error ? mailErr.message : String(mailErr),
+      );
+    }
   }
 }

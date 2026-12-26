@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   BarChart,
   Bar,
@@ -28,14 +28,31 @@ import {
   Calendar,
   Layers,
   ChevronRight,
+  Download,
+  Timer,
+  CheckCircle2,
+  AlertCircle,
+  BellRing,
 } from 'lucide-react';
 import { StatCard } from '../components/common/StatCard';
 import { reportService, AnalyticsData, HazardCluster } from '../services/reportService';
+import { sosService, ResponseTimeAnalyticsData } from '../services/sosService';
 import { LiveCommandMap } from '../components/map/LiveCommandMap';
 import { HazardReport } from '@safora/shared-types';
 
 const SEVERITY_COLORS = ['#10B981', '#3B82F6', '#F59E0B', '#F97316', '#EF4444'];
 const CATEGORY_COLORS = ['#F59E0B', '#EF4444', '#06B6D4', '#8B5CF6', '#EC4899', '#10B981'];
+const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const formatDurationSec = (sec: number | null | undefined): string => {
+  if (sec == null || !Number.isFinite(sec)) return 'N/A';
+  if (sec < 60) return `${Math.round(sec)}s`;
+  const mins = Math.floor(sec / 60);
+  const rem = Math.round(sec % 60);
+  if (mins < 60) return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ${mins % 60}m`;
+};
 
 type TimeRange = '24h' | '7d' | '30d' | 'all';
 
@@ -54,6 +71,9 @@ export const AnalyticsPage: React.FC = () => {
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [timeRange, setTimeRange] = useState<TimeRange>('7d');
   const [clusterEps, setClusterEps] = useState<number>(readClusterEps);
+  const [responseStats, setResponseStats] = useState<ResponseTimeAnalyticsData | null>(null);
+  const [responseError, setResponseError] = useState<string | null>(null);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
 
   useEffect(() => {
     const syncClusterEps = () => {
@@ -72,15 +92,21 @@ export const AnalyticsPage: React.FC = () => {
     };
   }, []);
 
+  const analyticsReqIdRef = useRef(0);
+
   const fetchAnalytics = async () => {
+    const reqId = ++analyticsReqIdRef.current;
     setIsLoading(true);
     setError(null);
     try {
-      const [analyticsRes, reportsRes, clustersRes] = await Promise.allSettled([
+      const [analyticsRes, reportsRes, clustersRes, responseRes] = await Promise.allSettled([
         reportService.getAnalyticsSummary(timeRange),
         reportService.getReports(100),
         reportService.getClusters(clusterEps),
+        sosService.getResponseTimeAnalytics(),
       ]);
+
+      if (reqId !== analyticsReqIdRef.current) return;
 
       const failures: string[] = [];
 
@@ -105,16 +131,27 @@ export const AnalyticsPage: React.FC = () => {
         failures.push('spatial clusters');
       }
 
+      if (responseRes.status === 'fulfilled') {
+        setResponseStats(responseRes.value);
+        setResponseError(null);
+      } else {
+        setResponseStats(null);
+        setResponseError('Unable to load SOS response-time analytics.');
+      }
+
       if (failures.length > 0) {
         setError(`Failed to load ${failures.join(', ')} from the backend API.`);
       }
 
       setLastUpdated(new Date().toLocaleTimeString());
     } catch (err) {
+      if (reqId !== analyticsReqIdRef.current) return;
       console.error('Failed to fetch analytics:', err);
       setError('Unable to reach the analytics backend. Please retry.');
     } finally {
-      setIsLoading(false);
+      if (reqId === analyticsReqIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -141,6 +178,40 @@ export const AnalyticsPage: React.FC = () => {
   const severityData = data?.severityData || [];
   const hourlyTrend = data?.hourlyTrend || [];
   const kpis = data?.kpis || null;
+
+  const sosByHourData = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const item of responseStats?.byHour || []) {
+      map.set(item.hour, item.count);
+    }
+    return Array.from({ length: 24 }, (_, hour) => ({
+      hour: `${String(hour).padStart(2, '0')}:00`,
+      alerts: map.get(hour) || 0,
+    }));
+  }, [responseStats]);
+
+  const sosByDayData = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const item of responseStats?.byDayOfWeek || []) {
+      map.set(item.day, item.count);
+    }
+    return DAY_LABELS.map((label, day) => ({
+      day: label,
+      alerts: map.get(day) || 0,
+    }));
+  }, [responseStats]);
+
+  const handleExportResponseCsv = async () => {
+    setIsExportingCsv(true);
+    try {
+      await sosService.downloadResponseTimeCsv();
+    } catch (err) {
+      console.error('Failed to export response times CSV:', err);
+      setResponseError('Failed to export SOS response-time CSV.');
+    } finally {
+      setIsExportingCsv(false);
+    }
+  };
 
   // Real PostGIS DBSCAN spatial clusters from /api/reports/clusters
   const riskCorridors = useMemo(() => {
@@ -287,6 +358,141 @@ export const AnalyticsPage: React.FC = () => {
           icon={Footprints}
           variant="indigo"
         />
+      </div>
+
+      {/* ADM-3: SOS Response-Time Analytics */}
+      <div className="p-6 rounded-2xl bg-obsidian-850 border border-white/10 space-y-5 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-red-500/15 text-red-400">
+                <Timer className="w-4 h-4" />
+              </div>
+              <h3 className="text-sm font-bold text-white uppercase font-mono tracking-wider">
+                SOS Response-Time Analytics
+              </h3>
+            </div>
+            <p className="text-xs text-gray-400 font-mono mt-1">
+              Non-drill operational SOS metrics: acknowledgment speed, resolution duration, guardian response, and false alarm rate
+            </p>
+          </div>
+          <button
+            onClick={handleExportResponseCsv}
+            disabled={isExportingCsv || !responseStats}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-indigo-300 font-mono font-semibold text-xs transition-colors disabled:opacity-40 self-start sm:self-auto"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isExportingCsv ? 'Exporting...' : 'Export CSV'}</span>
+          </button>
+        </div>
+
+        {responseError && (
+          <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/30 text-red-300 text-xs font-mono">
+            {responseError}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          <StatCard
+            title="Total Alerts"
+            value={isLoading && !responseStats ? '—' : responseStats?.totalAlerts ?? 'N/A'}
+            subtitle={responseStats ? `${responseStats.resolvedAlerts} resolved` : 'Operational'}
+            icon={Flame}
+            variant="danger"
+          />
+          <StatCard
+            title="Avg Ack Time"
+            value={isLoading && !responseStats ? '—' : formatDurationSec(responseStats?.avgTimeToAckSec)}
+            subtitle="Guardian ack SLA"
+            icon={BellRing}
+            variant="warning"
+          />
+          <StatCard
+            title="Avg Resolve Time"
+            value={isLoading && !responseStats ? '—' : formatDurationSec(responseStats?.avgTimeToResolveSec)}
+            subtitle="Trigger to close"
+            icon={CheckCircle2}
+            variant="success"
+          />
+          <StatCard
+            title="Guardian Ack Rate"
+            value={
+              isLoading && !responseStats
+                ? '—'
+                : responseStats
+                ? `${Math.round(responseStats.guardianAckRate * 100)}%`
+                : 'N/A'
+            }
+            subtitle="Verified acks"
+            icon={ShieldCheck}
+            variant="indigo"
+          />
+          <StatCard
+            title="False Alarm Rate"
+            value={
+              isLoading && !responseStats
+                ? '—'
+                : responseStats
+                ? `${(responseStats.falseAlarmRate * 100).toFixed(1)}%`
+                : 'N/A'
+            }
+            subtitle={responseStats ? `${responseStats.falseAlarmCount} flagged` : 'Flagged drills'}
+            icon={AlertCircle}
+            variant="info"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="p-4 rounded-xl bg-obsidian-900/60 border border-white/5 space-y-3">
+            <div className="flex items-center justify-between text-xs font-mono">
+              <span className="text-gray-300 font-bold uppercase">SOS Alerts by Hour (IST)</span>
+              <span className="text-[10px] text-gray-500">00:00 – 23:00</span>
+            </div>
+            <div className="h-52">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={sosByHourData} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1F293D" />
+                  <XAxis dataKey="hour" stroke="#6B7280" fontSize={10} interval={3} tickLine={false} />
+                  <YAxis stroke="#6B7280" fontSize={10} tickLine={false} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0E1424',
+                      borderColor: '#23304A',
+                      borderRadius: '8px',
+                      color: '#FFF',
+                    }}
+                  />
+                  <Bar dataKey="alerts" fill="#6366F1" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-obsidian-900/60 border border-white/5 space-y-3">
+            <div className="flex items-center justify-between text-xs font-mono">
+              <span className="text-gray-300 font-bold uppercase">SOS Alerts by Day of Week</span>
+              <span className="text-[10px] text-gray-500">Sun – Sat</span>
+            </div>
+            <div className="h-52">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={sosByDayData} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1F293D" />
+                  <XAxis dataKey="day" stroke="#6B7280" fontSize={11} tickLine={false} />
+                  <YAxis stroke="#6B7280" fontSize={10} tickLine={false} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#0E1424',
+                      borderColor: '#23304A',
+                      borderRadius: '8px',
+                      color: '#FFF',
+                    }}
+                  />
+                  <Bar dataKey="alerts" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Interactive Leaflet Danger Density & Spatial Distribution Heatmap */}

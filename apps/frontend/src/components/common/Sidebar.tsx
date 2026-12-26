@@ -12,6 +12,7 @@ import {
   Terminal,
   Settings,
   Shield,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
@@ -158,6 +159,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       to: '/logs',
       label: 'Crash & System Logs',
       icon: Terminal,
+      badge: null,
+      adminOnly: true,
+    },
+    {
+      to: '/safety-ops',
+      label: 'Safety Ops & Audit',
+      icon: ShieldAlert,
       badge: null,
       adminOnly: true,
     },

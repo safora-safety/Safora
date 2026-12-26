@@ -3,10 +3,12 @@ import { Journey, ApiResponse } from '@safora/shared-types';
 
 export interface StartJourneyPayload {
   origin: { latitude: number; longitude: number };
-  destination: { latitude: number; longitude: number };
+  destination?: { latitude: number; longitude: number } | null;
   planned_route?: [number, number][];
   expected_duration_minutes?: number;
   trusted_contact_ids?: (string | number)[];
+  type?: 'safe_walk' | 'walk_with_me';
+  mode?: 'walk' | 'bike' | 'scooter' | 'car';
 }
 
 export class JourneyService {
@@ -138,6 +140,21 @@ export class JourneyService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * TRK-10: Send low-battery warning telemetry for an active journey.
+   */
+  static async reportBatteryWarning(
+    journeyId: string | number,
+    payload: {
+      batteryLevel: number;
+      cancelled?: boolean;
+      latitude?: number;
+      longitude?: number;
+    },
+  ): Promise<void> {
+    await apiClient.post(`/journeys/${journeyId}/battery-warning`, payload);
   }
 
   /**

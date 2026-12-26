@@ -22,6 +22,7 @@ interface FloatingSearchCapsuleProps {
   safetyScore?: number | null;
   onScorePress?: () => void;
   onFocus?: () => void;
+  onBlur?: () => void;
   autoFocus?: boolean;
   hasActiveDestination?: boolean;
 }
@@ -36,6 +37,7 @@ export const FloatingSearchCapsule: React.FC<FloatingSearchCapsuleProps> = ({
   safetyScore = null,
   onScorePress,
   onFocus,
+  onBlur,
   autoFocus = false,
   hasActiveDestination = false,
 }) => {
@@ -76,6 +78,7 @@ export const FloatingSearchCapsule: React.FC<FloatingSearchCapsuleProps> = ({
         value={searchQuery}
         onChangeText={onSearchChange}
         onFocus={onFocus}
+        onBlur={onBlur}
         autoFocus={autoFocus}
         returnKeyType="search"
         onSubmitEditing={onSubmitEditing}

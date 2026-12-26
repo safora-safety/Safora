@@ -17,6 +17,11 @@ export const HazardMarker: React.FC<HazardMarkerProps> = ({ report, onInspectPho
     waterlogging: '#06B6D4',  // Cyan
     isolated_area: '#8B5CF6', // Purple
     traffic: '#EC4899',       // Pink
+    harassment: '#E11D48',    // Rose
+    landslide: '#92400E',     // Brown
+    damaged_bridge: '#EA580C', // Orange
+    wildlife: '#16A34A',      // Green
+    poor_coverage: '#475569', // Slate
     other: '#9CA3AF',         // Gray
   };
 

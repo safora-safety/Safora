@@ -1,20 +1,19 @@
 # Safora Documentation
 
-This directory contains the technical documentation of Safora. It is organised by version: **V1** is the completed college release, **V2** is the product roadmap, and **V3** collects research notes on future scope.
+This directory contains the technical documentation of Safora. It is organised by version: **V1** is the frozen historical baseline, **V2** (`2.0.0`, Phases 0–8) is **complete and implemented**, and **V3** collects research notes on future scope.
 
 ## Where to Start
 
 | If you want to … | Read |
 |---|---|
-| Understand the system in ten minutes | [`v1/architecture.md`](v1/architecture.md) (diagrams) and [`v1/README.md`](v1/README.md) |
-| See what the system must do | [`v1/srs.md`](v1/srs.md) and [`v1/use-cases.md`](v1/use-cases.md) |
-| Run or build the project | [`setup.md`](setup.md) and [`v1/setup.md`](v1/setup.md) |
-| Call the API | [`v1/api.md`](v1/api.md) |
-| Understand the scoring and safety logic | [`v1/safety-algorithms.md`](v1/safety-algorithms.md) |
-| Check how the project was tested | [`v1/testing-and-submission.md`](v1/testing-and-submission.md), [`v1/performance-testing.md`](v1/performance-testing.md), [`requirements-traceability.md`](requirements-traceability.md) and the [checklist](v1_manual_testing_checklist.md) |
-| Review performance and load benchmarks | [`v1/performance-testing.md`](v1/performance-testing.md) |
-| Run and operate the deployment | [`v1/operations-runbook.md`](v1/operations-runbook.md) |
-| See what comes next | [`v2/roadmap.md`](v2/roadmap.md) and [`v3/README.md`](v3/README.md) |
+| Understand the live system (V2) | [`v2/README.md`](v2/README.md) and [`project-status.md`](project-status.md) |
+| Run or build the project | [`setup.md`](setup.md) |
+| Call the API | Interactive Swagger UI at `/api/docs` (`apps/backend/src/docs/openapi.yaml`) and [`v2/api.md`](v2/api.md) |
+| Inspect database schema | [`v2/database.md`](v2/database.md) and `apps/backend/migrations/` |
+| Review security, privacy & deferred items | [`v2/security-privacy-compliance.md`](v2/security-privacy-compliance.md) |
+| Check testing & beta plan | [`v2/testing-and-beta.md`](v2/testing-and-beta.md) and [`requirements-traceability.md`](requirements-traceability.md) |
+| Review historical V1 snapshot | [`v1/README.md`](v1/README.md) (frozen baseline) |
+| See future research | [`v3/README.md`](v3/README.md) |
 | Look up a term | [`glossary.md`](glossary.md) |
 
 ## Contents
@@ -30,7 +29,7 @@ docs/
 ├── glossary.md                            terms
 ├── v1_manual_testing_checklist.md         the 143-case field checklist (all passed)
 ├── SAFORA_Synopsis_Formatted.pdf          the approved synopsis
-├── v1/                                    complete, as built
+├── v1/                                    frozen historical V1 baseline
 │   ├── README.md                          summary, index, scope, limitations
 │   ├── srs.md · use-cases.md              requirements and use cases
 │   ├── architecture.md                    context, data-flow diagrams, flows, deployment
@@ -43,7 +42,7 @@ docs/
 │   ├── tech-stack.md · setup.md · operations-runbook.md · performance-testing.md
 │   ├── testing-and-submission.md · tasks.md
 │   └── safora-v1-features-industry-research.md   comparison with existing platforms
-├── v2/                                    planned product roadmap
+├── v2/                                    implemented V2 specifications (Phases 0–8)
 │   ├── README.md · roadmap.md · architecture-decisions.md · migration-plan.md
 │   ├── api.md · database.md
 │   ├── safety-and-tracking.md · map-routing-search.md · environmental-hazards.md
@@ -68,9 +67,13 @@ docs/
 | Item | Value | Where defined |
 |---|---|---|
 | Safety score range and bands | 0–100; safe ≥ 80, moderate 50–79, high < 50 | `reportService.ts` |
-| Recency decay | Half-life 168 h, floor 0.25 | `reportService.ts` |
+| Recency decay | Per-category half-lives (`6 h` traffic, `12 h` waterlogging, `48 h` wildlife, `72 h` harassment, `168 h` road_hazard/other/default, `336 h` lighting, static `null` for isolated_area/landslide/poor_coverage/damaged_bridge), floor 0.25 | `reportService.ts` |
 | Clustering | DBSCAN ε = 0.003° (about 330 m), minpoints 2 | `reportRepository.ts` |
-| Safe Walk corridor | Default 150 m; 20–1000 m configurable | `journeyService.ts` |
-| Deviation grace and watchdog | 60 s grace, 30 s tick (escalation at 60–90 s) | `watchdogService.ts` |
+| Safe Walk corridor | Default 150 m (`CORRIDOR_THRESHOLD_METERS=150`); 20–1000 m configurable | `journeyService.ts` |
+| Auth sessions | `JWT_EXPIRES_IN=15m`, `REFRESH_TOKEN_DAYS=30`, `token_version` revocation | `authService.ts` |
+| Hazard categories | 11 (`lighting`, `road_hazard`, `waterlogging`, `isolated_area`, `traffic`, `harassment`, `landslide`, `wildlife`, `poor_coverage`, `damaged_bridge`, `other`) | `schemas.ts` |
+| Roles | `'user'`, `'moderator'`, `'admin'` | `auth.ts` |
+| Deviation grace and watchdog | 60 s grace, 30 s in-process tick, 60 s external `/api/internal/tick` ping | `watchdogService.ts` |
 | SOS audio | 30 s, 5 s slices, 16 kHz mono PCM; 8 s rescue timeout | `SafeWalkService.kt`, `audioStitcherService.ts` |
-| Tests | 104 automated (15 suites); 143 field cases | `docs/v1/testing-and-submission.md` |
+| API & schema | ~132+ REST endpoints, 32 PostgreSQL/PostGIS tables (after `009_place_audits_exif_and_damaged_bridge.sql`) | `openapi.yaml`, `migrations/` |
+| Tests | 30+ automated suites, 251+ tests (prior to final completion sprint); 143 V1 field cases | `docs/v2/testing-and-beta.md` |
