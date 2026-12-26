@@ -154,7 +154,9 @@ describe('nativeTriggersService', () => {
       [{ id: 12, phone: '+919876543210', priorityTier: 1 }],
       2,
     );
-    expect(smsRes).toEqual([{ contactId: 12, tier: 1, status: 'queued' }]);
+    // Direct SEND_SMS / background SIM SMS is intentionally disabled
+    expect(smsRes).toEqual([]);
+    expect(mockMod.sendEmergencySms).not.toHaveBeenCalled();
     expect(await startGuardMode(true)).toBe(true);
     expect(mockMod.startGuardMode).toHaveBeenCalledWith(true);
     expect(await isGuardModeRunning()).toBe(true);

@@ -11,6 +11,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { notificationService } from './src/services/notificationService';
+import { requestLocationPermission } from './src/services/locationService';
 import { ensureSocketConnected } from './src/services/socketService';
 import { GuardianSosLiveModal } from './src/components/guardian/GuardianSosLiveModal';
 import { useAuthStore } from './src/store/authStore';
@@ -78,7 +79,21 @@ function AppContent(): React.JSX.Element {
       return;
     }
 
-    notificationService.initialize();
+    let cancelled = false;
+
+    // Request notification permission first, then location permission sequentially
+    // so Android never drops overlapping runtime permission dialogs on startup.
+    (async () => {
+      try {
+        await notificationService.initialize();
+      } catch {}
+      if (!cancelled) {
+        try {
+          await requestLocationPermission();
+        } catch {}
+      }
+    })();
+
     ensureSocketConnected().catch(() => {});
 
     const subscription = AppState.addEventListener('change', nextState => {
@@ -88,6 +103,7 @@ function AppContent(): React.JSX.Element {
     });
 
     return () => {
+      cancelled = true;
       subscription.remove();
     };
   }, [canReceiveAlerts]);

@@ -47,12 +47,6 @@ import {
   EnvironmentService,
   AppVersionInfo,
 } from '../services/environmentService';
-import {
-  getFlavorInfo,
-  hasSmsPermission,
-  mapEligibleSmsContacts,
-  sendEmergencySms,
-} from '../services/nativeTriggersService';
 import { CheckinModal } from '../components/safety/CheckinModal';
 import { ContactsModal } from '../components/chat/ContactsModal';
 
@@ -320,20 +314,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   };
 
   useEffect(() => {
+    let cancelled = false;
+
     getCurrentCoordinates().then(c => {
+      if (cancelled) return;
       setCoords(c);
       loadSafetyScore(c.latitude, c.longitude);
+
+      // Prompt microphone permission after GPS resolves so Android doesn't drop overlapping dialogs
+      AudioRecorderService.isPermissionGranted().then(granted => {
+        if (!cancelled && !granted) {
+          AudioRecorderService.requestPermissionOnce().catch(() => {});
+        }
+      });
     });
 
     // Check and recover any interrupted SOS audio recordings from cold reboot
     AudioRecorderService.recoverPendingEvidence().catch(() => {});
-
-    // Ensure microphone permission is prompted if user bypassed onboarding
-    AudioRecorderService.isPermissionGranted().then(granted => {
-      if (!granted) {
-        AudioRecorderService.requestPermissionOnce().catch(() => {});
-      }
-    });
 
     const audioCheckTimer = setInterval(() => {
       setIsAudioRecording(AudioRecorderService.isCurrentlyRecording());
@@ -350,7 +347,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       }
     });
 
-    return () => clearInterval(audioCheckTimer);
+    return () => {
+      cancelled = true;
+      clearInterval(audioCheckTimer);
+    };
   }, []);
 
   // 5-second countdown abort window for SOS (vibration handled by SosGracePeriodOverlay to avoid double-tick)
@@ -546,55 +546,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       const plainSosMessage = `EMERGENCY SOS! I need immediate help. My live GPS coordinates: ${mapsLink} (${activeCoords.areaName}) - Sent via SAFORA`;
       const body = encodeURIComponent(plainSosMessage);
 
-      // APK build: send silent direct emergency SMS when supported & permitted
-      let nativeSmsSentCount = 0;
-      try {
-        const flavor = await getFlavorInfo();
-        if (flavor.smsSupported && (await hasSmsPermission())) {
-          const nativeTargets = mapEligibleSmsContacts(eligibleContacts);
-          if (nativeTargets.length > 0) {
-            let subId = -1;
-            try {
-              const savedSub = await AsyncStorage.getItem(
-                '@safora_pref_sms_sub_id',
-              );
-              if (savedSub !== null && Number.isFinite(Number(savedSub))) {
-                subId = Number(savedSub);
-              }
-            } catch {}
-            const smsResults = await sendEmergencySms(
-              plainSosMessage,
-              nativeTargets,
-              subId,
-            );
-            nativeSmsSentCount = smsResults.filter(
-              r => r.status === 'sent' || r.status === 'queued',
-            ).length;
-            if (alertId != null && smsResults.length > 0) {
-              SosService.reportSmsStatus(alertId, smsResults).catch(() => {});
-            }
-          }
-        }
-      } catch {
-        nativeSmsSentCount = 0;
-      }
-
       if (sosCancelledRef.current) return;
 
       const audioStatusLine = isLoudSiren
         ? '• Loud emergency siren active (ambient audio recording paused while siren sounds).'
         : '• 30s ambient audio evidence is recording.';
-      const smsStatusLine =
-        nativeSmsSentCount > 0
-          ? `\n• Direct emergency SMS dispatched to ${nativeSmsSentCount} guardian(s).`
-          : '';
 
-      // Dual Dispatch Dialog: Confirms online dispatch and offers direct carrier SMS fallback
+      // Dual Dispatch Dialog: Confirms online dispatch and offers manual SMS app composer (no SEND_SMS permission)
       Alert.alert(
         'EMERGENCY SOS BROADCAST',
         onlineSuccess
-          ? `Emergency broadcast transmitted!\n\n• GPS: ${activeCoords.latitude.toFixed(4)}°N, ${activeCoords.longitude.toFixed(4)}°E (${activeCoords.areaName})\n• ${contactsCount} guardian(s) alerted via push notification.\n${audioStatusLine}${smsStatusLine}\n\nOpen SMS app now to send text to ${contactName} (${targetPhone})?`
-          : `Network offline or server unreachable.${smsStatusLine}\n\nImmediate cellular failover: Send emergency SMS to ${contactName} (${targetPhone}) now with live GPS coordinates?`,
+          ? `Emergency broadcast transmitted!\n\n• GPS: ${activeCoords.latitude.toFixed(4)}°N, ${activeCoords.longitude.toFixed(4)}°E (${activeCoords.areaName})\n• ${contactsCount} guardian(s) alerted via push notification.\n${audioStatusLine}\n\nOpen SMS app now to send text to ${contactName} (${targetPhone})?`
+          : `Network offline or server unreachable.\n\nImmediate cellular failover: Send emergency SMS to ${contactName} (${targetPhone}) now with live GPS coordinates?`,
         [
           { text: 'Dismiss', style: 'cancel' },
           {

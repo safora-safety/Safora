@@ -65,6 +65,8 @@ export async function reverseGeocode(
   }
 }
 
+let pendingLocationPermission: Promise<boolean> | null = null;
+
 export async function requestLocationPermission(): Promise<boolean> {
   if (Platform.OS === 'ios') {
     Geolocation.requestAuthorization();
@@ -72,22 +74,39 @@ export async function requestLocationPermission(): Promise<boolean> {
   }
 
   if (Platform.OS === 'android') {
-    try {
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        {
-          title: 'SAFORA GPS Permission',
-          message:
-            'SAFORA requires your live GPS location for Safe Walk navigation, instant SOS dispatches, and nearby hazard alerts.',
-          buttonNeutral: 'Ask Later',
-          buttonNegative: 'Cancel',
-          buttonPositive: 'Allow GPS',
-        },
-      );
-      return granted === PermissionsAndroid.RESULTS.GRANTED;
-    } catch {
-      return false;
+    if (pendingLocationPermission) {
+      return pendingLocationPermission;
     }
+
+    pendingLocationPermission = (async () => {
+      try {
+        const alreadyGranted = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        );
+        if (alreadyGranted) {
+          return true;
+        }
+
+        const granted = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+          {
+            title: 'SAFORA GPS Permission',
+            message:
+              'SAFORA requires your live GPS location for Safe Walk navigation, instant SOS dispatches, and nearby hazard alerts.',
+            buttonNeutral: 'Ask Later',
+            buttonNegative: 'Cancel',
+            buttonPositive: 'Allow GPS',
+          },
+        );
+        return granted === PermissionsAndroid.RESULTS.GRANTED;
+      } catch {
+        return false;
+      } finally {
+        pendingLocationPermission = null;
+      }
+    })();
+
+    return pendingLocationPermission;
   }
 
   return false;
