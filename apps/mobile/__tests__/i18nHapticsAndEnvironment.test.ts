@@ -100,13 +100,50 @@ describe('V2 Phase 8 — i18n (LOC-1), Haptics (LOC-5) & EnvironmentService', ()
   });
 
   test('EnvironmentService fails softly on network errors', async () => {
-    jest.spyOn(apiClient, 'get').mockRejectedValue(new Error('offline'));
-    expect(await EnvironmentService.getWeather(30.31, 78.03)).toBeNull();
-    expect(await EnvironmentService.getAdvisories()).toEqual([]);
-    expect(await EnvironmentService.getNearbySafePlaces(30.31, 78.03)).toEqual({
-      places: [],
-      safeStops: [],
+    const origFetch = (globalThis as any).fetch;
+    (globalThis as any).fetch = jest
+      .fn()
+      .mockRejectedValue(new Error('offline'));
+    try {
+      jest.spyOn(apiClient, 'get').mockRejectedValue(new Error('offline'));
+      expect(await EnvironmentService.getWeather(30.31, 78.03)).toBeNull();
+      expect(await EnvironmentService.getAdvisories()).toEqual([]);
+      expect(await EnvironmentService.getNearbySafePlaces(30.31, 78.03)).toEqual({
+        places: [],
+        safeStops: [],
+      });
+    } finally {
+      (globalThis as any).fetch = origFetch;
+    }
+  });
+
+  test('EnvironmentService falls back to Open-Meteo when backend weather fails', async () => {
+    const origFetch = (globalThis as any).fetch;
+    const mockFetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        current: {
+          temperature_2m: 22.5,
+          precipitation: 0,
+          wind_speed_10m: 8.2,
+          weather_code: 0,
+        },
+      }),
     });
+    (globalThis as any).fetch = mockFetch;
+    try {
+      jest.spyOn(apiClient, 'get').mockRejectedValueOnce(new Error('timeout'));
+      const weather = await EnvironmentService.getWeather(30.3165, 78.0322);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(weather).toMatchObject({
+        temperatureC: 22.5,
+        windSpeedKmh: 8.2,
+        weatherCode: 0,
+        conditionLabel: 'Clear',
+      });
+    } finally {
+      (globalThis as any).fetch = origFetch;
+    }
   });
 
   test('formatVoiceInstruction produces clean EN/HI spoken turn prompts', () => {
