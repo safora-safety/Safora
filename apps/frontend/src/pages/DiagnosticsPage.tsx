@@ -259,7 +259,8 @@ export const DiagnosticsPage: React.FC = () => {
   const isDbHealthy = diagnostics?.database?.connected && diagnostics?.database?.postgis;
   const isCloudinaryHealthy = diagnostics?.cloudinary?.connected;
   const isFirebaseHealthy = diagnostics?.firebase?.initialized;
-  const isServerHealthy = health?.status === 'online';
+  const isServerHealthy =
+    health?.status === 'ok' || health?.status === 'online';
 
   const operationalCount = [
     isDbHealthy,
@@ -821,10 +822,10 @@ export const DiagnosticsPage: React.FC = () => {
                 </div>
               </div>
               <Badge
-                variant={health?.status === 'online' ? 'success' : 'danger'}
+                variant={isServerHealthy ? 'success' : 'danger'}
                 size="sm"
               >
-                {health?.status === 'online' ? 'HEALTHY' : 'DOWN'}
+                {isServerHealthy ? 'HEALTHY' : 'DOWN'}
               </Badge>
             </div>
 
@@ -833,7 +834,7 @@ export const DiagnosticsPage: React.FC = () => {
                 <span className="text-gray-400">API Health Probe:</span>
                 <span
                   className={
-                    health?.status === 'online'
+                    isServerHealthy
                       ? 'text-emerald-400 font-bold'
                       : !health
                       ? 'text-gray-400'

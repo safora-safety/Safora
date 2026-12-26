@@ -120,7 +120,12 @@ export const SafetyOpsPage: React.FC = () => {
     setStopsError(null);
     try {
       const [nearby, summary] = await Promise.all([
-        environmentService.getNearbySafePlaces(lat, lng, Number.isFinite(radius) && radius > 0 ? radius : 5000),
+        environmentService.getNearbySafePlaces(
+          lat,
+          lng,
+          Number.isFinite(radius) && radius > 0 ? radius : 5000,
+          true,
+        ),
         environmentService.getPlaceAuditsSummary(lat, lng),
       ]);
       // Keep any stops that were deactivated during this session visible so admin can reactivate them

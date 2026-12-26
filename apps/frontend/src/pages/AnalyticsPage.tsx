@@ -347,7 +347,15 @@ export const AnalyticsPage: React.FC = () => {
         <StatCard
           title="SOS Emergencies Filed"
           value={isLoading && !kpis ? 'Loading...' : kpis?.totalSos ?? 'N/A'}
-          subtitle={kpis ? `Avg Response SLA: ${kpis.averageDispatchSla}` : 'Unavailable'}
+          subtitle={
+            kpis
+              ? `Avg Ack SLA: ${
+                  kpis.averageDispatchSla && kpis.averageDispatchSla !== 'N/A'
+                    ? kpis.averageDispatchSla
+                    : formatDurationSec(responseStats?.avgTimeToAckSec)
+                }`
+              : 'Unavailable'
+          }
           icon={Flame}
           variant="danger"
         />
