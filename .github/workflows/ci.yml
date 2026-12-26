@@ -63,7 +63,7 @@ jobs:
         run: npm ci
 
       - name: Download Shared Types Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: shared-types-dist
           path: packages/shared-types/dist/
@@ -100,7 +100,7 @@ jobs:
         run: npm ci
 
       - name: Download Shared Types Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: shared-types-dist
           path: packages/shared-types/dist/
@@ -130,7 +130,7 @@ jobs:
         run: npm ci
 
       - name: Download Shared Types Artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: shared-types-dist
           path: packages/shared-types/dist/
