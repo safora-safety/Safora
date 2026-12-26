@@ -25,8 +25,12 @@ import {
 } from '../services/locationService';
 import { ReportService } from '../services/reportService';
 import { SosService } from '../services/sosService';
-import { SafetyScoreResponse } from '@safora/shared-types';
-import { FloatingSearchCapsule } from '../components/map/FloatingSearchCapsule';
+import {
+  AdvisoryItem,
+  SafetyScoreResponse,
+  WeatherConditions,
+} from '@safora/shared-types';
+import { WeatherGreetingCard } from '../components/home/WeatherGreetingCard';
 import { FakeCallModal } from '../components/decoy/FakeCallModal';
 import { CalculatorDecoyModal } from '../components/decoy/CalculatorDecoyModal';
 import { SosGracePeriodOverlay, AudioWaveformBars } from '../components';
@@ -110,6 +114,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [updateBanner, setUpdateBanner] = useState<AppVersionInfo | null>(null);
   const [showCheckinModal, setShowCheckinModal] = useState(false);
   const [showContactsModal, setShowContactsModal] = useState(false);
+  const [weather, setWeather] = useState<WeatherConditions | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(true);
+  const [advisories, setAdvisories] = useState<AdvisoryItem[]>([]);
+  const [dismissedAdvisoryIds, setDismissedAdvisoryIds] = useState<Set<number>>(
+    new Set(),
+  );
 
   const checkActiveEscort = async () => {
     if (isGuest || !user) return;
@@ -283,12 +293,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       });
   };
 
+  const loadWeatherAndAdvisories = (lat: number, lng: number) => {
+    setWeatherLoading(true);
+    EnvironmentService.getWeather(lat, lng)
+      .then(w => setWeather(w))
+      .catch(() => setWeather(null))
+      .finally(() => setWeatherLoading(false));
+    EnvironmentService.getAdvisories()
+      .then(list => setAdvisories(list))
+      .catch(() => {});
+  };
+
   const onRefresh = async () => {
     setRefreshing(true);
     try {
       const c = await getCurrentCoordinates();
       setCoords(c);
       loadSafetyScore(c.latitude, c.longitude);
+      loadWeatherAndAdvisories(c.latitude, c.longitude);
       await checkActiveEscort();
     } catch {
     } finally {
@@ -316,10 +338,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   useEffect(() => {
     let cancelled = false;
 
+    // Start fetching weather immediately with initial coordinates so the card never waits for GPS lock
+    loadWeatherAndAdvisories(coords.latitude, coords.longitude);
+
     getCurrentCoordinates().then(c => {
       if (cancelled) return;
       setCoords(c);
       loadSafetyScore(c.latitude, c.longitude);
+      loadWeatherAndAdvisories(c.latitude, c.longitude);
 
       // Prompt microphone permission after GPS resolves so Android doesn't drop overlapping dialogs
       AudioRecorderService.isPermissionGranted().then(granted => {
@@ -802,25 +828,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         </View>
       )}
 
-      {/* Quick Destination Search Capsule (Google Maps Habit) */}
-      <TouchableOpacity
-        activeOpacity={0.88}
-        onPress={() => onNavigateTab?.('Map')}
-        style={styles.searchCapsuleTouch}
-        accessibilityRole="button"
-        accessibilityLabel="Search destination and open map"
-      >
-        <View pointerEvents="none">
-          <FloatingSearchCapsule
-            searchQuery=""
-            onSearchChange={() => {}}
-            onClear={() => {}}
-            placeholder={t('home_search_placeholder')}
-            safetyScore={safetyScore ? safetyScore.safetyScore : null}
-          />
-        </View>
-      </TouchableOpacity>
-
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
@@ -835,6 +842,51 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           />
         }
       >
+        {/* Dynamic Time & Weather Greeting Card (scrolls with content, display-only) */}
+        <WeatherGreetingCard
+          userName={user?.name}
+          weather={weather}
+          isLoading={weatherLoading}
+        />
+
+        {/* Active Safety Advisories (Sachet / Earthquake / Weather Alerts) */}
+        {(() => {
+          const visibleAdvisories = advisories.filter(
+            a => !dismissedAdvisoryIds.has(a.id),
+          );
+          if (visibleAdvisories.length === 0) return null;
+          return (
+            <View style={styles.advisoriesContainer}>
+              {visibleAdvisories.slice(0, 3).map(adv => (
+                <View key={adv.id} style={styles.advisoryCard}>
+                  <Feather name="alert-octagon" size={16} color="#FCA5A5" />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.advisoryBadgeText}>
+                      {t('advisory_banner')}
+                    </Text>
+                    <Text style={styles.advisoryHeadline} numberOfLines={2}>
+                      {adv.headline}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() =>
+                      setDismissedAdvisoryIds(prev => {
+                        const next = new Set(prev);
+                        next.add(adv.id);
+                        return next;
+                      })
+                    }
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Dismiss advisory"
+                  >
+                    <Feather name="x" size={16} color="#FCA5A5" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </View>
+          );
+        })()}
+
         {/* Active Guardian Live Escort Banner */}
         {activeTrackedWalker && (
           <TouchableOpacity
@@ -1601,8 +1653,33 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     gap: 8,
   },
-  searchCapsuleTouch: {
-    marginVertical: 10,
+  advisoriesContainer: {
+    gap: 8,
+  },
+  advisoryCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: 'rgba(127, 29, 29, 0.92)',
+    borderWidth: 1,
+    borderColor: '#EF4444',
+  },
+  advisoryBadgeText: {
+    color: '#FCA5A5',
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 2,
+  },
+  advisoryHeadline: {
+    color: '#FEE2E2',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
   },
   gpsIcon: { fontSize: 13 },
   gpsText: {

@@ -1038,6 +1038,16 @@ export async function initDatabase(): Promise<void> {
       "[INFO] V2 Completion schema verified (users avatar_public_id & deletion request columns)",
     );
 
+    // 12l. V2 Completion — Encrypted per-user Calculator Duress PIN & Chat Duress Codeword backup
+    await client.query(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS duress_pin_enc TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS duress_codeword_enc TEXT;
+    `);
+
+    console.log(
+      "[INFO] V2 Completion schema verified (encrypted safety code backup columns)",
+    );
+
     // 13. Seed verified safety dataset ONLY on a fresh, completely empty database (never purge or overwrite user data)
     try {
       const countCheck = await client.query("SELECT COUNT(*) FROM reports;");

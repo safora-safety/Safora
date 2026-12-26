@@ -9,6 +9,7 @@ import { RefreshTokenService } from "../services/refreshTokenService";
 import { AccountDeletionService } from "../services/accountDeletionService";
 import { CloudinaryService } from "../services/cloudinaryService";
 import { MailService } from "../mail/mailService";
+import { SafetyCodesService } from "../services/safetyCodesService";
 import { disconnectUserSockets } from "../sockets/journeySocket";
 import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
@@ -973,6 +974,55 @@ export async function getMyVisibility(
  * completes active journeys, invalidates pending guardian invites, revokes all
  * trusted_contacts where user is ward, and unregisters journeys from watchdog.
  */
+export async function getMySafetyCodes(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+    const codes = await SafetyCodesService.getForUser(Number(userId));
+    res.status(200).json({ success: true, ...codes });
+  } catch (err) {
+    console.error("[UserController.getMySafetyCodes]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to load saved safety codes.",
+    });
+  }
+}
+
+export async function updateMySafetyCodes(
+  req: AuthenticatedRequest,
+  res: Response,
+): Promise<void> {
+  try {
+    const userId = req.user?.id;
+    if (!userId) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+    const codes = await SafetyCodesService.updateForUser(Number(userId), {
+      duressPin: req.body?.duressPin,
+      duressCodeword: req.body?.duressCodeword,
+    });
+    res.status(200).json({ success: true, ...codes });
+  } catch (err) {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
+    console.error("[UserController.updateMySafetyCodes]:", err);
+    res.status(500).json({
+      success: false,
+      message: "Failed to save safety codes.",
+    });
+  }
+}
+
 export async function safeExit(
   req: AuthenticatedRequest,
   res: Response,

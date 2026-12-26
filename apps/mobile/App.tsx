@@ -12,6 +12,7 @@ import { RootNavigator } from './src/navigation/RootNavigator';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { notificationService } from './src/services/notificationService';
 import { requestLocationPermission } from './src/services/locationService';
+import { syncSafetyCodesFromServer } from './src/services/safetyCodesSyncService';
 import { ensureSocketConnected } from './src/services/socketService';
 import { GuardianSosLiveModal } from './src/components/guardian/GuardianSosLiveModal';
 import { useAuthStore } from './src/store/authStore';
@@ -74,48 +75,94 @@ function AppContent(): React.JSX.Element {
   const isGuest = useAuthStore(state => state.isGuest);
   const isHydrated = useAuthStore(state => state.isHydrated);
   const canReceiveAlerts = isAuthenticated && !isGuest;
+  const user = useAuthStore(state => state.user);
+  const hasAcceptedTerms = Boolean(
+    user?.terms_accepted_at || (user as any)?.termsAcceptedAt,
+  );
+  const hasConfirmed18Plus = Boolean(
+    user?.ageConfirmed18Plus ||
+      user?.age_confirmed_18_plus ||
+      user?.age_notice_ack ||
+      (user as any)?.ageNoticeAck,
+  );
+  const needsTerms =
+    isAuthenticated && !isGuest && user && (!hasAcceptedTerms || !hasConfirmed18Plus);
 
   useEffect(() => {
-    if (!isHydrated || !isAuthenticated) {
+    if (!isHydrated || !isAuthenticated || needsTerms) {
       return;
     }
 
     let cancelled = false;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
+    let gapTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasRunSequence = false;
 
-    // Request OS runtime permissions back-to-back with ZERO network calls in between:
-    // Notification dialog -> Location dialog -> background FCM token registration.
-    (async () => {
+    const delay = (ms: number) =>
+      new Promise<void>(resolve => {
+        const t = setTimeout(resolve, ms);
+        gapTimer = t;
+      });
+
+    // Request OS runtime permissions sequentially with settle delays so Android 13-15
+    // PermissionController finishes closing dialog #1 and returns window focus before dialog #2.
+    const runStartupPermissions = async () => {
+      if (hasRunSequence || cancelled || AppState.currentState !== 'active') {
+        return;
+      }
+      hasRunSequence = true;
+
       let hasNotifPermission = false;
       if (canReceiveAlerts) {
         try {
           hasNotifPermission = await notificationService.requestUserPermission();
         } catch {}
       }
+
       if (!cancelled) {
+        // Give Android's PermissionController time to dismiss and restore Activity focus
+        await delay(650);
+      }
+
+      if (!cancelled && AppState.currentState === 'active') {
         try {
           await requestLocationPermission();
         } catch {}
       }
+
       if (!cancelled && canReceiveAlerts && hasNotifPermission) {
         notificationService.completeInitializationAfterPermission().catch(() => {});
       }
-    })();
+    };
+
+    // Wait briefly for Auth/Terms -> MainTabs navigation transition to settle
+    startTimer = setTimeout(() => {
+      runStartupPermissions();
+    }, 500);
 
     if (canReceiveAlerts) {
       ensureSocketConnected().catch(() => {});
+      syncSafetyCodesFromServer().catch(() => {});
     }
 
     const subscription = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active' && canReceiveAlerts) {
-        ensureSocketConnected().catch(() => {});
+      if (nextState === 'active') {
+        if (!hasRunSequence) {
+          runStartupPermissions();
+        }
+        if (canReceiveAlerts) {
+          ensureSocketConnected().catch(() => {});
+        }
       }
     });
 
     return () => {
       cancelled = true;
+      if (startTimer) clearTimeout(startTimer);
+      if (gapTimer) clearTimeout(gapTimer);
       subscription.remove();
     };
-  }, [isHydrated, isAuthenticated, canReceiveAlerts]);
+  }, [isHydrated, isAuthenticated, canReceiveAlerts, needsTerms]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>

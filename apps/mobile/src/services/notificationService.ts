@@ -66,6 +66,12 @@ class NotificationService {
   public async requestUserPermission(): Promise<boolean> {
     try {
       if (Platform.OS === 'android' && Platform.Version >= 33) {
+        const alreadyGranted = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        );
+        if (alreadyGranted) {
+          return true;
+        }
         const granted = await PermissionsAndroid.request(
           PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
         );
@@ -75,6 +81,13 @@ class NotificationService {
           );
           return false;
         }
+        // On Android 13+, POST_NOTIFICATIONS is the authoritative runtime grant;
+        // skipping a redundant Firebase requestPermission() avoids dialog focus races.
+        return true;
+      }
+
+      if (Platform.OS === 'android') {
+        return true;
       }
 
       const instance = this.messaging;

@@ -14,6 +14,8 @@ import {
   uploadMyAvatar,
   deleteMyAvatar,
   getMyVisibility,
+  getMySafetyCodes,
+  updateMySafetyCodes,
   safeExit,
 } from "../controllers/userController";
 import { authMiddleware, requireStaff, requireAdmin } from "../middleware/auth";
@@ -31,6 +33,8 @@ router.use(authMiddleware as any);
 
 // User-level endpoints (any authenticated user)
 router.get("/me/visibility", getMyVisibility);
+router.get("/me/safety-codes", getMySafetyCodes);
+router.put("/me/safety-codes", updateMySafetyCodes);
 router.post("/me/safe-exit", deleteAccountRateLimiter, safeExit);
 router.post("/me/avatar", avatarUploadMiddleware.single("avatar"), uploadMyAvatar);
 router.delete("/me/avatar", deleteMyAvatar);

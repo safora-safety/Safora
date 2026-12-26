@@ -68,7 +68,6 @@ import {
   DeviceInfo,
 } from '../services/batteryOptimizationService';
 import { getBatteryLevel } from 'react-native-device-info';
-import { ChatThreadModal } from '../components/chat/ChatThreadModal';
 import { triggerHapticPattern } from '../utils/haptics';
 import { RouteStep } from '@safora/shared-types';
 import {
@@ -248,7 +247,6 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const [isStartingWalk, setIsStartingWalk] = useState(false);
   const [walkWithMeMode, setWalkWithMeMode] = useState(false);
   const [walkWithMeMinutes, setWalkWithMeMinutes] = useState(15);
-  const [showJourneyChat, setShowJourneyChat] = useState(false);
   const [batteryWarningPrompt, setBatteryWarningPrompt] = useState<{
     level: number;
     secondsLeft: number;
@@ -1892,31 +1890,6 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
               />
             </View>
 
-            {journeyId && (
-              <TouchableOpacity
-                style={[
-                  styles.cancelWalkBtnSmall,
-                  {
-                    borderColor: colors.primary,
-                    backgroundColor: 'rgba(99, 102, 241, 0.14)',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 4,
-                  },
-                ]}
-                onPress={() => setShowJourneyChat(true)}
-                activeOpacity={0.85}
-                accessibilityLabel="Open journey chat"
-              >
-                <Feather name="message-circle" size={14} color={colors.primary} />
-                <Text
-                  style={[styles.cancelWalkBtnSmallText, { color: colors.primary }]}
-                >
-                  {t('safe_walk_chat')}
-                </Text>
-              </TouchableOpacity>
-            )}
-
             <TouchableOpacity
               style={[
                 styles.cancelWalkBtnSmall,
@@ -2184,17 +2157,6 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         onDisarmSafe={handleDisarmDeviation}
         onEscalateSos={handleEscalateDeviation}
       />
-
-      {/* CHT-1: Active Safe Walk Journey Chat Modal */}
-      {journeyId && Number.isFinite(Number(journeyId)) && (
-        <ChatThreadModal
-          visible={showJourneyChat}
-          kind="journey"
-          refId={Number(journeyId)}
-          title={`Walk Chat · ${destPos?.name || 'Active Walk'}`}
-          onClose={() => setShowJourneyChat(false)}
-        />
-      )}
 
       {/* TRK-10: 30s Cancelable Low-Battery Warning Modal */}
       <Modal

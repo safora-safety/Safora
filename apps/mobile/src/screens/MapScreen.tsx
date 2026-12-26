@@ -25,11 +25,9 @@ import {
   SafePlaceMarkerItem,
 } from '../components/map/OpenMapView';
 import {
-  AdvisoryItem,
   HazardReport,
   RouteMode,
   RouteStep,
-  WeatherConditions,
 } from '@safora/shared-types';
 import { EnvironmentService } from '../services/environmentService';
 import { PlaceAuditModal } from '../components/safety/PlaceAuditModal';
@@ -152,11 +150,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   } | null>(null);
   const [travelMode, setTravelMode] = useState<RouteMode>('car');
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
-  const [weather, setWeather] = useState<WeatherConditions | null>(null);
-  const [advisories, setAdvisories] = useState<AdvisoryItem[]>([]);
-  const [dismissedAdvisoryIds, setDismissedAdvisoryIds] = useState<Set<number>>(
-    new Set(),
-  );
   const [safePlaceMarkers, setSafePlaceMarkers] = useState<
     SafePlaceMarkerItem[]
   >([]);
@@ -429,14 +422,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         .then(scoreRes => setSafetyScore(scoreRes.safetyScore))
         .catch(() => setSafetyScore(null));
 
-      // WX-1 / WX-2 / MAP-7: Load weather, advisories, and safe places softly
-      EnvironmentService.getWeather(userPos.latitude, userPos.longitude)
-        .then(w => setWeather(w))
-        .catch(() => {});
-      EnvironmentService.getAdvisories()
-        .then(list => setAdvisories(list))
-        .catch(() => {});
-      EnvironmentService.getNearbySafePlaces(userPos.latitude, userPos.longitude)
+      // MAP-7: Load nearby safe places & verified safe stops (5 km radius)
+      EnvironmentService.getNearbySafePlaces(
+        userPos.latitude,
+        userPos.longitude,
+        5000,
+      )
         .then(({ places, safeStops }) => {
           const combined: SafePlaceMarkerItem[] = [
             ...safeStops.map(s => ({
@@ -448,6 +439,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               isVerifiedStop: true,
               phone: s.phone,
               openingHours: s.openingHours,
+              distanceMeters: s.distanceMeters,
             })),
             ...places.map(p => ({
               id: `place-${p.id}`,
@@ -458,6 +450,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               isVerifiedStop: false,
               phone: p.phone,
               openingHours: p.openingHours,
+              distanceMeters: p.distanceMeters,
             })),
           ];
           setSafePlaceMarkers(combined);
@@ -1231,7 +1224,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             categoryCounts={categoryCounts}
           />
 
-          {/* Compact Single-Row Weather Chip (WX-1), Safe Stops & Rate Area */}
+          {/* Safe Stops & Rate Area Utility Pills (weather & advisories moved to Home) */}
           {!activeRoute && (
             <ScrollView
               horizontal
@@ -1243,42 +1236,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 alignItems: 'center',
               }}
             >
-              {weather && (
-                <View
-                  style={[
-                    styles.mapUtilityPill,
-                    {
-                      backgroundColor: weather.cautionBanner
-                        ? 'rgba(245, 158, 11, 0.94)'
-                        : 'rgba(15, 23, 42, 0.88)',
-                      borderColor: weather.cautionBanner
-                        ? '#FBBF24'
-                        : 'rgba(255,255,255,0.16)',
-                    },
-                  ]}
-                >
-                  <Feather
-                    name={weather.cautionBanner ? 'cloud-rain' : 'cloud'}
-                    size={12}
-                    color={weather.cautionBanner ? '#0F172A' : '#38BDF8'}
-                  />
-                  <Text
-                    style={[
-                      styles.mapUtilityPillText,
-                      {
-                        color: weather.cautionBanner ? '#0F172A' : '#F8FAFC',
-                      },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {weather.temperatureC != null
-                      ? `${Math.round(weather.temperatureC)}°C `
-                      : ''}
-                    {weather.conditionLabel}
-                  </Text>
-                </View>
-              )}
-
               <TouchableOpacity
                 style={[
                   styles.mapUtilityPill,
@@ -1396,89 +1353,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               </View>
             );
           })()}
-
-          {!activeRoute && weather?.cautionBanner ? (
-            <View
-              style={{
-                marginHorizontal: 16,
-                marginTop: 6,
-                backgroundColor: 'rgba(120, 53, 15, 0.94)',
-                borderRadius: 10,
-                borderWidth: 1,
-                borderColor: '#F59E0B',
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <Feather name="alert-triangle" size={13} color="#FDE68A" />
-              <Text
-                style={{
-                  flex: 1,
-                  color: '#FEF3C7',
-                  fontSize: 11,
-                  fontWeight: '700',
-                  lineHeight: 15,
-                }}
-                numberOfLines={2}
-              >
-                {weather.cautionBanner}
-              </Text>
-            </View>
-          ) : null}
-
-          {!activeRoute && (() => {
-            const activeAdv = advisories.find(
-              a => !dismissedAdvisoryIds.has(a.id),
-            );
-            if (!activeAdv) return null;
-            return (
-              <View
-                style={{
-                  marginHorizontal: 16,
-                  marginTop: 6,
-                  backgroundColor: 'rgba(127, 29, 29, 0.94)',
-                  borderRadius: 10,
-                  borderWidth: 1,
-                  borderColor: '#EF4444',
-                  paddingHorizontal: 10,
-                  paddingVertical: 7,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                <Feather name="alert-octagon" size={13} color="#FCA5A5" />
-                <Text
-                  style={{
-                    flex: 1,
-                    color: '#FEE2E2',
-                    fontSize: 11,
-                    fontWeight: '700',
-                    lineHeight: 15,
-                  }}
-                  numberOfLines={2}
-                >
-                  {activeAdv.headline}
-                </Text>
-                <TouchableOpacity
-                  onPress={() =>
-                    setDismissedAdvisoryIds(prev => {
-                      const next = new Set(prev);
-                      next.add(activeAdv.id);
-                      return next;
-                    })
-                  }
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityLabel="Dismiss advisory"
-                >
-                  <Feather name="x" size={14} color="#FCA5A5" />
-                </TouchableOpacity>
-              </View>
-            );
-          })()}
         </View>
 
         {/* Offline Queued Hazard Reports Sync Banner */}
@@ -1567,49 +1441,52 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             </TouchableOpacity>
           )}
 
-        {/* Heatmap Toggle Floating Button */}
-        <TouchableOpacity
-          style={[
-            styles.heatmapFab,
-            {
-              backgroundColor: showHeatmap ? '#EF4444' : colors.backgroundCard,
-              borderColor: showHeatmap ? '#DC2626' : colors.border,
-              bottom: activeRoute ? 215 : selectedHazard ? 245 : 24,
-            },
-          ]}
-          onPress={() => setShowHeatmap(prev => !prev)}
-          activeOpacity={0.85}
-        >
-          <Feather
-            name="activity"
-            size={16}
-            color={showHeatmap ? '#FFFFFF' : '#EF4444'}
-          />
-          <Text
-            style={[
-              styles.heatmapFabText,
-              { color: showHeatmap ? '#FFFFFF' : colors.textPrimary },
-            ]}
-          >
-            {showHeatmap ? 'Heatmap: ON' : 'Heatmap'}
-          </Text>
-        </TouchableOpacity>
+        {/* Heatmap Toggle & Recenter GPS Floating Buttons (hidden while viewing a hazard card) */}
+        {!selectedHazard && (
+          <>
+            <TouchableOpacity
+              style={[
+                styles.heatmapFab,
+                {
+                  backgroundColor: showHeatmap ? '#EF4444' : colors.backgroundCard,
+                  borderColor: showHeatmap ? '#DC2626' : colors.border,
+                  bottom: activeRoute ? 215 : 24,
+                },
+              ]}
+              onPress={() => setShowHeatmap(prev => !prev)}
+              activeOpacity={0.85}
+            >
+              <Feather
+                name="activity"
+                size={16}
+                color={showHeatmap ? '#FFFFFF' : '#EF4444'}
+              />
+              <Text
+                style={[
+                  styles.heatmapFabText,
+                  { color: showHeatmap ? '#FFFFFF' : colors.textPrimary },
+                ]}
+              >
+                {showHeatmap ? 'Heatmap: ON' : 'Heatmap'}
+              </Text>
+            </TouchableOpacity>
 
-        {/* Recenter GPS Floating Button */}
-        <TouchableOpacity
-          style={[
-            styles.recenterFab,
-            {
-              backgroundColor: colors.backgroundCard,
-              borderColor: colors.border,
-              bottom: activeRoute ? 215 : selectedHazard ? 245 : 96,
-            },
-          ]}
-          onPress={recenterMap}
-          activeOpacity={0.85}
-        >
-          <Feather name="crosshair" size={18} color={colors.primary} />
-        </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.recenterFab,
+                {
+                  backgroundColor: colors.backgroundCard,
+                  borderColor: colors.border,
+                  bottom: activeRoute ? 215 : 96,
+                },
+              ]}
+              onPress={recenterMap}
+              activeOpacity={0.85}
+            >
+              <Feather name="crosshair" size={18} color={colors.primary} />
+            </TouchableOpacity>
+          </>
+        )}
 
         {/* Loading Pill */}
         {loading && (
@@ -2166,17 +2043,19 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         </View>
       </Modal>
 
-      {/* Persistent Safety FAB & Sliding Quick Action Drawer */}
-      <SafetyFabDrawer
-        onTriggerFakeCall={() => setShowFakeCall(true)}
-        onToggleSiren={handleToggleSiren}
-        isSirenActive={isSirenActive}
-        onStartSafeWalk={handleStartSafeWalk}
-        onPinHazard={handlePinHazardPress}
-        onOpenCalculatorDecoy={() => setShowDecoyCalculator(true)}
-        onCall112={handleCall112}
-        bottomOffset={activeRoute ? 280 : selectedHazard ? 310 : 24}
-      />
+      {/* Persistent Safety FAB & Sliding Quick Action Drawer (hidden while viewing a hazard card) */}
+      {!selectedHazard && (
+        <SafetyFabDrawer
+          onTriggerFakeCall={() => setShowFakeCall(true)}
+          onToggleSiren={handleToggleSiren}
+          isSirenActive={isSirenActive}
+          onStartSafeWalk={handleStartSafeWalk}
+          onPinHazard={handlePinHazardPress}
+          onOpenCalculatorDecoy={() => setShowDecoyCalculator(true)}
+          onCall112={handleCall112}
+          bottomOffset={activeRoute ? 280 : 24}
+        />
+      )}
 
       {/* Discrete Decoy Modals */}
       <FakeCallModal
