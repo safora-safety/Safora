@@ -274,7 +274,7 @@ export const SettingsPage: React.FC = () => {
           System Settings &amp; Operations Config
         </h1>
         <p className="text-xs text-gray-400 font-mono mt-0.5">
-          Manage administrator security, dispatch geofence thresholds, live radar preferences &amp; fleet broadcasts
+          Manage operator security, dispatch geofence thresholds, live radar preferences &amp; fleet broadcasts
         </p>
       </div>
 
@@ -303,7 +303,7 @@ export const SettingsPage: React.FC = () => {
                 <KeyRound className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-white">Change Admin Password</h2>
+                <h2 className="text-base font-bold text-white">Change Account Password</h2>
                 <p className="text-xs text-gray-400">
                   Update your credentials directly. New passwords are encrypted using bcrypt hashing.
                 </p>
@@ -542,10 +542,10 @@ export const SettingsPage: React.FC = () => {
                   onChange={(e) => handleMapLayerChange(e.target.value)}
                   className="bg-obsidian-800 border border-white/10 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none"
                 >
-                  <option value="default">Dark Matrix (Tactical Night)</option>
-                  <option value="tactical">Dark Gray Minimalist</option>
+                  <option value="default">Dark Canvas (Obsidian Night)</option>
+                  <option value="tactical">Tactical Gray (Minimalist)</option>
                   <option value="satellite">Satellite Imagery (Aerial)</option>
-                  <option value="street">OpenStreetMap Standard</option>
+                  <option value="street">Street Map (Voyager Color)</option>
                 </select>
               </div>
 

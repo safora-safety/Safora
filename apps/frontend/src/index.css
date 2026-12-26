@@ -131,6 +131,13 @@ body {
   animation: beaconPulse 2s infinite;
 }
 
+/* Crisp deep-obsidian styling for CARTO Dark Matter ("Dark Canvas") tiles */
+.dark-canvas-tiles .leaflet-tile,
+.leaflet-tile.dark-canvas-tiles,
+.leaflet-layer.dark-canvas-tiles .leaflet-tile {
+  filter: brightness(0.84) contrast(1.22) saturate(1.15) !important;
+}
+
 /* Watermark-free High-Tech Dark Matrix Leaflet Tiles */
 .dark-matrix-tiles .leaflet-tile,
 .leaflet-tile.dark-matrix-tiles,

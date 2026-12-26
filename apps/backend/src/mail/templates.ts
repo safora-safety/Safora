@@ -705,5 +705,56 @@ export function renderMailTemplate(
       );
       return { subject, text, html };
     }
+
+    case "role-updated": {
+      const previousRole = sanitizePlainText(vars.previousRole || "user", 32).toUpperCase();
+      const newRole = sanitizePlainText(vars.newRole || "user", 32).toUpperCase();
+      const timestamp = formatDateReadable(vars.changedAt || new Date().toISOString());
+      const isStaff = newRole === "ADMIN" || newRole === "MODERATOR";
+      const portalUrlRaw = String(vars.portalUrl || "https://safora-admin.onrender.com").trim();
+      const portalUrl = portalUrlRaw.startsWith("https://") || portalUrlRaw.startsWith("http://")
+        ? portalUrlRaw
+        : "https://safora-admin.onrender.com";
+      const subject = `Your Safora account role was updated to ${newRole}`;
+      const text = [
+        `Hi ${name},`,
+        "",
+        `An administrator updated your Safora role from ${previousRole} to ${newRole} on ${timestamp}.`,
+        isStaff
+          ? `You can now sign in to the Operations Command Portal at ${portalUrl} using your existing Safora email and password.`
+          : "Your access to the Operations Command Portal has been removed and active sessions were signed out.",
+        "",
+        "If you did not expect this change, please contact your Safora administrator.",
+        "",
+        SAFETY_FOOTER_TEXT,
+      ].join("\n");
+      const html = wrapHtml(
+        "Account role updated",
+        `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">Hi ${safeName}, an administrator updated your Safora account clearance.</p>
+         ${renderDetailRows([
+           { label: "Previous Role", value: previousRole },
+           { label: "New Role", value: newRole },
+           { label: "Effective", value: timestamp },
+         ])}
+         ${
+           isStaff
+             ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:14px 0;">
+                  <tr>
+                    <td style="border-radius:8px;background:#0d9488;">
+                      <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 18px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;">Open Operations Portal</a>
+                    </td>
+                  </tr>
+                </table>
+                ${renderCallout("Use your existing Safora email and password to sign in. Only permissions assigned to your role will be visible.", "brand")}`
+             : renderCallout("Your staff portal permissions were removed and existing sessions were signed out for security.", "warning")
+         }`,
+        {
+          tone: isStaff ? "brand" : "warning",
+          badge: newRole,
+          preheader: `Your Safora role changed from ${previousRole} to ${newRole}.`,
+        },
+      );
+      return { subject, text, html };
+    }
   }
 }

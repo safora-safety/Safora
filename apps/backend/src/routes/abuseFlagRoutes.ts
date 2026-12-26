@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createAbuseFlag,
   listAbuseFlags,
+  listMyAbuseFlags,
   updateAbuseFlag,
 } from "../controllers/abuseFlagController";
 import { authMiddleware, requireAdmin, requireStaff } from "../middleware/auth";
@@ -20,6 +21,14 @@ router.post(
   requireStaff as any,
   validateBody(createAbuseFlagSchema),
   createAbuseFlag as any,
+);
+
+// Staff can view the status of abuse flags they personally submitted
+router.get(
+  "/mine",
+  authMiddleware as any,
+  requireStaff as any,
+  listMyAbuseFlags as any,
 );
 
 // Admin-only abuse flag queue management

@@ -212,9 +212,15 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="text-xs font-semibold text-white">
               {user?.name || 'Command Dispatcher'}
             </div>
-            <div className="text-[10px] uppercase font-mono text-indigo-400">
+            <span
+              className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] uppercase font-mono font-bold tracking-wider border ${
+                user?.role === 'admin'
+                  ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40'
+                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+              }`}
+            >
               {user?.role || 'Unknown'}
-            </div>
+            </span>
           </div>
 
           <button

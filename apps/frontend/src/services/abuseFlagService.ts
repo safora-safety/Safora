@@ -181,6 +181,19 @@ export const abuseFlagService = {
     return normalizeAbuseFlag(rawFlag);
   },
 
+  async getMyAbuseFlags(status?: AbuseFlagStatus): Promise<AbuseFlagsResponse> {
+    const params = status ? { status } : undefined;
+    const res = await apiClient.get<{
+      success?: boolean;
+      flags?: any[];
+      counts?: any;
+    }>('/abuse-flags/mine', { params });
+    const rawList = Array.isArray(res.data?.flags) ? res.data.flags : [];
+    const flags = rawList.map(normalizeAbuseFlag);
+    const counts = computeCounts(flags, res.data?.counts);
+    return { flags, counts };
+  },
+
   async getAbuseFlags(status?: AbuseFlagStatus): Promise<AbuseFlagsResponse> {
     const params = status ? { status } : undefined;
     const res = await apiClient.get<{

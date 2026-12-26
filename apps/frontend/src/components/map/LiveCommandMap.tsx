@@ -83,7 +83,7 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
     matrix: {
       url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a> | SAFORA Operations',
-      className: '',
+      className: 'dark-canvas-tiles',
       label: 'Dark Canvas',
       maxZoom: 20,
       subdomains: 'abcd',
@@ -103,11 +103,12 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
       maxZoom: 18,
     },
     osm: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      attribution: '&copy; Esri | OpenFreeMap / OSM data',
+      url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
       className: '',
       label: 'Street Map',
-      maxZoom: 16,
+      maxZoom: 20,
+      subdomains: 'abcd',
     },
   };
 
@@ -198,7 +199,7 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
         <div
           role="group"
           aria-label="Map layer selector"
-          className="pointer-events-auto ml-auto flex flex-wrap items-center gap-1 p-1 rounded-xl bg-obsidian-850/92 backdrop-blur-md border border-white/10 shadow-xl justify-end"
+          className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center gap-1 p-1 rounded-xl bg-obsidian-850/92 backdrop-blur-md border border-white/10 shadow-xl justify-end"
         >
           <div className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider text-gray-400 border-r border-white/10 mr-0.5">
             <Layers className="w-3.5 h-3.5 text-indigo-400" />

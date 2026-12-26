@@ -119,6 +119,42 @@ export class AbuseFlagRepository {
     return result.rows.map((row: AbuseFlagRow) => toAbuseFlag(row));
   }
 
+  static async findByFlagger(
+    flaggerUserId: number,
+    status?: AbuseFlagStatus,
+  ): Promise<AbuseFlag[]> {
+    const params: any[] = [flaggerUserId];
+    let statusClause = "";
+    if (status) {
+      statusClause = "AND af.status = $2";
+      params.push(status);
+    }
+
+    const result = await db.query(
+      `SELECT
+         af.id,
+         af.flagged_user_id,
+         fu.name AS flagged_user_name,
+         fu.role AS flagged_user_role,
+         af.flagged_by,
+         af.reason,
+         af.evidence_report_ids,
+         af.status,
+         af.reviewed_at,
+         af.created_at
+       FROM abuse_flags af
+       LEFT JOIN users fu ON af.flagged_user_id = fu.id
+       WHERE af.flagged_by = $1 ${statusClause}
+       ORDER BY
+         CASE WHEN af.status = 'open' THEN 0 ELSE 1 END ASC,
+         af.created_at DESC
+       LIMIT 100;`,
+      params,
+    );
+
+    return result.rows.map((row: AbuseFlagRow) => toAbuseFlag(row));
+  }
+
   static async countByStatus(): Promise<{
     open: number;
     actioned: number;

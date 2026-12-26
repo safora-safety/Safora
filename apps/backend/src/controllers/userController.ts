@@ -36,6 +36,30 @@ async function cleanupUserActiveState(userId: number): Promise<void> {
   disconnectUserSockets(userId);
 }
 
+const ROLE_RANK: Record<string, number> = {
+  user: 0,
+  moderator: 1,
+  admin: 2,
+};
+
+function maskEmail(email?: string | null): string | null {
+  if (!email) return null;
+  const trimmed = String(email).trim();
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0) return "***";
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx);
+  const prefix = local.slice(0, 1);
+  return `${prefix}***${domain}`;
+}
+
+function maskPhone(phone?: string | null): string | null {
+  if (!phone) return null;
+  const digits = String(phone).trim();
+  if (digits.length <= 4) return "••••";
+  return `••••••${digits.slice(-4)}`;
+}
+
 export async function listUsers(
   req: AuthenticatedRequest,
   res: Response,
@@ -51,12 +75,31 @@ export async function listUsers(
       : 50;
     const offset = (page - 1) * limit;
 
+    const isModeratorView = req.user?.role === "moderator";
     const [rows, total] = await Promise.all([
-      UserRepository.findAll({ search, role, limit, offset }),
-      UserRepository.countAll({ search, role }),
+      UserRepository.findAll({
+        search,
+        role,
+        limit,
+        offset,
+        nameOnlySearch: isModeratorView,
+      }),
+      UserRepository.countAll({
+        search,
+        role,
+        nameOnlySearch: isModeratorView,
+      }),
     ]);
 
-    const users = rows.map((row) => UserModel.fromRow(row));
+    const users = rows.map((row) => {
+      const model = UserModel.fromRow(row);
+      if (!isModeratorView) return model;
+      return {
+        ...model,
+        email: maskEmail(model.email) || "",
+        phone: maskPhone(model.phone) || undefined,
+      };
+    });
 
     res.status(200).json({
       success: true,
@@ -143,16 +186,60 @@ export async function updateUserRole(
       return;
     }
 
-    const updated = await UserRepository.updateRole(id, role);
+    const existing = await UserRepository.findById(id);
+    if (!existing) {
+      res.status(404).json({ success: false, message: "User not found" });
+      return;
+    }
+
+    const previousRole = String(existing.role || "user");
+    const isDowngrade = (ROLE_RANK[role] ?? 0) < (ROLE_RANK[previousRole] ?? 0);
+
+    const updated = await UserRepository.updateRole(id, role, isDowngrade);
     if (!updated) {
       res.status(404).json({ success: false, message: "User not found" });
       return;
     }
 
-    // Disconnect active sockets so role downgrades take effect immediately
-    // (staff room membership is assigned at handshake time).
-    if (role === "user") {
+    // Disconnect active sockets & revoke refresh tokens on any role downgrade
+    // (including admin -> moderator) so reduced clearance applies immediately.
+    if (isDowngrade) {
+      await RefreshTokenService.revokeAllForUser(id).catch(() => {});
       disconnectUserSockets(id);
+    }
+
+    // Record staff audit entry (best effort; do not block if audit query mocked/unavailable)
+    if (previousRole !== role) {
+      db.query(
+        `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)
+         VALUES ($1, 'user_role_change', 'user', $2, $3::jsonb);`,
+        [
+          req.user?.id ?? null,
+          id,
+          JSON.stringify({
+            previousRole,
+            newRole: role,
+            actorRole: req.user?.role,
+          }),
+        ],
+      ).catch(() => {});
+
+      // Non-blocking role-update email notification
+      if (updated.email && !updated.email_bounced_at) {
+        MailService.enqueue(
+          "role-updated",
+          updated.email,
+          {
+            name: updated.name || "there",
+            previousRole,
+            newRole: role,
+            changedAt: new Date().toISOString(),
+            portalUrl:
+              process.env.ADMIN_PORTAL_URL || "https://safora-admin.onrender.com",
+          },
+          2,
+        ).catch(() => {});
+      }
     }
 
     res.status(200).json({

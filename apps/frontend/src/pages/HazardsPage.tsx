@@ -62,6 +62,7 @@ export const HazardsPage: React.FC = () => {
     title?: string;
   } | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const [rejectReasonPreset, setRejectReasonPreset] = useState<string>('');
   const [submittingResolution, setSubmittingResolution] = useState(false);
 
   // Manual Admin Hazard Pin Modal State
@@ -573,7 +574,10 @@ export const HazardsPage: React.FC = () => {
       {/* High-Resolution Photo & Evidence Inspector Modal */}
       <Modal
         isOpen={Boolean(inspectedReport && inspectedReport.photoUrl)}
-        onClose={() => setInspectedReport(null)}
+        onClose={() => {
+          setRejectReasonPreset('');
+          setInspectedReport(null);
+        }}
         title={
           inspectedReport
             ? `Hazard Evidence: #${inspectedReport.id} • ${inspectedReport.title}`
@@ -689,43 +693,88 @@ export const HazardsPage: React.FC = () => {
                   )}
               </div>
 
-              {/* Fast Triage Buttons */}
-              <div className="flex items-center gap-2">
-                {inspectedReport.status !== 'active' && (
-                  <button
-                    onClick={() => {
-                      handleModerateSingle(inspectedReport.id, 'active');
-                      setInspectedReport(null);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Approve</span>
-                  </button>
-                )}
+              {/* Fast Triage Buttons + Reject Reason Presets */}
+              <div className="w-full space-y-2.5">
                 {inspectedReport.status !== 'fake' && (
-                  <button
-                    onClick={() => {
-                      handleModerateSingle(inspectedReport.id, 'fake');
-                      setInspectedReport(null);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-red-600/80 hover:bg-red-600 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Dismiss Fake</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-mono uppercase text-gray-400 mr-1">
+                      Reject Reason:
+                    </span>
+                    {[
+                      'Spam / unrelated',
+                      'Duplicate report',
+                      'Wrong location',
+                      'Unclear photo',
+                      'Already resolved',
+                    ].map((reason) => (
+                      <button
+                        key={reason}
+                        type="button"
+                        onClick={() =>
+                          setRejectReasonPreset((prev) =>
+                            prev === reason ? '' : reason
+                          )
+                        }
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono border transition-colors ${
+                          rejectReasonPreset === reason
+                            ? 'bg-red-500/20 border-red-500/50 text-red-200'
+                            : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {reason}
+                      </button>
+                    ))}
+                  </div>
                 )}
-                {inspectedReport.status !== 'duplicate' && (
-                  <button
-                    onClick={() => {
-                      handleModerateSingle(inspectedReport.id, 'duplicate');
-                      setInspectedReport(null);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-600 text-white text-xs font-semibold transition-colors"
-                  >
-                    Duplicate
-                  </button>
-                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {inspectedReport.status !== 'active' && (
+                    <button
+                      onClick={() => {
+                        handleModerateSingle(inspectedReport.id, 'active');
+                        setRejectReasonPreset('');
+                        setInspectedReport(null);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Approve</span>
+                    </button>
+                  )}
+                  {inspectedReport.status !== 'fake' && (
+                    <button
+                      onClick={() => {
+                        handleModerateSingle(
+                          inspectedReport.id,
+                          'fake',
+                          rejectReasonPreset || undefined
+                        );
+                        setRejectReasonPreset('');
+                        setInspectedReport(null);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-red-600/80 hover:bg-red-600 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Dismiss Fake</span>
+                    </button>
+                  )}
+                  {inspectedReport.status !== 'duplicate' && (
+                    <button
+                      onClick={() => {
+                        handleModerateSingle(
+                          inspectedReport.id,
+                          'duplicate',
+                          'Duplicate report'
+                        );
+                        setRejectReasonPreset('');
+                        setInspectedReport(null);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-600 text-white text-xs font-semibold transition-colors"
+                    >
+                      Duplicate
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
