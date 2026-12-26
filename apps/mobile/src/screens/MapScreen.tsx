@@ -13,6 +13,7 @@ import {
   ScrollView,
   Linking,
   Platform,
+  Keyboard,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -110,6 +111,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const mapRef = useRef<OpenMapViewRef | null>(null);
   const searchSeqRef = useRef(0);
   const routeSeqRef = useRef(0);
+  const suppressNextSearchRef = useRef(false);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [coords, setCoords] = useState<LocationCoordinates>(CAMPUS_COORDINATES);
   const [userLivePos, setUserLivePos] =
@@ -312,6 +314,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
   // Debounced search for places with AbortController cancellation
   useEffect(() => {
+    if (suppressNextSearchRef.current) {
+      suppressNextSearchRef.current = false;
+      return;
+    }
     if (!searchQuery.trim() || searchQuery.length < 2) {
       searchSeqRef.current++;
       setIsSearching(false);
@@ -556,13 +562,21 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   };
 
   const handleSelectSearchResult = async (item: PlaceSearchResult) => {
+    if (blurTimerRef.current) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+    searchSeqRef.current++;
+    suppressNextSearchRef.current = true;
+    Keyboard.dismiss();
+    setIsSearching(false);
+    setSearchResults([]);
+    setIsSearchFocused(false);
+    setSearchQuery(item.name);
     saveRecentSearch(item)
       .then(() => getRecentSearches())
       .then(setRecentSearches)
       .catch(() => {});
-    setSearchQuery(item.name);
-    setSearchResults([]);
-    setIsSearchFocused(false);
     setCoords(prev => ({
       ...prev,
       latitude: item.latitude,
@@ -989,7 +1003,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               }
             }}
             searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
+            onSearchChange={text => {
+              suppressNextSearchRef.current = false;
+              setIsSearchFocused(true);
+              setSearchQuery(text);
+            }}
             onFocus={() => {
               if (blurTimerRef.current) {
                 clearTimeout(blurTimerRef.current);
@@ -999,6 +1017,26 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               getRecentSearches()
                 .then(setRecentSearches)
                 .catch(() => {});
+              // Re-query immediately when refocusing an existing search term so suggestions never stay blank
+              if (searchQuery.trim().length >= 2 && searchResults.length === 0) {
+                const mySeq = ++searchSeqRef.current;
+                setIsSearching(true);
+                searchPlaces(searchQuery.trim(), {
+                  latitude: userLivePos.latitude,
+                  longitude: userLivePos.longitude,
+                })
+                  .then(results => {
+                    if (mySeq === searchSeqRef.current) {
+                      setSearchResults(results);
+                    }
+                  })
+                  .catch(() => {})
+                  .finally(() => {
+                    if (mySeq === searchSeqRef.current) {
+                      setIsSearching(false);
+                    }
+                  });
+              }
             }}
             onBlur={() => {
               // Slight delay so taps on dropdown rows register before closing
@@ -1097,9 +1135,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                         name="clock"
                         size={14}
                         color={colors.textMuted}
-                        style={{ marginRight: 10 }}
                       />
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <Text
                           style={[
                             styles.resultName,
@@ -1131,7 +1168,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             )}
 
           {/* Search Results Dropdown (Floating below Capsule) */}
-          {searchResults.length > 0 && (
+          {isSearchFocused && searchResults.length > 0 && (
             <View
               style={[
                 styles.searchResultsBox,
@@ -1160,14 +1197,14 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                       name="map-pin"
                       size={15}
                       color="#EF4444"
-                      style={{ marginRight: 10, marginTop: 2 }}
                     />
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <Text
                         style={[
                           styles.resultName,
                           { color: colors.textPrimary },
                         ]}
+                        numberOfLines={1}
                       >
                         {item.name}
                       </Text>
@@ -2208,7 +2245,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     overflow: 'hidden',
-    elevation: 10,
+    elevation: 12,
+    zIndex: 50,
     maxHeight: 220,
   },
   searchResultItem: {

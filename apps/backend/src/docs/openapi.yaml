@@ -331,6 +331,30 @@ paths:
           description: Incorrect current password
 
   /users:
+    post:
+      summary: Create a user or staff account (Admin-only; pre-verified, emails temporary password)
+      tags: [Users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 120 }
+                email: { type: string, format: email }
+                phone: { type: string }
+                password: { type: string, minLength: 8, maxLength: 128 }
+                role:
+                  type: string
+                  enum: [user, moderator, admin]
+                  default: user
+      responses:
+        '201':
+          description: User created and staff-welcome email queued (no OTP sent)
+        '409':
+          description: Email already exists
     get:
       summary: List users (Staff-only, paginated)
       tags: [Users]

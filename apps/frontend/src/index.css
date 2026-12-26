@@ -131,11 +131,11 @@ body {
   animation: beaconPulse 2s infinite;
 }
 
-/* Crisp deep-obsidian styling for CARTO Dark Matter ("Dark Canvas") tiles */
+/* Crisp deep-obsidian dark inversion for key-free Esri World_Street_Map ("Dark Canvas") tiles */
 .dark-canvas-tiles .leaflet-tile,
 .leaflet-tile.dark-canvas-tiles,
 .leaflet-layer.dark-canvas-tiles .leaflet-tile {
-  filter: brightness(0.84) contrast(1.22) saturate(1.15) !important;
+  filter: invert(100%) hue-rotate(180deg) brightness(86%) contrast(116%) saturate(65%) !important;
 }
 
 /* Watermark-free High-Tech Dark Matrix Leaflet Tiles */

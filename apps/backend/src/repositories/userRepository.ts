@@ -69,6 +69,31 @@ export class UserRepository {
     return result.rows[0];
   }
 
+  static async createUserByAdmin(data: {
+    name: string;
+    email: string;
+    phone?: string | null;
+    passwordHash: string;
+    role: "user" | "moderator" | "admin";
+  }): Promise<UserRow> {
+    const result = await db.query(
+      `INSERT INTO users (
+         name, email, phone, password, auth_provider, role,
+         email_verified_at, age_confirmed_18_plus, age_confirmed_at, age_notice_ack
+       )
+       VALUES ($1, $2, $3, $4, 'local', $5, CURRENT_TIMESTAMP, TRUE, CURRENT_TIMESTAMP, TRUE)
+       RETURNING ${USER_PUBLIC_COLUMNS};`,
+      [
+        data.name.trim(),
+        data.email.toLowerCase().trim(),
+        data.phone || null,
+        data.passwordHash,
+        data.role,
+      ],
+    );
+    return result.rows[0];
+  }
+
   static async updateUser(
     id: string | number,
     data: {

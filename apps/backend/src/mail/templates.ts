@@ -115,6 +115,15 @@ function renderBulletList(items: string[], heading?: string): string {
     <ul style="margin:0 0 12px;padding-left:20px;">${lis}</ul>`;
 }
 
+function getBrandLogoUrl(): string {
+  const raw = (
+    process.env.BRAND_LOGO_URL || "https://safora-admin.onrender.com/favicon.png"
+  ).trim();
+  return raw.startsWith("https://") || raw.startsWith("http://")
+    ? raw
+    : "https://safora-admin.onrender.com/favicon.png";
+}
+
 function wrapHtml(
   title: string,
   bodyHtml: string,
@@ -153,7 +162,9 @@ function wrapHtml(
                   <td style="vertical-align:middle;">
                     <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                       <tr>
-                        <td style="width:32px;height:32px;background:${s.accent};border-radius:8px;text-align:center;vertical-align:middle;font-size:15px;font-weight:800;color:#ffffff;line-height:32px;">S</td>
+                        <td style="width:36px;height:36px;vertical-align:middle;">
+                          <img src="${escapeHtml(getBrandLogoUrl())}" width="36" height="36" alt="Safora" style="display:block;width:36px;height:36px;border-radius:9px;border:1px solid rgba(255,255,255,0.12);outline:none;text-decoration:none;background:#070a11;" />
+                        </td>
                         <td style="padding-left:10px;vertical-align:middle;">
                           <div style="font-size:16px;font-weight:800;letter-spacing:1.4px;color:#ffffff;line-height:1.1;">SAFORA</div>
                           <div style="font-size:11px;color:#94a3b8;line-height:1.2;margin-top:1px;">Personal Safety &amp; Guardian Network</div>
@@ -701,6 +712,69 @@ export function renderMailTemplate(
           tone: "danger",
           badge: `SOS Tier ${tier}`,
           preheader: `URGENT: SOS alert for ${walkerName}. Open Safora or call 112.`,
+        },
+      );
+      return { subject, text, html };
+    }
+
+    case "staff-welcome": {
+      const roleLabel = sanitizePlainText(vars.role || "moderator", 32).toUpperCase();
+      const loginEmail = sanitizePlainText(vars.email || "", 160);
+      const tempPassword = String(vars.password || "").slice(0, 128);
+      const isStaff = roleLabel === "ADMIN" || roleLabel === "MODERATOR";
+      const portalUrlRaw = String(vars.portalUrl || "https://safora-admin.onrender.com").trim();
+      const portalUrl =
+        portalUrlRaw.startsWith("https://") || portalUrlRaw.startsWith("http://")
+          ? portalUrlRaw
+          : "https://safora-admin.onrender.com";
+      const subject = isStaff
+        ? `Your Safora ${roleLabel} account credentials`
+        : "Your Safora account has been created";
+      const text = [
+        `Hi ${name},`,
+        "",
+        `An administrator has created your Safora account (${roleLabel}). Your email is already verified — no verification code is needed.`,
+        "",
+        `Login email: ${loginEmail}`,
+        `Temporary password: ${tempPassword}`,
+        ...(isStaff ? [`Operations portal: ${portalUrl}`] : []),
+        "",
+        "For your security, please change this password after your first sign-in.",
+        "If you did not expect this account, contact your Safora administrator immediately.",
+        "",
+        SAFETY_FOOTER_TEXT,
+      ].join("\n");
+      const html = wrapHtml(
+        isStaff ? `Welcome, ${roleLabel}` : "Your Safora account is ready",
+        `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">Hi ${safeName}, an administrator has created your Safora account with <strong>${escapeHtml(roleLabel)}</strong> clearance. Your email is already verified — you can sign in right away.</p>
+         ${renderDetailRows([
+           { label: "Role", value: roleLabel },
+           { label: "Login Email", value: loginEmail },
+         ])}
+         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:18px 0;">
+           <tr>
+             <td align="center" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px;">
+               <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#64748b;margin-bottom:6px;">Temporary Password</div>
+               <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:20px;font-weight:800;letter-spacing:1px;color:#0f172a;word-break:break-all;">${escapeHtml(tempPassword)}</div>
+             </td>
+           </tr>
+         </table>
+         ${
+           isStaff
+             ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:14px 0;">
+                  <tr>
+                    <td style="border-radius:8px;background:#0d9488;">
+                      <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 18px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;">Sign In to Operations Portal</a>
+                    </td>
+                  </tr>
+                </table>`
+             : ""
+         }
+         ${renderCallout("For your security, please change this temporary password in <strong>Settings</strong> immediately after your first sign-in.", "warning")}`,
+        {
+          tone: "brand",
+          badge: roleLabel,
+          preheader: `Your Safora ${roleLabel} account is ready. Sign in with your temporary password.`,
         },
       );
       return { subject, text, html };

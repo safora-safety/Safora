@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   listUsers,
   getUserStats,
+  createUserByAdmin,
   updateUserRole,
   updateUserStatus,
   updateFcmToken,
@@ -63,6 +64,9 @@ router.post(
 // Staff and Admins can view user directory and statistics
 router.get("/", requireStaff as any, listUsers);
 router.get("/stats", requireStaff as any, getUserStats);
+
+// Admin-only user/staff creation (skips OTP verification, emails temporary password)
+router.post("/", requireAdmin as any, createUserByAdmin);
 
 // Elevation or suspension actions require Super/Admin role
 router.patch("/:id/role", requireAdmin as any, updateUserRole);

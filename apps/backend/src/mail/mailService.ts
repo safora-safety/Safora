@@ -22,6 +22,7 @@ const REDACT_VARS_TEMPLATES = new Set<string>([
   "verify-email",
   "reset-password",
   "guardian-invite",
+  "staff-welcome",
 ]);
 
 export interface MailConfig {

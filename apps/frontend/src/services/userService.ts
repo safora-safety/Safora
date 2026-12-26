@@ -106,26 +106,13 @@ export const userService = {
       name: data.name,
       email: data.email,
       password: data.password,
+      role: data.role || 'user',
     };
     if (data.phone && data.phone.trim()) {
       payload.phone = data.phone.trim();
     }
-    const res = await apiClient.post<{ success: boolean; user: User; token: string }>('/auth/register', payload);
-    const createdUser = res.data.user;
-    if (data.role && data.role !== 'user') {
-      try {
-        return await this.updateUserRole(createdUser.id, data.role);
-      } catch (roleErr: any) {
-        const err = new Error(
-          roleErr?.response?.data?.message ||
-            `User '${createdUser.name}' was created as a standard user, but assigning role '${data.role.toUpperCase()}' failed.`
-        ) as Error & { userCreated?: boolean; createdUser?: User };
-        err.userCreated = true;
-        err.createdUser = createdUser;
-        throw err;
-      }
-    }
-    return createdUser;
+    const res = await apiClient.post<{ success: boolean; user: User }>('/users', payload);
+    return res.data.user;
   },
 
   async getDeletionRequests(): Promise<DeletionRequestItem[]> {

@@ -9,6 +9,7 @@ export type MailTemplateName =
   | "account-suspended"
   | "account-reactivated"
   | "role-updated"
+  | "staff-welcome"
   | "guardian-invite"
   | "guardian-accepted"
   | "guardian-declined"
