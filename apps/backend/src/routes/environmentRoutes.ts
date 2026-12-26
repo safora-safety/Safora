@@ -318,6 +318,149 @@ advisoriesRouter.delete(
 
 export const safePlacesRouter = Router();
 
+interface OverpassSafePlace {
+  id: number;
+  type: string;
+  name: string;
+  phone: string | null;
+  openingHours: string | null;
+  latitude: number;
+  longitude: number;
+  distanceMeters: number;
+  isVerifiedStop: false;
+}
+
+const OVERPASS_CACHE_TTL_MS = 30 * 60 * 1000;
+const OVERPASS_CACHE_MAX = 60;
+const overpassCache = new Map<
+  string,
+  { expiresAt: number; places: Omit<OverpassSafePlace, "distanceMeters">[] }
+>();
+
+function haversineMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function classifyOverpassType(tags: Record<string, string>): string | null {
+  const amenity = (tags.amenity || "").toLowerCase();
+  if (amenity === "police") return "police";
+  if (amenity === "hospital") return "hospital";
+  if (amenity === "clinic" || amenity === "doctors") return "clinic";
+  if (amenity === "pharmacy") return "pharmacy";
+  if (amenity === "fire_station") return "fire_station";
+  if (amenity === "fuel") return "fuel";
+  if (
+    tags.public_transport === "station" ||
+    amenity === "bus_station" ||
+    tags.railway === "station"
+  ) {
+    return "transit";
+  }
+  return null;
+}
+
+async function fetchOverpassSafePlaces(
+  lat: number,
+  lng: number,
+  radiusMeters: number,
+): Promise<OverpassSafePlace[]> {
+  const cellRadius = Math.min(Math.max(1000, Math.round(radiusMeters)), 8000);
+  const key = `${lat.toFixed(2)},${lng.toFixed(2)},${Math.round(cellRadius / 1000)}km`;
+  const cached = overpassCache.get(key);
+  let rawPlaces: Omit<OverpassSafePlace, "distanceMeters">[] | null =
+    cached && cached.expiresAt > Date.now() ? cached.places : null;
+
+  if (!rawPlaces) {
+    const query = `[out:json][timeout:5];(
+      nwr["amenity"~"^(police|hospital|clinic|pharmacy|fire_station|fuel|bus_station)$"](around:${cellRadius},${lat},${lng});
+      nwr["railway"="station"](around:${cellRadius},${lat},${lng});
+    );out center 80;`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
+    try {
+      const response = await fetch("https://overpass-api.de/api/interpreter", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": "SaforaSafetyApp/2.0",
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: controller.signal,
+      });
+      if (!response.ok) return [];
+      const json: any = await response.json();
+      const elements: any[] = Array.isArray(json?.elements) ? json.elements : [];
+      const collected: Omit<OverpassSafePlace, "distanceMeters">[] = [];
+
+      for (const el of elements) {
+        const tags: Record<string, string> = el?.tags || {};
+        const type = classifyOverpassType(tags);
+        if (!type) continue;
+        const pLat = Number(el?.lat ?? el?.center?.lat);
+        const pLng = Number(el?.lon ?? el?.center?.lon);
+        if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
+        const name = (
+          tags["name:en"] ||
+          tags.name ||
+          tags.brand ||
+          `${type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}`
+        )
+          .trim()
+          .slice(0, 120);
+        const phone = (tags.phone || tags["contact:phone"] || "").trim() || null;
+        const openingHours = (tags.opening_hours || "").trim() || null;
+        collected.push({
+          id: 900000000 + (Number(el.id) % 100000000),
+          type,
+          name,
+          phone,
+          openingHours,
+          latitude: pLat,
+          longitude: pLng,
+          isVerifiedStop: false,
+        });
+      }
+
+      if (overpassCache.size >= OVERPASS_CACHE_MAX) {
+        const firstKey = overpassCache.keys().next().value;
+        if (firstKey) overpassCache.delete(firstKey);
+      }
+      overpassCache.set(key, {
+        expiresAt: Date.now() + OVERPASS_CACHE_TTL_MS,
+        places: collected,
+      });
+      rawPlaces = collected;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return rawPlaces
+    .map((p) => ({
+      ...p,
+      distanceMeters: haversineMeters(lat, lng, p.latitude, p.longitude),
+    }))
+    .filter((p) => p.distanceMeters <= radiusMeters)
+    .sort((a, b) => a.distanceMeters - b.distanceMeters);
+}
+
 safePlacesRouter.get(
   "/nearby",
   optionalAuth as any,
@@ -328,8 +471,8 @@ safePlacesRouter.get(
       const rawRadius = Number(req.query.radius);
       const radius =
         Number.isFinite(rawRadius) && rawRadius > 0
-          ? Math.min(Math.max(100, rawRadius), 10000)
-          : 2000;
+          ? Math.min(Math.max(100, rawRadius), 15000)
+          : 5000;
       const includeInactive =
         String(req.query.includeInactive || "").toLowerCase() === "true" &&
         req.user?.role === "admin";
@@ -343,7 +486,7 @@ safePlacesRouter.get(
            FROM safe_places
            WHERE ST_DWithin(location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography, $3)
            ORDER BY distance_meters ASC
-           LIMIT 50;`,
+           LIMIT 80;`,
           [lat, lng, radius],
         ),
         db.query(
@@ -355,24 +498,49 @@ safePlacesRouter.get(
            WHERE ($4::boolean = TRUE OR is_active = TRUE)
              AND ST_DWithin(location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography, $3)
            ORDER BY is_active DESC, distance_meters ASC
-           LIMIT 50;`,
+           LIMIT 60;`,
           [lat, lng, radius, includeInactive],
         ),
       ]);
 
+      const dbPlaces: OverpassSafePlace[] = placesRes.rows.map((r: any) => ({
+        id: Number(r.id),
+        type: r.type,
+        name: r.name,
+        phone: r.phone || null,
+        openingHours: r.opening_hours || null,
+        latitude: Number(r.latitude),
+        longitude: Number(r.longitude),
+        distanceMeters: Number(r.distance_meters),
+        isVerifiedStop: false as const,
+      }));
+
+      let mergedPlaces = dbPlaces;
+      if (dbPlaces.length < 10) {
+        const livePlaces = await fetchOverpassSafePlaces(lat, lng, radius);
+        if (livePlaces.length > 0) {
+          const extras = livePlaces.filter(
+            (lp) =>
+              !dbPlaces.some(
+                (dp) =>
+                  dp.type === lp.type &&
+                  haversineMeters(
+                    dp.latitude,
+                    dp.longitude,
+                    lp.latitude,
+                    lp.longitude,
+                  ) < 60,
+              ),
+          );
+          mergedPlaces = [...dbPlaces, ...extras]
+            .sort((a, b) => a.distanceMeters - b.distanceMeters)
+            .slice(0, 80);
+        }
+      }
+
       res.status(200).json({
         success: true,
-        places: placesRes.rows.map((r: any) => ({
-          id: Number(r.id),
-          type: r.type,
-          name: r.name,
-          phone: r.phone || null,
-          openingHours: r.opening_hours || null,
-          latitude: Number(r.latitude),
-          longitude: Number(r.longitude),
-          distanceMeters: Number(r.distance_meters),
-          isVerifiedStop: false,
-        })),
+        places: mergedPlaces,
         safeStops: stopsRes.rows.map(serializeSafeStop),
       });
     } catch (err) {

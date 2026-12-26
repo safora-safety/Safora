@@ -34,6 +34,19 @@ export interface PlaceAuditResult {
   message?: string;
 }
 
+function wmoCodeToCondition(code: number): string {
+  if (code === 0) return 'Clear';
+  if (code <= 3) return 'Partly Cloudy';
+  if (code === 45 || code === 48) return 'Fog';
+  if (code >= 51 && code <= 57) return 'Drizzle';
+  if (code >= 61 && code <= 67) return 'Rain';
+  if (code >= 71 && code <= 77) return 'Snow';
+  if (code >= 80 && code <= 82) return 'Rain Showers';
+  if (code >= 85 && code <= 86) return 'Snow Showers';
+  if (code >= 95) return 'Thunderstorm';
+  return 'Cloudy';
+}
+
 export class EnvironmentService {
   /**
    * ENG-7: Soft-failing remote version check (returns null on error).
@@ -74,7 +87,8 @@ export class EnvironmentService {
   }
 
   /**
-   * WX-1: Soft-failing weather fetch (returns null on error so UI stays calm).
+   * WX-1: Proxies via Safora backend first; falls back directly to free Open-Meteo
+   * from the device IP so cloud throttling or cold starts never leave the card stuck.
    */
   static async getWeather(
     lat: number,
@@ -93,9 +107,49 @@ export class EnvironmentService {
         },
         timeout: 6000,
       });
-      return res.data.weather ?? null;
+      if (res.data?.weather) {
+        return res.data.weather;
+      }
+    } catch {
+      // Fall through to direct Open-Meteo fetch
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const url =
+        `https://api.open-meteo.com/v1/forecast` +
+        `?latitude=${encodeURIComponent(lat.toFixed(3))}` +
+        `&longitude=${encodeURIComponent(lng.toFixed(3))}` +
+        `&current=temperature_2m,precipitation,wind_speed_10m,weather_code`;
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) return null;
+      const data = await response.json();
+      const cur = data?.current;
+      if (!cur) return null;
+      const code = Number(cur.weather_code ?? 0);
+      const precip = Number(cur.precipitation ?? 0);
+      const temp = Number(cur.temperature_2m);
+      const wind = Number(cur.wind_speed_10m);
+      const heavyRain = precip >= 7.5 || code >= 95;
+      return {
+        gridCell: `${lat.toFixed(2)},${lng.toFixed(2)}`,
+        temperatureC: Number.isFinite(temp) ? temp : null,
+        precipitationMm: Number.isFinite(precip) ? precip : 0,
+        windSpeedKmh: Number.isFinite(wind) ? wind : null,
+        weatherCode: Number.isFinite(code) ? code : 0,
+        conditionLabel: wmoCodeToCondition(code),
+        cautionBanner: heavyRain
+          ? 'Heavy rain expected — waterlogging risk is elevated.'
+          : null,
+        waterloggingMultiplier: heavyRain ? 1.5 : 1.0,
+        attribution: 'Weather data by Open-Meteo.com (CC BY 4.0)',
+        fetchedAt: new Date().toISOString(),
+      };
     } catch {
       return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -120,12 +174,12 @@ export class EnvironmentService {
   static async getNearbySafePlaces(
     lat: number,
     lng: number,
-    radius = 2000,
+    radius = 5000,
   ): Promise<{ places: SafePlace[]; safeStops: SafeStop[] }> {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       return { places: [], safeStops: [] };
     }
-    const safeRadius = Number.isFinite(radius) && radius > 0 ? radius : 2000;
+    const safeRadius = Number.isFinite(radius) && radius > 0 ? radius : 5000;
     try {
       const res = await apiClient.get<{
         success: boolean;

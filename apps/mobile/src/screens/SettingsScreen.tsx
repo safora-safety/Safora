@@ -36,6 +36,10 @@ import {
   clearDuressCodeword,
 } from '../services/duressCodewordService';
 import {
+  saveSafetyCodesToServer,
+  syncSafetyCodesFromServer,
+} from '../services/safetyCodesSyncService';
+import {
   BatteryOptimizationService,
   DeviceInfo,
 } from '../services/batteryOptimizationService';
@@ -81,10 +85,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isCancellingDeletion, setIsCancellingDeletion] = useState(false);
   const [hasDuressPin, setHasDuressPin] = useState(false);
+  const [savedDuressPin, setSavedDuressPin] = useState<string | null>(null);
+  const [revealDuressPin, setRevealDuressPin] = useState(false);
   const [showDuressPinModal, setShowDuressPinModal] = useState(false);
   const [duressPinInput, setDuressPinInput] = useState('');
   const [duressPinError, setDuressPinError] = useState<string | null>(null);
   const [hasDuressCodeword, setHasDuressCodeword] = useState(false);
+  const [savedCodeword, setSavedCodeword] = useState<string | null>(null);
+  const [revealCodeword, setRevealCodeword] = useState(false);
   const [showCodewordModal, setShowCodewordModal] = useState(false);
   const [codewordInput, setCodewordInput] = useState('');
   const [codewordError, setCodewordError] = useState<string | null>(null);
@@ -138,18 +146,42 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     });
     getDuressPin()
       .then(pin => {
-        if (!cancelled) setHasDuressPin(Boolean(pin));
+        if (!cancelled) {
+          setSavedDuressPin(pin);
+          setHasDuressPin(Boolean(pin));
+        }
       })
       .catch(() => {
-        if (!cancelled) setHasDuressPin(false);
+        if (!cancelled) {
+          setSavedDuressPin(null);
+          setHasDuressPin(false);
+        }
       });
     getDuressCodeword()
       .then(cw => {
-        if (!cancelled) setHasDuressCodeword(Boolean(cw));
+        if (!cancelled) {
+          setSavedCodeword(cw);
+          setHasDuressCodeword(Boolean(cw));
+        }
       })
       .catch(() => {
-        if (!cancelled) setHasDuressCodeword(false);
+        if (!cancelled) {
+          setSavedCodeword(null);
+          setHasDuressCodeword(false);
+        }
       });
+
+    if (user && !isGuest) {
+      syncSafetyCodesFromServer()
+        .then(synced => {
+          if (cancelled) return;
+          setSavedDuressPin(synced.duressPin);
+          setHasDuressPin(Boolean(synced.duressPin));
+          setSavedCodeword(synced.duressCodeword);
+          setHasDuressCodeword(Boolean(synced.duressCodeword));
+        })
+        .catch(() => {});
+    }
 
     const refreshNativeStatuses = () => {
       if (Platform.OS !== 'android') return;
@@ -201,22 +233,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     }
     setDuressPinInput('');
     setDuressPinError(null);
+    setRevealDuressPin(false);
     setShowDuressPinModal(true);
   };
 
   const handleSaveDuressPin = async () => {
     setDuressPinError(null);
-    const result = await setDuressPin(duressPinInput);
+    const trimmed = duressPinInput.trim();
+    const result = await setDuressPin(trimmed);
     if (!result.success) {
       setDuressPinError(result.error || 'Invalid duress PIN.');
       return;
     }
+    setSavedDuressPin(trimmed);
     setHasDuressPin(true);
     setShowDuressPinModal(false);
     setDuressPinInput('');
+    const synced = await saveSafetyCodesToServer({ duressPin: trimmed });
     Alert.alert(
       'Duress PIN Saved',
-      'Your Calculator Duress PIN is stored securely in encrypted device Keychain. Enter it and press "=" in the Calculator decoy to trigger a silent SOS.',
+      synced
+        ? 'Your Calculator Duress PIN is saved locally and backed up encrypted to your account (restores automatically on reinstall).'
+        : 'Your Calculator Duress PIN is saved locally. It will sync once you are back online.',
     );
   };
 
@@ -231,6 +269,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           style: 'destructive',
           onPress: async () => {
             await clearDuressPin();
+            await saveSafetyCodesToServer({ duressPin: null });
+            setSavedDuressPin(null);
             setHasDuressPin(false);
             setShowDuressPinModal(false);
             setDuressPinInput('');
@@ -251,27 +291,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     }
     setCodewordInput('');
     setCodewordError(null);
+    setRevealCodeword(false);
     setShowCodewordModal(true);
   };
 
   const handleSaveCodeword = async () => {
     setCodewordError(null);
+    const normalized = codewordInput.trim().toLowerCase().replace(/\s+/g, ' ');
     const res = await setDuressCodeword(codewordInput);
     if (!res.success) {
       setCodewordError(res.error || 'Invalid codeword phrase.');
       return;
     }
+    const localSaved = await getDuressCodeword();
+    setSavedCodeword(localSaved || normalized);
     setHasDuressCodeword(true);
     setShowCodewordModal(false);
     setCodewordInput('');
+    const synced = await saveSafetyCodesToServer({
+      duressCodeword: localSaved || normalized,
+    });
     Alert.alert(
       'Chat Codeword Saved',
-      'Typing this exact phrase in any Safora chat triggers silent SOS with no visible countdown or confirmation. It is stored only on this device.',
+      synced
+        ? 'Typing this exact phrase in any Safora chat triggers silent SOS. It is backed up encrypted to your account (restores automatically on reinstall).'
+        : 'Saved locally on this device. It will sync once you are back online.',
     );
   };
 
   const handleRemoveCodeword = async () => {
     await clearDuressCodeword();
+    await saveSafetyCodesToServer({ duressCodeword: null });
+    setSavedCodeword(null);
     setHasDuressCodeword(false);
     setShowCodewordModal(false);
     setCodewordInput('');
@@ -2018,10 +2069,64 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               }}
             >
               Choose an ordinary 3+ word phrase (min 10 chars, e.g. &ldquo;send
-              me the blue umbrella photo&rdquo;). Checked strictly on this
-              device before sending — triggers silent SOS with zero on-screen
-              indication.
+              me the blue umbrella photo&rdquo;). Synced encrypted to your
+              account so it restores on reinstall.
             </Text>
+            {hasDuressCodeword && savedCodeword ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: 'rgba(16, 185, 129, 0.35)',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  marginBottom: 12,
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      fontWeight: '800',
+                      color: '#10B981',
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.6,
+                    }}
+                  >
+                    Current Saved Phrase
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: '700',
+                      color: colors.textPrimary,
+                      marginTop: 2,
+                    }}
+                    numberOfLines={2}
+                  >
+                    {revealCodeword ? savedCodeword : '••••••••••••••••'}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setRevealCodeword(prev => !prev)}
+                  style={{ padding: 6 }}
+                  accessibilityLabel={
+                    revealCodeword ? 'Hide saved codeword' : 'Show saved codeword'
+                  }
+                >
+                  <Feather
+                    name={revealCodeword ? 'eye-off' : 'eye'}
+                    size={18}
+                    color={colors.textSecondary}
+                  />
+                </TouchableOpacity>
+              </View>
+            ) : null}
             <TextInput
               value={codewordInput}
               onChangeText={t => {
@@ -2293,9 +2398,67 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               }}
             >
               Set a unique 4–6 digit PIN to trigger silent SOS when you enter it
-              and press "=" in the Calculator decoy. There is no default PIN —
-              it is stored strictly in your device's encrypted Keychain.
+              and press "=" in the Calculator decoy. Synced encrypted to your
+              account so it restores on reinstall.
             </Text>
+
+            {hasDuressPin && savedDuressPin ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: 'rgba(16, 185, 129, 0.35)',
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  marginBottom: 12,
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      fontWeight: '800',
+                      color: '#10B981',
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.6,
+                    }}
+                  >
+                    Current Saved PIN
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 17,
+                      fontWeight: '900',
+                      letterSpacing: revealDuressPin ? 5 : 3,
+                      color: colors.textPrimary,
+                      marginTop: 2,
+                    }}
+                  >
+                    {revealDuressPin
+                      ? savedDuressPin
+                      : '•'.repeat(savedDuressPin.length)}
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setRevealDuressPin(prev => !prev)}
+                  style={{ padding: 6 }}
+                  accessibilityLabel={
+                    revealDuressPin ? 'Hide saved PIN' : 'Show saved PIN'
+                  }
+                >
+                  <Feather
+                    name={revealDuressPin ? 'eye-off' : 'eye'}
+                    size={18}
+                    color={colors.textSecondary}
+                  />
+                </TouchableOpacity>
+              </View>
+            ) : null}
 
             <TextInput
               value={duressPinInput}

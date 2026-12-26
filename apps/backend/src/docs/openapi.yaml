@@ -1442,6 +1442,29 @@ paths:
         '200':
           description: Pending account deletion request cancelled
 
+  /users/me/safety-codes:
+    get:
+      summary: Get the caller's decrypted Calculator Duress PIN and Chat Duress Codeword backup
+      tags: [Users]
+      responses:
+        '200':
+          description: Encrypted safety codes decrypted for the owning user only
+    put:
+      summary: Save or clear encrypted Calculator Duress PIN and Chat Duress Codeword backup
+      tags: [Users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                duressPin: { type: string, nullable: true }
+                duressCodeword: { type: string, nullable: true }
+      responses:
+        '200':
+          description: Safety codes updated
+
   /users/me/visibility:
     get:
       summary: Transparency view showing who can currently see the caller's location and past sharing log

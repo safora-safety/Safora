@@ -28,6 +28,7 @@ export interface SafePlaceMarkerItem {
   isVerifiedStop?: boolean;
   phone?: string | null;
   openingHours?: string | null;
+  distanceMeters?: number;
 }
 
 export interface MapMarkerItem {
@@ -298,26 +299,23 @@ const generateHtml = (
       }
       if (layerType === 'street') {
         return {
-          kind: 'vector',
-          styleUrl: remoteLightStyleUrl,
-          fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-          fallbackClassName: '',
+          kind: 'raster',
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
           className: '',
           maxNativeZoom: 18,
           bg: '#F8FAFC',
-          attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © Esri · OpenStreetMap'
+          attribution: '&copy; <a href="https://www.esri.com">Esri</a>, HERE, Garmin, OpenStreetMap contributors'
         };
       }
-      // MAP-1: Default uses OpenFreeMap vector tiles with key-free Esri World_Street_Map raster fallback
+      // Match Web Admin LiveCommandMap exactly: key-free Esri World_Street_Map
+      // (with .dark-canvas-tiles dark inversion in dark mode; full color in light mode).
       return {
-        kind: 'vector',
-        styleUrl: isDark ? remoteDarkStyleUrl : remoteLightStyleUrl,
-        fallbackUrl: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-        fallbackClassName: isDark ? 'dark-canvas-tiles' : '',
-        className: '',
+        kind: 'raster',
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        className: isDark ? 'dark-canvas-tiles' : '',
         maxNativeZoom: 18,
         bg: isDark ? '#070A11' : '#F8FAFC',
-        attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> · © Esri · OpenStreetMap'
+        attribution: '&copy; <a href="https://www.esri.com">Esri</a>, HERE, Garmin, OpenStreetMap contributors'
       };
     }
 
@@ -597,22 +595,62 @@ const generateHtml = (
       }
       if (!Array.isArray(placesList) || placesList.length === 0) return;
       safePlacesLayer = L.layerGroup();
+
+      function esc(val) {
+        return String(val || '').replace(/[&<>"']/g, function(ch) {
+          return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] || ch;
+        });
+      }
+
+      function metaFor(p) {
+        if (p.isVerifiedStop) return { bg: '#10B981', glyph: '✓', label: 'Verified Safe Stop' };
+        var t = String(p.type || '').toLowerCase();
+        if (t === 'police') return { bg: '#2563EB', glyph: 'P', label: 'Police Station' };
+        if (t === 'hospital') return { bg: '#DC2626', glyph: '+', label: 'Hospital' };
+        if (t === 'clinic') return { bg: '#E11D48', glyph: '+', label: 'Clinic' };
+        if (t === 'pharmacy') return { bg: '#0891B2', glyph: 'Rx', label: 'Pharmacy' };
+        if (t === 'fire_station') return { bg: '#EA580C', glyph: 'F', label: 'Fire Station' };
+        if (t === 'fuel') return { bg: '#D97706', glyph: '⛽', label: 'Fuel Station' };
+        if (t === 'transit') return { bg: '#7C3AED', glyph: 'T', label: 'Transit Station' };
+        return { bg: '#0EA5E9', glyph: 'S', label: 'Safe Place' };
+      }
+
       placesList.forEach(function(p) {
         if (!p || !isValidCoord(Number(p.latitude), Number(p.longitude))) return;
         var lat = Number(p.latitude);
         var lng = Number(p.longitude);
-        var verified = Boolean(p.isVerifiedStop);
-        var bg = verified ? '#10B981' : '#0EA5E9';
-        var label = verified ? '✓' : (p.type === 'police' ? 'P' : (p.type === 'hospital' || p.type === 'clinic' ? '+' : 'S'));
+        var meta = metaFor(p);
         var icon = L.divIcon({
           className: 'custom-div-icon',
-          html: '<div style="width:24px;height:24px;border-radius:12px;background:' + bg + ';border:2px solid #FFFFFF;color:#FFFFFF;font-size:11px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.45);">' + label + '</div>',
-          iconSize: [24, 24],
-          iconAnchor: [12, 12]
+          html: '<div style="width:26px;height:26px;border-radius:13px;background:' + meta.bg + ';border:2px solid #FFFFFF;color:#FFFFFF;font-size:' + (meta.glyph.length > 1 ? '9px' : '11px') + ';font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.5);">' + meta.glyph + '</div>',
+          iconSize: [26, 26],
+          iconAnchor: [13, 13]
         });
-        var safeName = String(p.name || 'Safe Place').replace(/[<>&]/g, '');
+
+        var safeName = esc(p.name || meta.label);
+        var distStr = '';
+        if (typeof p.distanceMeters === 'number' && isFinite(p.distanceMeters)) {
+          distStr = p.distanceMeters >= 1000
+            ? (p.distanceMeters / 1000).toFixed(1) + ' km away'
+            : Math.round(p.distanceMeters) + ' m away';
+        }
+        var lines = ['<div style="font-family:system-ui,sans-serif;min-width:160px;line-height:1.4;">'];
+        lines.push('<div style="font-weight:800;font-size:13px;color:#0F172A;">' + safeName + '</div>');
+        lines.push('<div style="font-size:11px;font-weight:700;color:' + meta.bg + ';margin-top:2px;">' + esc(meta.label) + (distStr ? ' · ' + esc(distStr) : '') + '</div>');
+        if (p.openingHours) {
+          lines.push('<div style="font-size:11px;color:#475569;margin-top:3px;">Hours: ' + esc(p.openingHours) + '</div>');
+        }
+        if (p.phone) {
+          var telHref = String(p.phone).replace(/[^+\d]/g, '');
+          if (telHref.length >= 3) {
+            lines.push('<div style="margin-top:4px;"><a href="tel:' + telHref + '" style="font-size:11px;font-weight:700;color:#2563EB;text-decoration:none;">Call: ' + esc(p.phone) + '</a></div>');
+          }
+        }
+        lines.push('</div>');
+
         var m = L.marker([lat, lng], { icon: icon });
-        m.bindTooltip(safeName + (verified ? ' (Verified Safe Stop)' : ''), { direction: 'top' });
+        m.bindTooltip(safeName + (distStr ? ' · ' + distStr : ''), { direction: 'top' });
+        m.bindPopup(lines.join(''));
         safePlacesLayer.addLayer(m);
       });
       safePlacesLayer.addTo(map);
