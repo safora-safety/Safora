@@ -79,6 +79,7 @@ app.use(
       }
     },
     credentials: true,
+    exposedHeaders: ["X-Evidence-SHA256"],
   }),
 );
 

@@ -402,6 +402,11 @@ export const SosAlertsPage: React.FC = () => {
 
   const handleMarkFalseAlarm = async () => {
     if (!selectedAlert || selectedAlert.isTest) return;
+    const trimmedReason = falseAlarmReason.trim();
+    if (trimmedReason.length > 0 && trimmedReason.length < 3) {
+      showFeedback('error', 'False alarm reason must be at least 3 characters (or leave empty).');
+      return;
+    }
     const confirmed = window.confirm(
       `Mark operational Alert #${selectedAlert.id} as a FALSE ALARM? This will be permanently audit-logged.`,
     );
@@ -409,7 +414,7 @@ export const SosAlertsPage: React.FC = () => {
     const targetId = selectedAlert.id;
     setOpsSubmitting('false_alarm');
     try {
-      await sosService.markFalseAlarm(targetId, falseAlarmReason);
+      await sosService.markFalseAlarm(targetId, trimmedReason || undefined);
       setFalseAlarmReason('');
       setAlerts((prev) =>
         prev.map((a) =>
@@ -439,9 +444,12 @@ export const SosAlertsPage: React.FC = () => {
     setEvidenceDownloading(format);
     try {
       const res = await sosService.downloadEvidencePacket(targetId, format);
+      const hashNote = res.sha256Checksum
+        ? ` SHA-256: ${res.sha256Checksum.slice(0, 12)}…`
+        : '';
       showFeedback(
         'success',
-        `Evidence packet (${format.toUpperCase()}) downloaded. ${res.disclaimer}`,
+        `Evidence packet (${format.toUpperCase()}) downloaded.${hashNote} ${res.disclaimer}`,
       );
     } catch (err: any) {
       showFeedback(

@@ -322,7 +322,7 @@ safePlacesRouter.get(
   "/nearby",
   optionalAuth as any,
   spatialReadRateLimiter,
-  async (req: Request, res: Response, next: NextFunction) => {
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       const { lat, lng } = parseStrictCoordQuery(req.query.lat, req.query.lng);
       const rawRadius = Number(req.query.radius);
@@ -330,6 +330,9 @@ safePlacesRouter.get(
         Number.isFinite(rawRadius) && rawRadius > 0
           ? Math.min(Math.max(100, rawRadius), 10000)
           : 2000;
+      const includeInactive =
+        String(req.query.includeInactive || "").toLowerCase() === "true" &&
+        req.user?.role === "admin";
 
       const [placesRes, stopsRes] = await Promise.all([
         db.query(
@@ -349,11 +352,11 @@ safePlacesRouter.get(
                   ST_X(location::geometry) AS longitude,
                   ROUND(ST_Distance(location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography))::int AS distance_meters
            FROM safe_stops
-           WHERE is_active = TRUE
+           WHERE ($4::boolean = TRUE OR is_active = TRUE)
              AND ST_DWithin(location, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography, $3)
-           ORDER BY distance_meters ASC
-           LIMIT 30;`,
-          [lat, lng, radius],
+           ORDER BY is_active DESC, distance_meters ASC
+           LIMIT 50;`,
+          [lat, lng, radius, includeInactive],
         ),
       ]);
 

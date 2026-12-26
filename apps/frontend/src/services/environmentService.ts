@@ -118,11 +118,13 @@ export const environmentService = {
     lat: number,
     lng: number,
     radius: number = 2000,
+    includeInactive: boolean = false,
   ): Promise<{ places: SafePlaceRecord[]; safeStops: SafeStopRecord[] }> {
     const params = new URLSearchParams({
       lat: String(lat),
       lng: String(lng),
       radius: String(radius),
+      ...(includeInactive ? { includeInactive: 'true' } : {}),
     });
     const response = await apiClient.get<{
       success: boolean;
