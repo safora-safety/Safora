@@ -8,7 +8,7 @@ export interface StartJourneyPayload {
   expected_duration_minutes?: number;
   trusted_contact_ids?: (string | number)[];
   type?: 'safe_walk' | 'walk_with_me';
-  mode?: 'walk' | 'bike' | 'scooter' | 'car';
+  mode?: 'walk' | 'bicycle' | 'bike' | 'scooter' | 'car';
 }
 
 export class JourneyService {

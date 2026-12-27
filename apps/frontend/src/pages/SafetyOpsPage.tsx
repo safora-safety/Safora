@@ -13,9 +13,11 @@ import {
   Search,
   UserX,
   RotateCcw,
+  Map as MapIcon,
 } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
+import { MapLocationPickerModal } from '../components/map/MapLocationPickerModal';
 import { UserAvatar } from '../components/common/UserAvatar';
 import {
   environmentService,
@@ -32,6 +34,9 @@ type OpsTab = 'advisories' | 'safe-stops' | 'audit-log' | 'deletion-requests';
 
 export const SafetyOpsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<OpsTab>('advisories');
+  const [mapPickerTarget, setMapPickerTarget] = useState<
+    null | 'advisory' | 'stop' | 'search'
+  >(null);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -390,12 +395,12 @@ export const SafetyOpsPage: React.FC = () => {
 
   const handleCreateStop = async (e: React.FormEvent) => {
     e.preventDefault();
-    const lat = Number(stopLat);
-    const lng = Number(stopLng);
-    if (!stopName.trim() || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    if (!stopName.trim() || !isValidCoord(stopLat, stopLng)) {
       showToast('error', 'Stop name and valid coordinates are required.');
       return;
     }
+    const lat = Number(stopLat);
+    const lng = Number(stopLng);
     setCreatingStop(true);
     try {
       const created = await environmentService.createSafeStop({
@@ -699,6 +704,15 @@ export const SafetyOpsPage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setMapPickerTarget('advisory')}
+                className="w-full py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <MapIcon className="w-3.5 h-3.5 text-indigo-300" />
+                <span>Pick Center on Map</span>
+              </button>
             </div>
 
             <button
@@ -907,6 +921,15 @@ export const SafetyOpsPage: React.FC = () => {
                   />
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setMapPickerTarget('stop')}
+                className="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <MapIcon className="w-3.5 h-3.5 text-emerald-300" />
+                <span>Pick Safe Stop on Map</span>
+              </button>
             </div>
 
             <button
@@ -938,6 +961,14 @@ export const SafetyOpsPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2 text-xs font-mono">
+                <button
+                  type="button"
+                  onClick={() => setMapPickerTarget('search')}
+                  title="Pick search center on map"
+                  className="p-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-300 transition-colors"
+                >
+                  <MapIcon className="w-3.5 h-3.5" />
+                </button>
                 <input
                   type="number"
                   step="any"
@@ -1408,6 +1439,46 @@ export const SafetyOpsPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <MapLocationPickerModal
+        isOpen={mapPickerTarget !== null}
+        onClose={() => setMapPickerTarget(null)}
+        title={
+          mapPickerTarget === 'advisory'
+            ? 'Pick Advisory Center on Map'
+            : mapPickerTarget === 'stop'
+              ? 'Pick Verified Safe Stop Location'
+              : 'Pick Nearby Search Center'
+        }
+        initialLatitude={
+          mapPickerTarget === 'advisory'
+            ? advLat
+            : mapPickerTarget === 'stop'
+              ? stopLat
+              : searchLat
+        }
+        initialLongitude={
+          mapPickerTarget === 'advisory'
+            ? advLng
+            : mapPickerTarget === 'stop'
+              ? stopLng
+              : searchLng
+        }
+        onSelect={(pickedLat, pickedLng) => {
+          const latStr = pickedLat.toFixed(6);
+          const lngStr = pickedLng.toFixed(6);
+          if (mapPickerTarget === 'advisory') {
+            setAdvLat(latStr);
+            setAdvLng(lngStr);
+          } else if (mapPickerTarget === 'stop') {
+            setStopLat(latStr);
+            setStopLng(lngStr);
+          } else if (mapPickerTarget === 'search') {
+            setSearchLat(latStr);
+            setSearchLng(lngStr);
+          }
+        }}
+      />
     </div>
   );
 };

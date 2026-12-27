@@ -69,7 +69,8 @@ import {
 } from '../services/batteryOptimizationService';
 import { getBatteryLevel } from 'react-native-device-info';
 import { triggerHapticPattern } from '../utils/haptics';
-import { RouteStep } from '@safora/shared-types';
+import { RouteStep, RouteMode } from '@safora/shared-types';
+import { getJourneyLabel } from '../utils/journeyMode';
 import {
   evaluateNavigationTick,
   getDefaultNavPrefs,
@@ -89,6 +90,9 @@ export interface SafeWalkScreenProps {
     longitude: number;
     name: string;
   };
+  initialMode?: RouteMode;
+  initialHandoffSeq?: number;
+  onConsumeInitialParams?: () => void;
   isFocused?: boolean;
 }
 
@@ -115,6 +119,9 @@ function downsampleRouteCoords(
 
 export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   initialDestination,
+  initialMode,
+  initialHandoffSeq = 0,
+  onConsumeInitialParams,
   isFocused = true,
 }) => {
   const insets = useSafeAreaInsets();
@@ -134,18 +141,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     name: string;
   } | null>(initialDestination || null);
 
-  useEffect(() => {
-    if (initialDestination) {
-      setDestPos(initialDestination);
-      if (mapRef.current) {
-        mapRef.current.recenter(
-          initialDestination.latitude,
-          initialDestination.longitude,
-          15,
-        );
-      }
-    }
-  }, [initialDestination]);
+  const lastConsumedHandoffRef = useRef<number>(0);
 
   // Search & Routing state
   const [searchQuery, setSearchQuery] = useState('');
@@ -161,9 +157,11 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     initialDestination ? 600 : 0,
   );
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
-  const [selectedMode, setSelectedMode] = useState<TransportMode>('walk');
+  const [selectedMode, setSelectedMode] = useState<TransportMode>(
+    initialMode || 'walk',
+  );
   const [voiceNavEnabled, setVoiceNavEnabled] = useState<boolean>(
-    () => getDefaultNavPrefs('walk').voiceEnabled,
+    () => getDefaultNavPrefs(initialMode || 'walk').voiceEnabled,
   );
   const [voiceNavTip, setVoiceNavTip] = useState<string | null>(null);
   const [navLanguage, setNavLanguage] = useState<AppLanguage>('en');
@@ -237,6 +235,39 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     stopSession,
     hydrateSession,
   } = useJourneyStore();
+
+  useEffect(() => {
+    if (isActive) return;
+    const hasNewHandoff =
+      initialHandoffSeq > 0 &&
+      initialHandoffSeq !== lastConsumedHandoffRef.current;
+    if (!hasNewHandoff && !initialDestination && !initialMode) return;
+    if (initialHandoffSeq > 0 && !hasNewHandoff) return;
+
+    if (initialDestination) {
+      setDestPos(initialDestination);
+      if (mapRef.current) {
+        mapRef.current.recenter(
+          initialDestination.latitude,
+          initialDestination.longitude,
+          15,
+        );
+      }
+    }
+    if (initialMode) {
+      setSelectedMode(initialMode);
+    }
+    if (initialHandoffSeq > 0) {
+      lastConsumedHandoffRef.current = initialHandoffSeq;
+    }
+    onConsumeInitialParams?.();
+  }, [
+    initialDestination,
+    initialMode,
+    initialHandoffSeq,
+    isActive,
+    onConsumeInitialParams,
+  ]);
 
   const [showArrivalModal, setShowArrivalModal] = useState(false);
   const [showPreWalkModal, setShowPreWalkModal] = useState(false);
@@ -585,7 +616,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       if (mySeq === routeSeqRef.current) {
         Alert.alert(
           'Route Unavailable',
-          'Could not calculate a walking route right now. Please check your internet connection.',
+          `Could not calculate a ${selectedMode} route right now. Please check your internet connection.`,
         );
       }
     } finally {
@@ -712,7 +743,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         Date.now() > deviationSnoozedUntilRef.current
       ) {
         triggerDeviationPrompt(
-          'Safe Walk Timer Expired',
+          `${getJourneyLabel(useJourneyStore.getState().mode || selectedMode)} Timer Expired`,
           'You have not arrived within the estimated time window.',
         );
       }
@@ -866,7 +897,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const handleInitiateWalk = async () => {
     if (isGuest) {
       Alert.alert(
-        'Account Required for Safe Walk',
+        `Account Required for ${getJourneyLabel(selectedMode)}`,
         'Virtual escort and emergency guardian tracking require a registered account with emergency contacts. Would you like to sign in or register?',
         [
           { text: 'Cancel', style: 'cancel' },
@@ -892,7 +923,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         if (batPrompted !== 'true') {
           Alert.alert(
             'Ensure Reliable Background GPS',
-            'To prevent phone battery savers (Samsung, Xiaomi, OnePlus) from interrupting Safe Walk GPS when your screen is locked, please allow SAFORA in unrestricted battery settings.',
+            'To prevent phone battery savers (Samsung, Xiaomi, OnePlus) from interrupting live escort GPS when your screen is locked, please allow SAFORA in unrestricted battery settings.',
             [
               {
                 text: 'Later',
@@ -1060,6 +1091,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
       startSession({
         journeyId: journey.id,
+        mode: selectedMode,
         destination: effectiveDest,
         routeCoords: walkWithMeMode && !destPos ? [] : routeCoords,
         distanceMeters: walkWithMeMode && !destPos ? 0 : routeDistanceMeters,
@@ -1069,16 +1101,18 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
       setShowPreWalkModal(false);
 
+      const journeyLabel = getJourneyLabel(selectedMode);
       Alert.alert(
-        walkWithMeMode ? 'Walk With Me Activated' : 'Safe Walk Activated',
+        walkWithMeMode ? 'Walk With Me Activated' : `${journeyLabel} Activated`,
         walkWithMeMode
           ? `Live guardian sharing active for ${etaMins} mins. No destination required.`
-          : `Virtual guardian active along road route to ${effectiveDest.name}.\nEstimated walk: ${formatDistance(routeDistanceMeters)} (${etaMins} mins).`,
+          : `Virtual guardian active along road route to ${effectiveDest.name}.\nEstimated trip: ${formatDistance(routeDistanceMeters)} (${etaMins} mins).`,
       );
     } catch {
+      const journeyLabel = getJourneyLabel(selectedMode);
       Alert.alert(
-        'Safe Walk Failed',
-        "Couldn't start Safe Walk — no guardian monitoring. Check your connection and try again.",
+        `${journeyLabel} Failed`,
+        `Couldn't start ${journeyLabel} — no guardian monitoring. Check your connection and try again.`,
       );
     } finally {
       setIsStartingWalk(false);
@@ -1126,19 +1160,22 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     if (serverSyncFailed) {
       Alert.alert(
         'Sync Notice',
-        'Your walk ended locally, but the server could not be reached to close the session. Please notify your guardians if needed.',
+        `Your ${getJourneyLabel(selectedMode).toLowerCase()} ended locally, but the server could not be reached to close the session. Please notify your guardians if needed.`,
       );
     }
   };
 
   const handleCancelWalk = () => {
+    const journeyLabel = getJourneyLabel(
+      useJourneyStore.getState().mode || selectedMode,
+    );
     Alert.alert(
-      'Cancel Safe Walk?',
-      'Are you sure you want to stop this walk session? Your guardians will be notified that the walk has ended.',
+      `Cancel ${journeyLabel}?`,
+      `Are you sure you want to stop this ${journeyLabel.toLowerCase()} session? Your guardians will be notified that the trip has ended.`,
       [
-        { text: 'Keep Walking', style: 'cancel' },
+        { text: 'Keep Going', style: 'cancel' },
         {
-          text: 'Yes, Stop Walk',
+          text: 'Yes, Stop Trip',
           style: 'destructive',
           onPress: async () => {
             stopSpeaking().catch(() => {});
@@ -1170,7 +1207,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             if (serverSyncFailed) {
               Alert.alert(
                 'Sync Notice',
-                'Your walk stopped locally, but the server could not be reached to cancel the session. Please notify your guardians if needed.',
+                `Your ${journeyLabel.toLowerCase()} stopped locally, but the server could not be reached to cancel the session. Please notify your guardians if needed.`,
               );
             }
           },
@@ -1512,6 +1549,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           isDeviated={isDeviated}
           deviationCountdown={deviationCountdown}
           destinationName={destPos?.name || 'Destination'}
+          mode={useJourneyStore.getState().mode || selectedMode}
           topInset={topInset}
           showVoiceToggle={routeSteps.length > 0}
           voiceEnabled={voiceNavEnabled}
@@ -1999,7 +2037,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 <Text
                   style={[styles.preWalkTitle, { color: colors.textPrimary }]}
                 >
-                  Confirm Safe Walk Escort
+                  Confirm {getJourneyLabel(selectedMode)} Escort
                 </Text>
               </View>
               <Text
@@ -2044,8 +2082,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 >
                   <Text style={styles.noGuardiansText}>
                     No registered personal guardians found. Add trusted contacts
-                    in your Profile to alert them automatically during Safe
-                    Walk.
+                    in your Profile to alert them automatically during{' '}
+                    {getJourneyLabel(selectedMode)}.
                   </Text>
                 </View>
               ) : (
@@ -2166,7 +2204,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                   >
                     <Feather name="navigation" size={14} color="#FFFFFF" />
                     <Text style={styles.preWalkStartBtnText}>
-                      Start Walk{' '}
+                      Start {selectedMode === 'car' ? 'Drive' : selectedMode === 'walk' ? 'Walk' : 'Ride'}{' '}
                       {selectedGuardianIds.length > 0
                         ? `(${selectedGuardianIds.length} Alerted)`
                         : ''}
@@ -2185,6 +2223,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         destinationName={destPos?.name || 'Destination'}
         distanceMeters={routeDistanceMeters}
         durationSeconds={routeDurationSeconds}
+        mode={useJourneyStore.getState().mode || selectedMode}
         onClose={() => setShowArrivalModal(false)}
       />
 

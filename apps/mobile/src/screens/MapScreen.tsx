@@ -656,6 +656,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const getActiveRouteEtaSeconds = () => {
     if (!activeRoute) return 0;
     if (travelMode === 'walk') return activeRoute.travelTimes.walkSeconds;
+    if (travelMode === 'bicycle') {
+      return (
+        activeRoute.travelTimes.bicycleSeconds ??
+        Math.max(60, Math.round(activeRoute.travelTimes.walkSeconds * 0.42))
+      );
+    }
     if (travelMode === 'bike') return activeRoute.travelTimes.bikeSeconds;
     if (travelMode === 'scooter') {
       return (
@@ -952,9 +958,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           longitude: activeRoute.destinationCoord.longitude,
           name: activeRoute.destinationName,
         },
+        mode: travelMode,
       });
     } else {
-      onNavigateTab?.('SafeWalk');
+      onNavigateTab?.('SafeWalk', { mode: travelMode });
     }
   };
 
@@ -991,11 +998,13 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           polylineColor={
             travelMode === 'car'
               ? '#3B82F6'
-              : travelMode === 'bike'
-                ? '#10B981'
-                : travelMode === 'scooter'
-                  ? '#F59E0B'
-                  : '#6366F1'
+              : travelMode === 'bicycle'
+                ? '#14B8A6'
+                : travelMode === 'bike'
+                  ? '#10B981'
+                  : travelMode === 'scooter'
+                    ? '#F59E0B'
+                    : '#6366F1'
           }
           polylineDash={false}
           layerSwitcherTop={topInset + (activeRoute ? 210 : 152)}
@@ -1819,143 +1828,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Transport Mode Options: Car, Bike, Scooter, Walk */}
+          {/* Transport Mode Options: Walk, Bicycle, Bike, Car */}
           <View style={styles.modeTabsRow}>
-            {/* Car Mode */}
-            <TouchableOpacity
-              style={[
-                styles.modeTab,
-                travelMode === 'car' && styles.modeTabActiveCar,
-              ]}
-              onPress={() => {
-                if (activeRoute) {
-                  plotRouteTo(
-                    {
-                      latitude: activeRoute.destinationCoord.latitude,
-                      longitude: activeRoute.destinationCoord.longitude,
-                      name: activeRoute.destinationName,
-                    },
-                    'car',
-                  );
-                }
-              }}
-              activeOpacity={0.8}
-            >
-              <FontAwesome5
-                name="car"
-                size={16}
-                color={travelMode === 'car' ? '#3B82F6' : '#94A3B8'}
-              />
-              <Text
-                style={[
-                  styles.modeTabTitle,
-                  travelMode === 'car' && styles.modeTabTitleActive,
-                ]}
-              >
-                Car
-              </Text>
-              <Text
-                style={[
-                  styles.modeTabEta,
-                  travelMode === 'car' && styles.modeTabEtaActive,
-                ]}
-              >
-                {formatDurationText(activeRoute.travelTimes.carSeconds)}
-              </Text>
-            </TouchableOpacity>
-
-            {/* 2-Wheeler / Bike Mode */}
-            <TouchableOpacity
-              style={[
-                styles.modeTab,
-                travelMode === 'bike' && styles.modeTabActiveBike,
-              ]}
-              onPress={() => {
-                if (activeRoute) {
-                  plotRouteTo(
-                    {
-                      latitude: activeRoute.destinationCoord.latitude,
-                      longitude: activeRoute.destinationCoord.longitude,
-                      name: activeRoute.destinationName,
-                    },
-                    'bike',
-                  );
-                }
-              }}
-              activeOpacity={0.8}
-            >
-              <FontAwesome5
-                name="bicycle"
-                size={16}
-                color={travelMode === 'bike' ? '#10B981' : '#94A3B8'}
-              />
-              <Text
-                style={[
-                  styles.modeTabTitle,
-                  travelMode === 'bike' && styles.modeTabTitleActive,
-                ]}
-              >
-                Bike
-              </Text>
-              <Text
-                style={[
-                  styles.modeTabEta,
-                  travelMode === 'bike' && styles.modeTabEtaActive,
-                ]}
-              >
-                {formatDurationText(activeRoute.travelTimes.bikeSeconds)}
-              </Text>
-            </TouchableOpacity>
-
-            {/* Scooter Mode */}
-            <TouchableOpacity
-              style={[
-                styles.modeTab,
-                travelMode === 'scooter' && {
-                  backgroundColor: 'rgba(245, 158, 11, 0.16)',
-                  borderColor: '#F59E0B',
-                },
-              ]}
-              onPress={() => {
-                if (activeRoute) {
-                  plotRouteTo(
-                    {
-                      latitude: activeRoute.destinationCoord.latitude,
-                      longitude: activeRoute.destinationCoord.longitude,
-                      name: activeRoute.destinationName,
-                    },
-                    'scooter',
-                  );
-                }
-              }}
-              activeOpacity={0.8}
-            >
-              <FontAwesome5
-                name="motorcycle"
-                size={16}
-                color={travelMode === 'scooter' ? '#F59E0B' : '#94A3B8'}
-              />
-              <Text
-                style={[
-                  styles.modeTabTitle,
-                  travelMode === 'scooter' && styles.modeTabTitleActive,
-                ]}
-              >
-                Scooter
-              </Text>
-              <Text
-                style={[
-                  styles.modeTabEta,
-                  travelMode === 'scooter' && styles.modeTabEtaActive,
-                ]}
-              >
-                {formatDurationText(
-                  activeRoute.travelTimes.scooterSeconds ??
-                    activeRoute.travelTimes.bikeSeconds,
-                )}
-              </Text>
-            </TouchableOpacity>
-
             {/* Walk Mode */}
             <TouchableOpacity
               style={[
@@ -1986,6 +1860,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                   styles.modeTabTitle,
                   travelMode === 'walk' && styles.modeTabTitleActive,
                 ]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
               >
                 Walk
               </Text>
@@ -1998,51 +1874,211 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 {formatDurationText(activeRoute.travelTimes.walkSeconds)}
               </Text>
             </TouchableOpacity>
-          </View>
 
-          {/* Action below modes */}
-          {travelMode === 'walk' ? (
+            {/* Bicycle Mode */}
             <TouchableOpacity
               style={[
-                styles.startSafeWalkBtn,
-                {
-                  backgroundColor: colors.primary,
-                  flexDirection: 'row',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  gap: 8,
+                styles.modeTab,
+                travelMode === 'bicycle' && {
+                  backgroundColor: 'rgba(20, 184, 166, 0.16)',
+                  borderColor: '#14B8A6',
                 },
               ]}
               onPress={() => {
-                onNavigateTab?.('SafeWalk', {
-                  destination: {
-                    latitude: activeRoute.destinationCoord.latitude,
-                    longitude: activeRoute.destinationCoord.longitude,
-                    name: activeRoute.destinationName,
-                  },
-                });
+                if (activeRoute) {
+                  plotRouteTo(
+                    {
+                      latitude: activeRoute.destinationCoord.latitude,
+                      longitude: activeRoute.destinationCoord.longitude,
+                      name: activeRoute.destinationName,
+                    },
+                    'bicycle',
+                  );
+                }
               }}
-              activeOpacity={0.85}
+              activeOpacity={0.8}
             >
-              <Feather name="shield" size={16} color="#FFFFFF" />
-              <Text style={styles.startSafeWalkBtnText}>
-                Start Safe Walk Escort
-              </Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.trafficNoteRow}>
+              <FontAwesome5
+                name="bicycle"
+                size={16}
+                color={travelMode === 'bicycle' ? '#14B8A6' : '#94A3B8'}
+              />
               <Text
                 style={[
-                  styles.trafficNoteText,
-                  { color: colors.textSecondary },
+                  styles.modeTabTitle,
+                  travelMode === 'bicycle' && styles.modeTabTitleActive,
+                ]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
+              >
+                Bicycle
+              </Text>
+              <Text
+                style={[
+                  styles.modeTabEta,
+                  travelMode === 'bicycle' && styles.modeTabEtaActive,
                 ]}
               >
-                {travelMode === 'car'
-                  ? 'Realistic urban driving speed with traffic & intersection buffers'
-                  : 'Optimized for 2-wheelers with agile traffic maneuverability'}
+                {formatDurationText(
+                  activeRoute.travelTimes.bicycleSeconds ??
+                    Math.max(
+                      60,
+                      Math.round(activeRoute.travelTimes.walkSeconds * 0.42),
+                    ),
+                )}
               </Text>
-            </View>
-          )}
+            </TouchableOpacity>
+
+            {/* 2-Wheeler / Bike (Motorcycle) Mode */}
+            <TouchableOpacity
+              style={[
+                styles.modeTab,
+                travelMode === 'bike' && styles.modeTabActiveBike,
+              ]}
+              onPress={() => {
+                if (activeRoute) {
+                  plotRouteTo(
+                    {
+                      latitude: activeRoute.destinationCoord.latitude,
+                      longitude: activeRoute.destinationCoord.longitude,
+                      name: activeRoute.destinationName,
+                    },
+                    'bike',
+                  );
+                }
+              }}
+              activeOpacity={0.8}
+            >
+              <FontAwesome5
+                name="motorcycle"
+                size={16}
+                color={travelMode === 'bike' ? '#10B981' : '#94A3B8'}
+              />
+              <Text
+                style={[
+                  styles.modeTabTitle,
+                  travelMode === 'bike' && styles.modeTabTitleActive,
+                ]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
+              >
+                Bike
+              </Text>
+              <Text
+                style={[
+                  styles.modeTabEta,
+                  travelMode === 'bike' && styles.modeTabEtaActive,
+                ]}
+              >
+                {formatDurationText(activeRoute.travelTimes.bikeSeconds)}
+              </Text>
+            </TouchableOpacity>
+
+            {/* Car Mode */}
+            <TouchableOpacity
+              style={[
+                styles.modeTab,
+                travelMode === 'car' && styles.modeTabActiveCar,
+              ]}
+              onPress={() => {
+                if (activeRoute) {
+                  plotRouteTo(
+                    {
+                      latitude: activeRoute.destinationCoord.latitude,
+                      longitude: activeRoute.destinationCoord.longitude,
+                      name: activeRoute.destinationName,
+                    },
+                    'car',
+                  );
+                }
+              }}
+              activeOpacity={0.8}
+            >
+              <FontAwesome5
+                name="car"
+                size={16}
+                color={travelMode === 'car' ? '#3B82F6' : '#94A3B8'}
+              />
+              <Text
+                style={[
+                  styles.modeTabTitle,
+                  travelMode === 'car' && styles.modeTabTitleActive,
+                ]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
+              >
+                Car
+              </Text>
+              <Text
+                style={[
+                  styles.modeTabEta,
+                  travelMode === 'car' && styles.modeTabEtaActive,
+                ]}
+              >
+                {formatDurationText(activeRoute.travelTimes.carSeconds)}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Action below modes: Live escorted journey CTA for ALL 4 modes */}
+          <View style={styles.trafficNoteRow}>
+            <Text
+              style={[
+                styles.trafficNoteText,
+                { color: colors.textSecondary, marginBottom: 8 },
+              ]}
+            >
+              Live GPS escort, voice turns & instant SOS ready when you start.
+            </Text>
+          </View>
+          <TouchableOpacity
+            disabled={isCalculatingRoute}
+            style={[
+              styles.startSafeWalkBtn,
+              {
+                opacity: isCalculatingRoute ? 0.65 : 1,
+                backgroundColor:
+                  travelMode === 'car'
+                    ? '#2563EB'
+                    : travelMode === 'bicycle'
+                      ? '#0D9488'
+                      : travelMode === 'bike'
+                        ? '#059669'
+                        : colors.primary,
+                flexDirection: 'row',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: 8,
+              },
+            ]}
+            onPress={() => {
+              if (isCalculatingRoute) return;
+              onNavigateTab?.('SafeWalk', {
+                destination: {
+                  latitude: activeRoute.destinationCoord.latitude,
+                  longitude: activeRoute.destinationCoord.longitude,
+                  name: activeRoute.destinationName,
+                },
+                mode: travelMode,
+              });
+            }}
+            activeOpacity={0.85}
+          >
+            {isCalculatingRoute ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Feather name="shield" size={16} color="#FFFFFF" />
+            )}
+            <Text style={styles.startSafeWalkBtnText}>
+              {isCalculatingRoute
+                ? 'Updating route...'
+                : travelMode === 'car'
+                  ? 'Start Safe Drive'
+                  : travelMode === 'walk'
+                    ? 'Start Safe Walk'
+                    : 'Start Safe Ride'}
+            </Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -2600,15 +2636,15 @@ const styles = StyleSheet.create({
   },
   modeTabsRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
     marginBottom: 12,
   },
   modeTab: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 3,
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: 'rgba(255, 255, 255, 0.12)',
@@ -2634,7 +2670,7 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   modeTabTitle: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
     color: '#94A3B8',
     marginBottom: 1,

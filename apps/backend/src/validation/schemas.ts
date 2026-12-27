@@ -168,7 +168,7 @@ export const startJourneySchema = z
     expected_duration_minutes: z.number().positive().max(1440).default(30),
     trusted_contact_ids: z.array(positiveIntId).max(20).optional(),
     type: z.enum(["safe_walk", "walk_with_me"]).optional().default("safe_walk"),
-    mode: z.enum(["walk", "bike", "scooter", "car"]).optional().default("walk"),
+    mode: z.enum(["walk", "bicycle", "bike", "scooter", "car"]).optional().default("walk"),
   })
   .superRefine((data, ctx) => {
     if (data.type !== "walk_with_me" && !data.destination) {
@@ -446,7 +446,7 @@ export const computeRouteSchema = z
       lat: z.coerce.number().min(-90).max(90),
       lng: z.coerce.number().min(-180).max(180),
     }),
-    mode: z.enum(["walk", "scooter", "car", "bike"]).optional().default("walk"),
+    mode: z.enum(["walk", "bicycle", "scooter", "car", "bike"]).optional().default("walk"),
     alternatives: z.boolean().optional().default(true),
     prefer: z.enum(["fastest", "safest"]).optional().default("fastest"),
     language: z.enum(["en", "hi"]).optional().default("en"),

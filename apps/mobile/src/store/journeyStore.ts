@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { RouteMode } from '@safora/shared-types';
 import { RouteCoord } from '../services/routingService';
 
 const JOURNEY_SESSION_KEY = '@safora_active_journey_session';
@@ -21,6 +22,7 @@ function persistJourneyState(
 export interface JourneySessionState {
   isActive: boolean;
   journeyId: string | number | null;
+  mode: RouteMode;
   destination: {
     latitude: number;
     longitude: number;
@@ -40,6 +42,7 @@ export interface JourneySessionState {
   // Actions
   startSession: (data: {
     journeyId: string | number;
+    mode?: RouteMode;
     destination: { latitude: number; longitude: number; name: string };
     routeCoords: RouteCoord[];
     distanceMeters: number;
@@ -62,6 +65,7 @@ export interface JourneySessionState {
 export const useJourneyStore = create<JourneySessionState>((set, get) => ({
   isActive: false,
   journeyId: null,
+  mode: 'walk',
   destination: null,
   routeCoords: [],
   routeDistanceMeters: 850,
@@ -80,6 +84,7 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
     const nextState = {
       isActive: true,
       journeyId: data.journeyId,
+      mode: data.mode || 'walk',
       destination: data.destination,
       routeCoords: data.routeCoords,
       routeDistanceMeters: data.distanceMeters,
@@ -123,6 +128,7 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       persistJourneyState({
         isActive: state.isActive,
         journeyId: state.journeyId,
+        mode: state.mode,
         destination: state.destination,
         routeCoords: state.routeCoords,
         routeDistanceMeters: state.routeDistanceMeters,
@@ -151,6 +157,7 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       persistJourneyState({
         isActive: state.isActive,
         journeyId: state.journeyId,
+        mode: state.mode,
         destination: state.destination,
         routeCoords: state.routeCoords,
         routeDistanceMeters: state.routeDistanceMeters,
@@ -176,6 +183,7 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
     set({
       isActive: false,
       journeyId: null,
+      mode: 'walk',
       destination: null,
       routeCoords: [],
       endsAtMs: null,
@@ -245,6 +253,13 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
         set({
           isActive: true,
           journeyId: parsed.journeyId,
+          mode:
+            parsed.mode === 'bicycle' ||
+            parsed.mode === 'bike' ||
+            parsed.mode === 'scooter' ||
+            parsed.mode === 'car'
+              ? parsed.mode
+              : 'walk',
           destination: parsed.destination || null,
           routeCoords: parsed.routeCoords || [],
           routeDistanceMeters: parsed.routeDistanceMeters || 850,

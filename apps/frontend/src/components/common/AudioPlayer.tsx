@@ -210,8 +210,13 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   const formatSeconds = (sec: number): string => {
     if (!sec || isNaN(sec) || !isFinite(sec)) return '00:00';
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
+    const total = Math.max(0, Math.floor(sec));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) {
+      return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+    }
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
@@ -236,6 +241,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     setProgress(0);
     setCurrentTime('00:00');
     setDuration('--:--');
+    setHoverTime(null);
+    setHoverPosition(0);
     setLoadError(false);
     isSeekingRef.current = false;
 
@@ -364,6 +371,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   }, [getAudioDuration]);
 
   const handleTrackMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || getAudioDuration() <= 0) return;
     e.preventDefault();
     if (cleanupDragListenersRef.current) {
       cleanupDragListenersRef.current();
@@ -381,6 +389,13 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     const cleanup = () => {
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onBlur);
+    };
+
+    const onBlur = () => {
+      isSeekingRef.current = false;
+      cleanup();
+      cleanupDragListenersRef.current = null;
     };
 
     const onMouseUp = (upEvent: MouseEvent) => {
@@ -398,6 +413,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     cleanupDragListenersRef.current = cleanup;
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onBlur);
   };
 
   const handleTrackTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {

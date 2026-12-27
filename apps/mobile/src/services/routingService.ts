@@ -99,6 +99,7 @@ export const calculateDistanceMeters = (
 
 export interface MultiModalTravelTimes {
   walkSeconds: number;
+  bicycleSeconds: number;
   bikeSeconds: number;
   scooterSeconds: number;
   carSeconds: number;
@@ -116,6 +117,7 @@ export interface MultiModalRouteResult {
 /**
  * Calculates realistic urban travel times:
  * - Walking: ~5.8 km/h (1.60 m/s) -> Exactly ~10 mins per 1 km (normal human brisk walk)
+ * - Bicycle: ~15 km/h (4.16 m/s + 15s buffer for urban cycling)
  * - 2-Wheeler (Bike): ~32 km/h (8.88 m/s + 20s buffer for agile traffic filtering)
  * - Scooter: ~28 km/h (7.78 m/s + 25s buffer for city scooter speed)
  * - Car: ~26 km/h (7.22 m/s + 45s buffer for signals, traffic, parking)
@@ -126,6 +128,8 @@ export const calculateTravelTimes = (
   const d = Math.max(distanceMeters, 50);
   // 1,000m / 1.60 m/s = 625s = ~10.4 mins
   const walkSeconds = Math.max(60, Math.round(d / 1.6));
+  // 1,000m / 4.16 m/s + 15s = 255s = ~4.3 mins
+  const bicycleSeconds = Math.max(60, Math.round(d / 4.16) + 15);
   // 1,000m / 8.88 m/s + 20s = 132s = ~2.2 mins
   const bikeSeconds = Math.max(60, Math.round(d / 8.88) + 20);
   // 1,000m / 7.78 m/s + 25s = 154s = ~2.6 mins
@@ -135,6 +139,7 @@ export const calculateTravelTimes = (
 
   return {
     walkSeconds,
+    bicycleSeconds,
     bikeSeconds,
     scooterSeconds,
     carSeconds,
@@ -202,6 +207,9 @@ export const fetchMultiModalRoute = async (
           ...calculated,
           ...(mode === 'car' && modeDuration > 0
             ? { carSeconds: modeDuration }
+            : {}),
+          ...(mode === 'bicycle' && modeDuration > 0
+            ? { bicycleSeconds: modeDuration }
             : {}),
           ...(mode === 'bike' && modeDuration > 0
             ? { bikeSeconds: modeDuration }
@@ -329,10 +337,32 @@ export const fetchWalkingPaths = async (
     console.warn('[RoutingService] Dual walking routes fetch error:', err);
   }
 
-  const base = await fetchFootRoute(start, end);
+  if (mode === 'walk') {
+    const base = await fetchFootRoute(start, end);
+    return {
+      mainRoad: base,
+      shortcut: base,
+    };
+  }
+
+  const mm = await fetchMultiModalRoute(start, end, mode);
+  const modeDuration =
+    mode === 'car'
+      ? mm.travelTimes.carSeconds
+      : mode === 'bicycle'
+        ? mm.travelTimes.bicycleSeconds
+        : mode === 'scooter'
+          ? mm.travelTimes.scooterSeconds
+          : mm.travelTimes.bikeSeconds;
+  const fallbackRoute: FootRouteResult = {
+    coordinates: mm.coordinates,
+    distanceMeters: mm.distanceMeters,
+    durationSeconds: modeDuration,
+    steps: mm.steps,
+  };
   return {
-    mainRoad: base,
-    shortcut: base,
+    mainRoad: fallbackRoute,
+    shortcut: fallbackRoute,
   };
 };
 

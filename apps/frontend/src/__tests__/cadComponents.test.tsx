@@ -59,8 +59,9 @@ describe('Admin CAD Command Center Components', () => {
         </BrowserRouter>
       );
 
-      // Click outer overlay
-      const backdrop = container.firstChild as HTMLElement;
+      // Click outer overlay (rendered into document.body via portal)
+      const backdrop = (container.firstChild ||
+        screen.getByRole('dialog', { name: /Command Palette/i })) as HTMLElement;
       fireEvent.click(backdrop);
       expect(onCloseMock).toHaveBeenCalled();
     });

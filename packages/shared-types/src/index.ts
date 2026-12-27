@@ -112,7 +112,7 @@ export interface HazardReport {
   createdAt?: string;
 }
 
-export type RouteMode = 'walk' | 'bike' | 'scooter' | 'car';
+export type RouteMode = 'walk' | 'bicycle' | 'bike' | 'scooter' | 'car';
 
 export interface RouteStep {
   instruction: string;
@@ -194,7 +194,7 @@ export interface GuardianLink {
 
 export type JourneyStatus = 'active' | 'completed' | 'cancelled' | 'deviated';
 export type JourneyType = 'safe_walk' | 'walk_with_me';
-export type JourneyMode = 'walk' | 'bike' | 'scooter' | 'car';
+export type JourneyMode = 'walk' | 'bicycle' | 'bike' | 'scooter' | 'car';
 
 export interface Coordinates {
   latitude: number;
