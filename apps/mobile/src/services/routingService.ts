@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiClient } from './apiClient';
 import {
   ComputedRoute,
+  RouteEtaFactors,
   RouteMode,
   RouteResponse,
   RouteStep,
@@ -112,6 +113,9 @@ export interface MultiModalRouteResult {
   mode: RouteMode;
   steps?: RouteStep[];
   safetyScore?: number;
+  etaFactors?: RouteEtaFactors;
+  alternativeRoutes?: ComputedRoute[];
+  warning?: string | null;
 }
 
 /**
@@ -189,7 +193,7 @@ export const fetchMultiModalRoute = async (
       start,
       end,
       mode,
-      alternatives: false,
+      alternatives: true,
       prefer: mode === 'walk' ? 'safest' : 'fastest',
     });
     const route = data?.routes?.[0];
@@ -203,6 +207,9 @@ export const fetchMultiModalRoute = async (
         mode,
         steps: Array.isArray(route.steps) ? route.steps : [],
         safetyScore: route.safety?.score,
+        etaFactors: route.etaFactors,
+        alternativeRoutes: data.routes,
+        warning: data.warning ?? null,
         travelTimes: {
           ...calculated,
           ...(mode === 'car' && modeDuration > 0

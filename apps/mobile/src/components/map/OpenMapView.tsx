@@ -66,6 +66,10 @@ export interface OpenMapViewProps {
   polyline?: Array<{ latitude: number; longitude: number }>;
   polylineColor?: string;
   polylineDash?: boolean;
+  alternatePolylines?: Array<{
+    coordinates: Array<{ latitude: number; longitude: number }>;
+    color?: string;
+  }>;
   showCorridorHalo?: boolean;
   corridorHaloColor?: string;
   tilt3D?: boolean;
@@ -748,6 +752,34 @@ const generateHtml = (
       });
     };
 
+    var alternatePolylinesLayer = null;
+    window.renderAlternatePolylines = function(altList) {
+      if (!map) return;
+      if (alternatePolylinesLayer) {
+        map.removeLayer(alternatePolylinesLayer);
+        alternatePolylinesLayer = null;
+      }
+      if (!Array.isArray(altList) || altList.length === 0) return;
+      alternatePolylinesLayer = L.layerGroup();
+      altList.forEach(function(item) {
+        if (!item || !Array.isArray(item.coordinates) || item.coordinates.length < 2) return;
+        var latlngs = item.coordinates
+          .filter(function(p) { return p && isValidCoord(Number(p.latitude), Number(p.longitude)); })
+          .map(function(p) { return [Number(p.latitude), Number(p.longitude)]; });
+        if (latlngs.length < 2) return;
+        L.polyline(latlngs, {
+          color: sanitizeColor(item.color, '#94A3B8'),
+          weight: 4,
+          opacity: 0.45,
+          dashArray: '6, 8'
+        }).addTo(alternatePolylinesLayer);
+      });
+      alternatePolylinesLayer.addTo(map);
+      if (polylineLayer && typeof polylineLayer.bringToFront === 'function') {
+        polylineLayer.bringToFront();
+      }
+    };
+
     var corridorHaloLayer = null;
     window.renderPolyline = function(points, color, isDashed, showHalo, haloColor) {
       if (!map) return;
@@ -858,6 +890,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
       polyline,
       polylineColor = '#4F46E5',
       polylineDash = false,
+      alternatePolylines,
       showCorridorHalo = false,
       corridorHaloColor = '#10B981',
       tilt3D = false,
@@ -974,6 +1007,13 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
       const script = `if (window.setSafePlaces) { window.setSafePlaces(${JSON.stringify(safePlaces || [])}); }; true;`;
       webViewRef.current?.injectJavaScript(script);
     }, [safePlaces, isMapLoaded]);
+
+    // Send alternate route polylines behind active route
+    useEffect(() => {
+      if (!isMapLoaded) return;
+      const script = `if (window.renderAlternatePolylines) { window.renderAlternatePolylines(${JSON.stringify(alternatePolylines || [])}); }; true;`;
+      webViewRef.current?.injectJavaScript(script);
+    }, [alternatePolylines, isMapLoaded]);
 
     // Send polyline update whenever polyline changes
     useEffect(() => {

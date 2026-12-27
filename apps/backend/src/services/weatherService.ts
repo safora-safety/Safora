@@ -219,6 +219,36 @@ export function getSeismicZoneMultiplier(
 
 export class WeatherService {
   /**
+   * WX-1: Cache-only lookup for full WeatherConditions from weather_cache.
+   * Never triggers an external HTTP fetch; returns null on miss, bounds exit, or error.
+   */
+  static async getCachedConditions(
+    lat: number,
+    lng: number,
+  ): Promise<WeatherConditions | null> {
+    if (!isWithinWeatherServiceBounds(lat, lng)) {
+      return null;
+    }
+    try {
+      const gridCell = toWeatherGridCell(lat, lng);
+      const cached = await db.query(
+        `SELECT conditions, fetched_at
+         FROM weather_cache
+         WHERE grid_cell = $1
+         LIMIT 1;`,
+        [gridCell],
+      );
+      const row = cached.rows?.[0];
+      if (!row || !row.conditions) return null;
+      const ageMs = Date.now() - new Date(row.fetched_at).getTime();
+      if (!Number.isFinite(ageMs) || ageMs >= WEATHER_TTL_MS) return null;
+      return row.conditions as WeatherConditions;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * WX-1: Cache-only lookup for waterloggingMultiplier from weather_cache.
    * Never triggers an external HTTP fetch; returns 1.0 on miss, bounds exit, or error.
    */
