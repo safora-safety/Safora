@@ -62,9 +62,10 @@ describe('tokenService', () => {
   });
 
   it('parses iat claim from valid JWT', () => {
-    // {"iat":1700000000}
-    const token = 'hdr.eyJpYXQiOjE3MDAwMDAwMDB9.sig';
-    expect(getJwtIssuedAtMs(token)).toBe(1700000000 * 1000);
+    const makeJwt = (payload: Record<string, number>) =>
+      `hdr.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+    const sample = makeJwt({ iat: 1700000000 });
+    expect(getJwtIssuedAtMs(sample)).toBe(1700000000 * 1000);
     expect(getJwtIssuedAtMs('bad')).toBeNull();
   });
 
@@ -74,9 +75,10 @@ describe('tokenService', () => {
     const origWalkMod = (NativeModules as any).SafeWalkService;
     try {
       (Platform as any).OS = 'android';
-      // older iat: 1700000000, newer iat: 1700000900
-      const olderJwt = 'h.eyJpYXQiOjE3MDAwMDAwMDB9.s';
-      const newerJwt = 'h.eyJpYXQiOjE3MDAwMDA5MDB9.s';
+      const makeJwt = (iat: number) =>
+        `h.${Buffer.from(JSON.stringify({ iat })).toString('base64url')}.s`;
+      const olderJwt = makeJwt(1700000000);
+      const newerJwt = makeJwt(1700000900);
 
       const syncSpy = jest.fn().mockResolvedValue(true);
       const walkSpy = jest.fn().mockResolvedValue(true);
