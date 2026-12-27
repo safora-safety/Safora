@@ -157,7 +157,7 @@ export const FlaggedAccountsPage: React.FC = () => {
       {/* Toast Feedback */}
       {toast && (
         <div
-          className={`fixed top-20 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border text-xs font-mono shadow-2xl backdrop-blur-md max-w-md animate-in fade-in slide-in-from-top-4 ${
+          className={`fixed top-20 right-6 z-[10100] flex items-center gap-2.5 px-4 py-3 rounded-xl border text-xs font-mono shadow-2xl backdrop-blur-md max-w-md animate-in fade-in slide-in-from-top-4 ${
             toast.type === 'success'
               ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
               : 'bg-red-950/90 border-red-500/50 text-red-200'

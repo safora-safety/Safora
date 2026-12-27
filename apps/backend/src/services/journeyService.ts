@@ -75,12 +75,15 @@ export class JourneyService {
     expectedDurationMinutes?: number;
     trustedContactIds?: (string | number)[];
     type?: "safe_walk" | "walk_with_me";
-    mode?: "walk" | "bike" | "scooter" | "car";
+    mode?: "walk" | "bicycle" | "bike" | "scooter" | "car";
   }): Promise<Journey> {
     const journeyType: "safe_walk" | "walk_with_me" =
       data.type === "walk_with_me" ? "walk_with_me" : "safe_walk";
-    const journeyMode: "walk" | "bike" | "scooter" | "car" =
-      data.mode === "bike" || data.mode === "scooter" || data.mode === "car"
+    const journeyMode: "walk" | "bicycle" | "bike" | "scooter" | "car" =
+      data.mode === "bicycle" ||
+      data.mode === "bike" ||
+      data.mode === "scooter" ||
+      data.mode === "car"
         ? data.mode
         : "walk";
     const effectiveDestination =
@@ -180,6 +183,15 @@ export class JourneyService {
 
   static getCorridorThreshold(): number {
     return dynamicCorridorThresholdMeters;
+  }
+
+  static getCorridorThresholdForMode(mode?: string | null): number {
+    const base = dynamicCorridorThresholdMeters;
+    if (mode === "bicycle") return Math.max(base, 250);
+    if (mode === "bike" || mode === "scooter" || mode === "car") {
+      return Math.max(base, 350);
+    }
+    return base;
   }
 
   static setCorridorThreshold(meters: number): number {
@@ -323,8 +335,9 @@ export class JourneyService {
       distFromOrigin = Math.round(R * origC);
     }
 
-    // Compute minimum perpendicular distance to the safe corridor
-    const CORRIDOR_THRESHOLD_METERS = dynamicCorridorThresholdMeters;
+    // Compute minimum perpendicular distance to the safe corridor (mode-aware tolerance)
+    const CORRIDOR_THRESHOLD_METERS =
+      JourneyService.getCorridorThresholdForMode(row.mode);
     let minDistanceToCorridor = Infinity;
 
     const routePoints: Array<[number, number]> = [];
@@ -949,6 +962,14 @@ export class JourneyService {
         longitude: realLng,
       },
       status: row.status,
+      type: row.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+      mode:
+        row.mode === "bicycle" ||
+        row.mode === "bike" ||
+        row.mode === "scooter" ||
+        row.mode === "car"
+          ? row.mode
+          : "walk",
       plannedRoute: row.planned_route || null,
       startedAt:
         row.started_at instanceof Date

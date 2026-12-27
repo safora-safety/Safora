@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { userService, UserStats } from '../services/userService';
 import { abuseFlagService, AbuseFlag } from '../services/abuseFlagService';
 import { useAuth } from '../context/AuthContext';
@@ -284,7 +285,7 @@ export const UsersPage: React.FC = () => {
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed top-20 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border text-xs font-mono shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-top-4 ${
+          className={`fixed top-20 right-6 z-[10100] flex items-center gap-2.5 px-4 py-3 rounded-xl border text-xs font-mono shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-top-4 ${
             toast.type === 'error'
               ? 'bg-red-950/90 border-red-500/50 text-red-200'
               : 'bg-indigo-950/90 border-indigo-500/50 text-indigo-200'
@@ -515,14 +516,15 @@ export const UsersPage: React.FC = () => {
       />
 
       {/* Moderator "My Submitted Flags" Drawer */}
-      {showMyFlags && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-          onClick={() => setShowMyFlags(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="My Submitted Flags"
-        >
+      {showMyFlags &&
+        createPortal(
+          <div
+            className="fixed inset-0 m-0 z-[10000] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+            onClick={() => setShowMyFlags(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="My Submitted Flags"
+          >
           <div
             className="w-full max-w-2xl max-h-[82vh] flex flex-col rounded-2xl bg-obsidian-850 border border-white/10 shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
@@ -601,7 +603,8 @@ export const UsersPage: React.FC = () => {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* Add New Citizen / Staff Modal */}

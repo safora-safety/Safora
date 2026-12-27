@@ -9,7 +9,7 @@ export interface CreateJourneyData {
   expectedDurationMinutes: number;
   trustedContactIds: (string | number)[] | null;
   type?: "safe_walk" | "walk_with_me";
-  mode?: "walk" | "bike" | "scooter" | "car";
+  mode?: "walk" | "bicycle" | "bike" | "scooter" | "car";
 }
 
 export class JourneyRepository {

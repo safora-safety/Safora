@@ -12,6 +12,8 @@ export interface ActiveJourney {
   lastLocation?: { latitude: number; longitude: number };
   plannedRoute?: Array<{ latitude: number; longitude: number } | [number, number]> | null;
   status: 'active' | 'completed' | 'cancelled' | 'deviated';
+  mode?: 'walk' | 'bicycle' | 'bike' | 'scooter' | 'car';
+  type?: 'safe_walk' | 'walk_with_me';
   startedAt: string;
   endedAt?: string | null;
   expectedArrivalAt?: string;
@@ -58,6 +60,8 @@ function normalizeJourney(raw: any): ActiveJourney {
         : undefined),
     plannedRoute: raw.plannedRoute ?? raw.planned_route ?? null,
     status: raw.status,
+    mode: raw.mode || 'walk',
+    type: raw.type || 'safe_walk',
     startedAt: raw.startedAt ?? raw.started_at,
     endedAt: raw.endedAt ?? raw.ended_at ?? null,
     expectedArrivalAt: raw.expectedArrivalAt ?? raw.expected_arrival_at,

@@ -11,7 +11,14 @@ import { typography } from '../../theme/typography';
 import { MultiModalTravelTimes } from '../../services/routingService';
 import { Feather, FontAwesome5 } from '../common/Icon';
 
-export type TransportMode = 'walk' | 'bike' | 'scooter' | 'car';
+import { RouteMode } from '@safora/shared-types';
+import {
+  getJourneyLabel,
+  getJourneyModeBadge,
+  getJourneyModeIcon,
+} from '../../utils/journeyMode';
+
+export type TransportMode = RouteMode;
 export type RouteStrategy = 'safest' | 'fastest';
 
 export interface MultiModalRouteSheetProps {
@@ -64,6 +71,14 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
   const getBaseWalkSeconds = (): number => {
     if (safestDurationSeconds !== undefined && safestDurationSeconds > 0)
       return safestDurationSeconds;
+    if (selectedMode === 'car' && travelTimes?.carSeconds)
+      return travelTimes.carSeconds;
+    if (selectedMode === 'bicycle' && travelTimes?.bicycleSeconds)
+      return travelTimes.bicycleSeconds;
+    if (selectedMode === 'bike' && travelTimes?.bikeSeconds)
+      return travelTimes.bikeSeconds;
+    if (selectedMode === 'scooter' && travelTimes?.scooterSeconds)
+      return travelTimes.scooterSeconds;
     if (travelTimes?.walkSeconds !== undefined) return travelTimes.walkSeconds;
     if (travelTimes?.walk?.durationSec !== undefined)
       return travelTimes.walk.durationSec;
@@ -87,9 +102,14 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
     return `${meters} m`;
   };
 
+  const journeyLabel = getJourneyLabel(selectedMode);
+  const modeIcon = getJourneyModeIcon(selectedMode);
+  const modeBadgeText = getJourneyModeBadge(selectedMode);
+  const isWalk = selectedMode === 'walk';
+
   const formatDuration = (seconds: number) => {
     const mins = Math.max(1, Math.ceil(seconds / 60));
-    return `${mins} min walk`;
+    return isWalk ? `${mins} min walk` : `${mins} min`;
   };
 
   const mainRoadSecs = getBaseWalkSeconds();
@@ -193,14 +213,14 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
         )}
       </View>
 
-      {/* Transport Mode Selector (includes Scooter) */}
+      {/* Transport Mode Selector: Walk · Bicycle · Bike · Car */}
       {onSelectMode && (
         <View style={styles.modeChipsRow}>
           {(
             [
               { id: 'walk', label: 'Walk', icon: 'walking' },
-              { id: 'bike', label: 'Bike', icon: 'bicycle' },
-              { id: 'scooter', label: 'Scooter', icon: 'motorcycle' },
+              { id: 'bicycle', label: 'Bicycle', icon: 'bicycle' },
+              { id: 'bike', label: 'Bike', icon: 'motorcycle' },
               { id: 'car', label: 'Car', icon: 'car' },
             ] as Array<{ id: TransportMode; label: string; icon: string }>
           ).map(m => {
@@ -238,6 +258,8 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
                     styles.modeChipText,
                     { color: active ? colors.primaryLight : colors.textSecondary },
                   ]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.15}
                 >
                   {m.label}
                 </Text>
@@ -247,10 +269,10 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
         </View>
       )}
 
-      {/* Dedicated Walking Route Header */}
+      {/* Mode-Aware Route Header */}
       <View style={styles.walkHeaderBadgeRow}>
         <Text style={[styles.walkHeaderTitle, { color: colors.textSecondary }]}>
-          SELECT WALKING ROUTE
+          {isWalk ? 'SELECT WALKING ROUTE' : `SELECT ${selectedMode.toUpperCase()} ROUTE`}
         </Text>
         <View
           style={[
@@ -259,12 +281,12 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           ]}
         >
           <FontAwesome5
-            name="walking"
+            name={modeIcon}
             size={11}
             color="#3B82F6"
             style={{ marginRight: 5 }}
           />
-          <Text style={styles.walkDedicatedText}>DEDICATED WALK</Text>
+          <Text style={styles.walkDedicatedText}>{modeBadgeText}</Text>
         </View>
       </View>
 
@@ -292,7 +314,7 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
             },
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Primary Walking Route"
+          accessibilityLabel={`Primary ${selectedMode} route`}
         >
           <View style={styles.strategyCardHeader}>
             <Feather name="shield" size={18} color="#10B981" />
@@ -315,7 +337,9 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           <Text
             style={[styles.strategyFootnote, { color: colors.textSecondary }]}
           >
-            Standard pedestrian route via mapped roads
+            {isWalk
+              ? 'Standard pedestrian route via mapped roads'
+              : `Mapped ${selectedMode} route with wider corridor tolerance`}
           </Text>
         </TouchableOpacity>
 
@@ -342,7 +366,7 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
               },
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Alternative Walking Route"
+            accessibilityLabel={`Alternative ${selectedMode} route`}
           >
             <View style={styles.strategyCardHeader}>
               <Feather name="map" size={18} color="#6366F1" />
@@ -379,7 +403,9 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
             >
               {savedMins > 0
                 ? `${savedMins} min shorter • alternative mapped route`
-                : 'Alternative pedestrian route via mapped roads'}
+                : isWalk
+                  ? 'Alternative pedestrian route via mapped roads'
+                  : `Alternative ${selectedMode} route via mapped roads`}
             </Text>
           </TouchableOpacity>
         )}
@@ -400,7 +426,7 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
           },
         ]}
         accessibilityRole="button"
-        accessibilityLabel={`Start Safe Walk escort to ${destinationName}`}
+        accessibilityLabel={`Start ${journeyLabel} escort to ${destinationName}`}
       >
         <View
           style={{
@@ -429,8 +455,8 @@ export const MultiModalRouteSheet: React.FC<MultiModalRouteSheetProps> = ({
             {isStarting
               ? 'Activating Guardian Network...'
               : effectiveStrategy === 'safest'
-                ? `Start Safe Walk (${Math.ceil(activeSecs / 60)} min)`
-                : `Start Alternative Walk (${Math.ceil(activeSecs / 60)} min)`}
+                ? `Start ${journeyLabel} (${Math.ceil(activeSecs / 60)} min)`
+                : `Start Alt ${journeyLabel} (${Math.ceil(activeSecs / 60)} min)`}
           </Text>
         </View>
       </TouchableOpacity>
@@ -501,22 +527,22 @@ const styles = StyleSheet.create({
   },
   modeChipsRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
     marginBottom: 12,
   },
   modeChip: {
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 3,
     paddingVertical: 7,
-    paddingHorizontal: 6,
+    paddingHorizontal: 3,
     borderRadius: 10,
     borderWidth: 1,
   },
   modeChipText: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
   },
   walkHeaderTitle: {

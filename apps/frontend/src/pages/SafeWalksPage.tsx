@@ -7,6 +7,8 @@ import { Modal } from '../components/common/Modal';
 import { isValidCoord } from '../utils/coord';
 import {
   Footprints,
+  Bike,
+  Car,
   Clock,
   AlertTriangle,
   RefreshCw,
@@ -97,6 +99,9 @@ export const SafeWalksPage: React.FC = () => {
       const result = await journeyService.getAllJourneys();
       if (seq !== journeysReqSeqRef.current) return;
       setJourneys(result);
+      setSelectedJourney((prev) =>
+        prev ? result.find((j) => String(j.id) === String(prev.id)) || prev : null,
+      );
       setLastRefreshed(new Date().toLocaleTimeString());
       if (!hashHandledRef.current && window.location.hash.startsWith('#journey-')) {
         const targetId = window.location.hash.replace('#journey-', '').trim();
@@ -253,9 +258,9 @@ export const SafeWalksPage: React.FC = () => {
     try {
       const updated = await journeyService.updateStatus(journeyId, newStatus);
       setJourneys((prev) =>
-        prev.map((j) => (j.id === journeyId ? { ...j, ...updated, status: newStatus } : j))
+        prev.map((j) => (String(j.id) === String(journeyId) ? { ...j, ...updated, status: newStatus } : j))
       );
-      if (selectedJourney && selectedJourney.id === journeyId) {
+      if (selectedJourney && String(selectedJourney.id) === String(journeyId)) {
         setSelectedJourney((prev) => (prev ? { ...prev, ...updated, status: newStatus } : null));
       }
       showToast(`Journey #${journeyId} status updated to '${newStatus.toUpperCase()}'!`);
@@ -276,6 +281,7 @@ export const SafeWalksPage: React.FC = () => {
       !searchQuery ||
       (j.userName && j.userName.toLowerCase().includes(query)) ||
       (j.userPhone && j.userPhone.includes(query)) ||
+      (j.mode && j.mode.toLowerCase().includes(query)) ||
       (j.userEmail && j.userEmail.toLowerCase().includes(query)) ||
       (j.origin?.name && j.origin.name.toLowerCase().includes(query)) ||
       (j.destination?.name && j.destination.name.toLowerCase().includes(query)) ||
@@ -296,6 +302,41 @@ export const SafeWalksPage: React.FC = () => {
       showToast(`Tracking link for Session #${journeyId} copied to clipboard!`);
     } catch {
       showToast('Could not copy link — clipboard access denied by browser.');
+    }
+  };
+
+  const getModeMeta = (mode?: string | null) => {
+    switch (String(mode || '').trim().toLowerCase()) {
+      case 'car':
+        return {
+          label: 'Car',
+          icon: <Car className="w-3 h-3" />,
+          classes: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+        };
+      case 'bicycle':
+        return {
+          label: 'Bicycle',
+          icon: <Bike className="w-3 h-3" />,
+          classes: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
+        };
+      case 'bike':
+        return {
+          label: 'Bike',
+          icon: <Bike className="w-3 h-3" />,
+          classes: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        };
+      case 'scooter':
+        return {
+          label: 'Scooter',
+          icon: <Bike className="w-3 h-3" />,
+          classes: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        };
+      default:
+        return {
+          label: 'Walk',
+          icon: <Footprints className="w-3 h-3" />,
+          classes: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+        };
     }
   };
 
@@ -339,7 +380,7 @@ export const SafeWalksPage: React.FC = () => {
     <div className="p-3 sm:p-6 space-y-4 sm:space-y-6 relative max-w-full">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-indigo-600 text-white px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 border border-indigo-400">
+        <div className="fixed bottom-6 right-6 z-[10100] bg-indigo-600 text-white px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 border border-indigo-400">
           <Sparkles className="w-4 h-4 text-indigo-200" />
           <span>{toastMessage}</span>
         </div>
@@ -557,14 +598,32 @@ export const SafeWalksPage: React.FC = () => {
                   {/* Top User & Status */}
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
-                      <div className="p-2 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30">
-                        <Footprints className="w-4 h-4" />
-                      </div>
+                      {(() => {
+                        const meta = getModeMeta(journey.mode);
+                        return (
+                          <div className={`p-2 rounded-xl border ${meta.classes}`}>
+                            {meta.icon}
+                          </div>
+                        );
+                      })()}
                       <div>
                         <h3 className="font-bold text-sm text-white">{journey.userName || 'Citizen Walker'}</h3>
-                        <span className="text-[10px] font-mono text-gray-400">
-                          Session #{journey.id}
-                        </span>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="text-[10px] font-mono text-gray-400">
+                            Session #{journey.id}
+                          </span>
+                          {(() => {
+                            const meta = getModeMeta(journey.mode);
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${meta.classes}`}
+                              >
+                                {meta.icon}
+                                {meta.label}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </div>
                     </div>
 
@@ -713,6 +772,17 @@ export const SafeWalksPage: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between p-3.5 rounded-xl bg-obsidian-900 border border-white/10 gap-3">
               <div className="flex items-center gap-2.5">
                 {getStatusBadge(selectedJourney.status)}
+                {(() => {
+                  const meta = getModeMeta(selectedJourney.mode);
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${meta.classes}`}
+                    >
+                      {meta.icon}
+                      {meta.label}
+                    </span>
+                  );
+                })()}
                 <span className="text-xs font-mono text-gray-400">
                   Session #{selectedJourney.id}
                 </span>
@@ -813,25 +883,58 @@ export const SafeWalksPage: React.FC = () => {
               {isValidCoord(selectedJourney.origin?.latitude, selectedJourney.origin?.longitude) &&
               isValidCoord(selectedJourney.destination?.latitude, selectedJourney.destination?.longitude) ? (
                 <div className="flex flex-wrap gap-2.5">
-                  <a
-                    href={`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(`${Number(selectedJourney.origin!.latitude)},${Number(selectedJourney.origin!.longitude)}`)}&destination=${encodeURIComponent(`${Number(selectedJourney.destination!.latitude)},${Number(selectedJourney.destination!.longitude)}`)}&travelmode=walking`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shadow-lg shadow-indigo-950"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Open Walking Route on Google Maps</span>
-                  </a>
+                  {(() => {
+                    const m = String(selectedJourney.mode || 'walk').toLowerCase();
+                    const gMode =
+                      m === 'bicycle'
+                        ? 'bicycling'
+                        : m === 'car' || m === 'bike' || m === 'scooter'
+                          ? 'driving'
+                          : 'walking';
+                    const osmEngine =
+                      m === 'bicycle'
+                        ? 'fossgis_osrm_bike'
+                        : m === 'car' || m === 'bike' || m === 'scooter'
+                          ? 'fossgis_osrm_car'
+                          : 'fossgis_osrm_foot';
+                    const routeLabel =
+                      m === 'bicycle'
+                        ? 'Bicycle'
+                        : m === 'car'
+                          ? 'Driving'
+                          : m === 'bike' || m === 'scooter'
+                            ? 'Ride'
+                            : 'Walking';
+                    const originStr = encodeURIComponent(
+                      `${Number(selectedJourney.origin!.latitude)},${Number(selectedJourney.origin!.longitude)}`,
+                    );
+                    const destStr = encodeURIComponent(
+                      `${Number(selectedJourney.destination!.latitude)},${Number(selectedJourney.destination!.longitude)}`,
+                    );
+                    return (
+                      <>
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&origin=${originStr}&destination=${destStr}&travelmode=${gMode}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shadow-lg shadow-indigo-950"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open {routeLabel} Route on Google Maps</span>
+                        </a>
 
-                  <a
-                    href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&route=${encodeURIComponent(`${Number(selectedJourney.origin!.latitude)},${Number(selectedJourney.origin!.longitude)};${Number(selectedJourney.destination!.latitude)},${Number(selectedJourney.destination!.longitude)}`)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors border border-white/10"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Open on OpenStreetMap</span>
-                  </a>
+                        <a
+                          href={`https://www.openstreetmap.org/directions?engine=${osmEngine}&route=${encodeURIComponent(`${Number(selectedJourney.origin!.latitude)},${Number(selectedJourney.origin!.longitude)};${Number(selectedJourney.destination!.latitude)},${Number(selectedJourney.destination!.longitude)}`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors border border-white/10"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open on OpenStreetMap</span>
+                        </a>
+                      </>
+                    );
+                  })()}
                 </div>
               ) : (
                 <span className="text-xs font-mono text-gray-500">

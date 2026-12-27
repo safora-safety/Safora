@@ -816,7 +816,7 @@ paths:
                   default: safe_walk
                 mode:
                   type: string
-                  enum: [walk, bike, scooter, car]
+                  enum: [walk, bicycle, bike, scooter, car]
                   default: walk
                 planned_route:
                   type: array
@@ -1553,7 +1553,7 @@ paths:
                   properties:
                     lat: { type: number }
                     lng: { type: number }
-                mode: { type: string, enum: [walk, scooter, car, bike], default: walk }
+                mode: { type: string, enum: [walk, bicycle, scooter, car, bike], default: walk }
                 alternatives: { type: boolean, default: true }
                 prefer: { type: string, enum: [fastest, safest], default: fastest }
                 language: { type: string, enum: [en, hi], default: en }

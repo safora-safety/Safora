@@ -38,7 +38,7 @@ export interface JourneyEntity {
   trustedContactIds: number[];
   status: JourneyStatus;
   type: "safe_walk" | "walk_with_me";
-  mode: "walk" | "bike" | "scooter" | "car";
+  mode: "walk" | "bicycle" | "bike" | "scooter" | "car";
   escalationReason?: string | null;
   startedAt: string;
   expectedArrivalAt?: string;
@@ -63,7 +63,10 @@ export class JourneyModel {
       status: row.status || "active",
       type: row.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
       mode:
-        row.mode === "bike" || row.mode === "scooter" || row.mode === "car"
+        row.mode === "bicycle" ||
+        row.mode === "bike" ||
+        row.mode === "scooter" ||
+        row.mode === "car"
           ? row.mode
           : "walk",
       escalationReason: row.escalation_reason || null,

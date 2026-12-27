@@ -9,6 +9,8 @@ import {
 import { useTheme } from '../../theme/ThemeContext';
 import { typography } from '../../theme/typography';
 import { Feather } from '../common/Icon';
+import { RouteMode } from '@safora/shared-types';
+import { getJourneyLabel } from '../../utils/journeyMode';
 
 interface ActiveWalkCockpitHudProps {
   distanceMeters: number;
@@ -17,6 +19,7 @@ interface ActiveWalkCockpitHudProps {
   isDeviated?: boolean;
   deviationCountdown?: number;
   destinationName: string;
+  mode?: RouteMode;
   topInset?: number;
   showVoiceToggle?: boolean;
   voiceEnabled?: boolean;
@@ -31,6 +34,7 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
   isDeviated = false,
   deviationCountdown = 60,
   destinationName,
+  mode = 'walk',
   topInset,
   showVoiceToggle = false,
   voiceEnabled = false,
@@ -38,6 +42,19 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
   voiceTip = null,
 }) => {
   const { colors, isDark } = useTheme();
+  const journeyLabel = getJourneyLabel(mode);
+  const corridorMeters =
+    mode === 'bicycle'
+      ? 250
+      : mode === 'bike' || mode === 'scooter' || mode === 'car'
+        ? 350
+        : 150;
+  const speedLabel =
+    mode === 'car'
+      ? 'DRIVE SPEED'
+      : mode === 'bicycle' || mode === 'bike' || mode === 'scooter'
+        ? 'RIDE SPEED'
+        : 'WALK SPEED';
 
   const formatDistance = (meters: number) => {
     if (meters >= 1000) {
@@ -78,7 +95,7 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
         },
       ]}
       accessibilityRole="summary"
-      accessibilityLabel={`Active Safe Walk HUD: ${formatDistance(distanceMeters)} remaining, ETA ${calculateEtaTime(secondsRemaining)}`}
+      accessibilityLabel={`Active ${journeyLabel} HUD: ${formatDistance(distanceMeters)} remaining, ETA ${calculateEtaTime(secondsRemaining)}`}
     >
       {/* Top Status & Corridor Indicator Bar */}
       <View style={styles.statusBar}>
@@ -128,7 +145,7 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
           >
             {isDeviated
               ? `DEVIATION: ${deviationCountdown}s TO DISPATCH`
-              : '150m SAFE CORRIDOR ACTIVE'}
+              : `${corridorMeters}m SAFE CORRIDOR ACTIVE`}
           </Text>
         </View>
 
@@ -225,7 +242,7 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
         {/* Metric 3: Pace / Speed */}
         <View style={styles.metricItem}>
           <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>
-            WALK SPEED
+            {speedLabel}
           </Text>
           <Text
             style={[

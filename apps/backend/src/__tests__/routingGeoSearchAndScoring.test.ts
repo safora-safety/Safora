@@ -17,6 +17,7 @@ import {
   buildOfflineFallback,
 } from "../services/routingService";
 import { computeRouteSchema } from "../validation/schemas";
+import { JourneyService } from "../services/journeyService";
 import { ComputedRoute } from "@safora/shared-types";
 
 describe("V2 Phase 4 — Maps, Search v2, Routing & Hazard Scoring", () => {
@@ -260,6 +261,33 @@ describe("V2 Phase 4 — Maps, Search v2, Routing & Hazard Scoring", () => {
       );
       expect(res.warning).toBeNull();
       expect(res.routes[0].label).toBe("fastest");
+    });
+
+    it("handles bicycle mode separately from motorcycle bike and widens vehicle corridor tolerances", () => {
+      expect(
+        computeRouteSchema.safeParse({
+          from: { lat: 30.3165, lng: 78.0322 },
+          to: { lat: 30.3265, lng: 78.0422 },
+          mode: "bicycle",
+        }).success,
+      ).toBe(true);
+
+      const bicycleFallback = buildOfflineFallback({
+        from: { lat: 30.3165, lng: 78.0322 },
+        to: { lat: 30.3265, lng: 78.0322 },
+        mode: "bicycle",
+      });
+      const bikeFallback = buildOfflineFallback({
+        from: { lat: 30.3165, lng: 78.0322 },
+        to: { lat: 30.3265, lng: 78.0322 },
+        mode: "bike",
+      });
+      expect(bicycleFallback.durationS).toBeGreaterThan(bikeFallback.durationS);
+
+      expect(JourneyService.getCorridorThresholdForMode("walk")).toBe(150);
+      expect(JourneyService.getCorridorThresholdForMode("bicycle")).toBeGreaterThanOrEqual(250);
+      expect(JourneyService.getCorridorThresholdForMode("bike")).toBeGreaterThanOrEqual(350);
+      expect(JourneyService.getCorridorThresholdForMode("car")).toBeGreaterThanOrEqual(350);
     });
   });
 });

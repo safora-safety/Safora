@@ -4,6 +4,7 @@ import {
   Alert,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -21,10 +22,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChatMessage, ChatThread, ChatThreadKind } from '@safora/shared-types';
 import { useTheme } from '../../theme/ThemeContext';
 import { useAuthStore } from '../../store/authStore';
-import { Feather } from '../common/Icon';
-import { ChatService, generateClientUuid } from '../../services/chatService';
+import { Feather, Ionicons } from '../common/Icon';
+import {
+  ChatService,
+  generateClientUuid,
+  validateChatMediaAsset,
+} from '../../services/chatService';
 import { matchesDuressCodeword } from '../../services/duressCodewordService';
 import { SosService } from '../../services/sosService';
+import { AudioRecorderService } from '../../services/audioRecorderService';
 import { getCurrentCoordinates } from '../../services/locationService';
 import {
   joinChatThreadRoom,
@@ -60,6 +66,32 @@ function formatSeconds(totalSec: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function formatDateLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  if (sameDay(d, now)) return 'Today';
+  const yest = new Date(now);
+  yest.setDate(now.getDate() - 1);
+  if (sameDay(d, yest)) return 'Yesterday';
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+
+function isSameCalendarDay(aIso: string, bIso: string): boolean {
+  const a = new Date(aIso);
+  const b = new Date(bIso);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return false;
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
 interface ChatThreadModalProps {
   visible: boolean;
   kind: ChatThreadKind;
@@ -90,6 +122,14 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
+  const [isPreviewingVoice, setIsPreviewingVoice] = useState(false);
+  const [pendingMedia, setPendingMedia] = useState<{
+    uri: string;
+    mimeType: string;
+    fileName?: string;
+    bytes: number;
+    seconds?: number;
+  } | null>(null);
   const [failedMedia, setFailedMedia] = useState<{
     uri: string;
     mimeType: string;
@@ -103,6 +143,9 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recordingStartMsRef = useRef<number>(0);
   const isStoppingVoiceRef = useRef<boolean>(false);
+  const isChatRecordingRef = useRef<boolean>(false);
+  const sendingMediaRef = useRef<boolean>(false);
+  const codewordSosCooldownRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
   const activeThreadRef = useRef<ChatThread | null>(null);
   activeThreadRef.current = thread;
@@ -133,6 +176,8 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     if (!visible) {
       setInput('');
       setFailedMedia(null);
+      setPendingMedia(null);
+      setIsPreviewingVoice(false);
       if (scrollTimerRef.current) {
         clearTimeout(scrollTimerRef.current);
         scrollTimerRef.current = null;
@@ -147,6 +192,8 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     setThread(null);
     setInput('');
     setFailedMedia(null);
+    setPendingMedia(null);
+    setIsPreviewingVoice(false);
 
     ChatService.flushOfflineQueue().catch(() => {});
 
@@ -248,9 +295,12 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       }
       const sound = getNitroSound();
       if (sound) {
-        try {
-          sound.stopRecorder?.().catch?.(() => {});
-        } catch {}
+        if (isChatRecordingRef.current) {
+          isChatRecordingRef.current = false;
+          try {
+            sound.stopRecorder?.().catch?.(() => {});
+          } catch {}
+        }
         try {
           sound.stopPlayer?.().catch?.(() => {});
         } catch {}
@@ -261,6 +311,8 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       setIsRecordingVoice(false);
       setRecordingSeconds(0);
       setPlayingMessageId(null);
+      setIsPreviewingVoice(false);
+      setPendingMedia(null);
       setInput('');
       setFailedMedia(null);
     };
@@ -268,7 +320,25 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
 
   const triggerSilentCodewordSos = async () => {
     // CHT-4: ZERO visible confirmation, countdown, toast, vibration, or alert.
+    const now = Date.now();
+    if (now - codewordSosCooldownRef.current < 15000) {
+      return;
+    }
+    codewordSosCooldownRef.current = now;
+    let startedAudioHere = false;
     try {
+      // Start silent 30s ambient audio immediately while app is in foreground
+      // ONLY if RECORD_AUDIO is already granted (never pop up a permission dialog!).
+      const hasMic = await AudioRecorderService.isPermissionGranted().catch(
+        () => false,
+      );
+      if (hasMic && !AudioRecorderService.isCurrentlyRecording()) {
+        startedAudioHere = await AudioRecorderService.startRecording(
+          'sos_emergency',
+          30,
+        ).catch(() => false);
+      }
+
       let lat: number | null = null;
       let lng: number | null = null;
       let accuracy: number | undefined;
@@ -305,12 +375,22 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         } catch {}
       }
 
-      await SosService.triggerSOS({
+      const sosResult = await SosService.triggerSOS({
         latitude: lat ?? 0,
         longitude: lng ?? 0,
         accuracy,
       });
+
+      const realAlertId = sosResult?.alert?.id;
+      if (startedAudioHere && realAlertId != null) {
+        AudioRecorderService.setAlertId(realAlertId);
+      } else if (startedAudioHere && realAlertId == null) {
+        await AudioRecorderService.stopSilent().catch(() => {});
+      }
     } catch {
+      if (startedAudioHere) {
+        await AudioRecorderService.stopSilent().catch(() => {});
+      }
       // Silently ignore so screen appearance never betrays the user
     }
   };
@@ -464,6 +544,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
 
   const handleAttachMedia = async () => {
     if (!thread || sending) return;
+    Keyboard.dismiss();
     // Try optional picker package gracefully without crashing if not installed
     let picker: any = null;
     try {
@@ -507,7 +588,19 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         );
         return;
       }
-      await uploadMediaAssetWithRetryState(thread.id, {
+      // Validate before staging so users get immediate feedback on oversized/unsupported images
+      const validation = validateChatMediaAsset({
+        mimeType: asset.type || 'image/jpeg',
+        bytes: fileSize,
+      });
+      if (!validation.ok) {
+        Alert.alert('Invalid Photo', validation.error || 'Please choose a JPEG/PNG/WEBP image ≤500 KB.');
+        return;
+      }
+      // Stage photo for confirmation preview instead of uploading immediately
+      setFailedMedia(null);
+      setIsPreviewingVoice(false);
+      setPendingMedia({
         uri: asset.uri,
         mimeType: asset.type || 'image/jpeg',
         fileName: asset.fileName,
@@ -545,6 +638,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     }
 
     try {
+      isChatRecordingRef.current = false;
       const rawUri: string | null = await sound.stopRecorder();
       if (!rawUri || !isMountedRef.current) return;
       const uri =
@@ -574,7 +668,20 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         return;
       }
 
-      await uploadMediaAssetWithRetryState(activeThread.id, {
+      // Validate recorded voice note before staging preview
+      const validation = validateChatMediaAsset({
+        mimeType: 'audio/mp4',
+        bytes: fileSize,
+        seconds: elapsedSec,
+      });
+      if (!validation.ok) {
+        Alert.alert('Voice Note Too Large', validation.error || 'Voice notes must be ≤1 MB and ≤2 minutes.');
+        return;
+      }
+      // Stage recorded voice note for preview + Send / Discard confirmation
+      setFailedMedia(null);
+      setIsPreviewingVoice(false);
+      setPendingMedia({
         uri,
         mimeType: 'audio/mp4',
         fileName: `voice_${Date.now()}.m4a`,
@@ -595,8 +702,80 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     }
   };
 
+  const handleDiscardPendingMedia = () => {
+    if (isPreviewingVoice) {
+      const sound = getNitroSound();
+      try {
+        sound?.stopPlayer?.().catch?.(() => {});
+        sound?.removePlayBackListener?.();
+      } catch {}
+      setIsPreviewingVoice(false);
+    }
+    setPendingMedia(null);
+  };
+
+  const handleTogglePreviewVoice = async () => {
+    if (!pendingMedia || !pendingMedia.mimeType.startsWith('audio/')) return;
+    const sound = getNitroSound();
+    if (!sound?.startPlayer) return;
+    if (isPreviewingVoice) {
+      setIsPreviewingVoice(false);
+      try {
+        await sound.stopPlayer?.();
+        sound.removePlayBackListener?.();
+      } catch {}
+      return;
+    }
+    try {
+      setPlayingMessageId(null);
+      await sound.stopPlayer?.().catch?.(() => {});
+      sound.removePlayBackListener?.();
+      setIsPreviewingVoice(true);
+      if (typeof sound.addPlayBackListener === 'function') {
+        sound.addPlayBackListener((e: any) => {
+          if (
+            e?.duration > 0 &&
+            e?.currentPosition != null &&
+            e.currentPosition >= e.duration - 200
+          ) {
+            setIsPreviewingVoice(false);
+            try {
+              sound.stopPlayer?.().catch?.(() => {});
+              sound.removePlayBackListener?.();
+            } catch {}
+          }
+        });
+      }
+      await sound.startPlayer(pendingMedia.uri);
+    } catch {
+      setIsPreviewingVoice(false);
+    }
+  };
+
+  const handleConfirmPendingMedia = async () => {
+    if (!pendingMedia || !thread || sending || sendingMediaRef.current) return;
+    sendingMediaRef.current = true;
+    const toUpload = pendingMedia;
+    setPendingMedia(null);
+    setSending(true);
+    try {
+      if (isPreviewingVoice) {
+        setIsPreviewingVoice(false);
+        const sound = getNitroSound();
+        try {
+          await sound?.stopPlayer?.();
+          sound?.removePlayBackListener?.();
+        } catch {}
+      }
+      await uploadMediaAssetWithRetryState(thread.id, toUpload);
+    } finally {
+      sendingMediaRef.current = false;
+    }
+  };
+
   const handleToggleVoiceRecord = async () => {
     if (!thread || (sending && !isRecordingVoice)) return;
+    Keyboard.dismiss();
     if (isRecordingVoice) {
       await stopAndUploadVoiceNote();
       return;
@@ -646,6 +825,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
 
     try {
       await sound.startRecorder();
+      isChatRecordingRef.current = true;
       recordingStartMsRef.current = Date.now();
       setIsRecordingVoice(true);
       setRecordingSeconds(0);
@@ -663,6 +843,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         }
       }, 1000);
     } catch (err: any) {
+      isChatRecordingRef.current = false;
       setIsRecordingVoice(false);
       setRecordingSeconds(0);
       Alert.alert(
@@ -686,6 +867,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
 
     if (sound?.startPlayer) {
       try {
+        setIsPreviewingVoice(false);
         await sound.stopPlayer?.().catch?.(() => {});
         sound.removePlayBackListener?.();
         setPlayingMessageId(msg.id);
@@ -847,29 +1029,54 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                   No messages yet. Use a quick reply or send a note below.
                 </Text>
               }
-              renderItem={({ item }) => {
+              renderItem={({ item, index }) => {
                 const mine =
                   user?.id != null &&
                   item.senderId != null &&
                   String(item.senderId) === String(user.id);
+                const prevItem = index > 0 ? messages[index - 1] : null;
+                const showDateHeader =
+                  !prevItem || !isSameCalendarDay(prevItem.createdAt, item.createdAt);
+                const dateLabel = showDateHeader
+                  ? formatDateLabel(item.createdAt)
+                  : '';
                 return (
-                  <TouchableOpacity
-                    activeOpacity={mine ? 1 : 0.7}
-                    onLongPress={() => {
-                      if (!mine && !item.deletedAt && item.id > 0) {
-                        handleReportMessage(item);
-                      }
-                    }}
-                    style={[
-                      styles.bubble,
-                      {
-                        alignSelf: mine ? 'flex-end' : 'flex-start',
-                        backgroundColor: mine
-                          ? colors.primary
-                          : colors.backgroundInput,
-                      },
-                    ]}
-                  >
+                  <View>
+                    {showDateHeader && dateLabel ? (
+                      <View style={styles.dateHeaderWrap}>
+                        <Text
+                          style={[
+                            styles.dateHeaderText,
+                            {
+                              backgroundColor: colors.backgroundInput,
+                              color: colors.textMuted,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          {dateLabel}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <TouchableOpacity
+                      activeOpacity={mine ? 1 : 0.7}
+                      onLongPress={() => {
+                        if (!mine && !item.deletedAt && item.id > 0) {
+                          handleReportMessage(item);
+                        }
+                      }}
+                      style={[
+                        styles.bubble,
+                        {
+                          alignSelf: mine ? 'flex-end' : 'flex-start',
+                          backgroundColor: mine
+                            ? colors.primary
+                            : colors.backgroundInput,
+                          borderBottomRightRadius: mine ? 4 : 14,
+                          borderBottomLeftRadius: mine ? 14 : 4,
+                        },
+                      ]}
+                    >
                     {!mine && item.senderName ? (
                       <Text
                         style={{
@@ -962,21 +1169,38 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                         {item.body || (item.kind === 'image' ? 'Photo' : 'Voice note')}
                       </Text>
                     ) : null}
-                    <Text
-                      style={{
-                        fontSize: 9.5,
-                        color: mine ? 'rgba(255,255,255,0.75)' : colors.textMuted,
-                        marginTop: 3,
-                        textAlign: 'right',
-                      }}
-                    >
-                      {new Date(item.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                      {mine ? (item.readAt ? ' · Read' : ' · Sent') : ''}
-                    </Text>
+                    <View style={styles.msgMetaRow}>
+                      <Text
+                        style={{
+                          fontSize: 9.5,
+                          color: mine ? 'rgba(255,255,255,0.75)' : colors.textMuted,
+                        }}
+                      >
+                        {(() => {
+                          const d = new Date(item.createdAt);
+                          return Number.isNaN(d.getTime())
+                            ? ''
+                            : d.toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              });
+                        })()}
+                      </Text>
+                      {mine ? (
+                        <Ionicons
+                          name="checkmark-done"
+                          size={14}
+                          color={
+                            item.readAt
+                              ? '#38BDF8'
+                              : 'rgba(255,255,255,0.68)'
+                          }
+                          style={{ marginLeft: 3 }}
+                        />
+                      ) : null}
+                    </View>
                   </TouchableOpacity>
+                  </View>
                 );
               }}
             />
@@ -1079,7 +1303,82 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
             </View>
           )}
 
-          {isClosed ? (
+          {pendingMedia && !isClosed && thread ? (
+            <View
+              style={[
+                styles.pendingMediaBar,
+                {
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.primary,
+                },
+              ]}
+            >
+              <TouchableOpacity
+                onPress={handleDiscardPendingMedia}
+                disabled={sending}
+                style={[styles.pendingIconBtn, { backgroundColor: 'rgba(239, 68, 68, 0.14)' }]}
+                accessibilityLabel="Discard attachment"
+              >
+                <Feather name="trash-2" size={16} color="#EF4444" />
+              </TouchableOpacity>
+
+              {pendingMedia.mimeType.startsWith('image/') ? (
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Image
+                    source={{ uri: pendingMedia.uri }}
+                    style={{ width: 42, height: 42, borderRadius: 8 }}
+                    resizeMode="cover"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '700' }}>
+                      Send photo?
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 10.5 }}>
+                      {Math.max(1, Math.round(pendingMedia.bytes / 1024))} KB
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <TouchableOpacity
+                    onPress={handleTogglePreviewVoice}
+                    style={[styles.voicePlayCircle, { backgroundColor: colors.primary }]}
+                    accessibilityLabel={isPreviewingVoice ? 'Pause preview' : 'Play preview'}
+                  >
+                    <Feather
+                      name={isPreviewingVoice ? 'pause' : 'play'}
+                      size={13}
+                      color="#FFFFFF"
+                    />
+                  </TouchableOpacity>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: colors.textPrimary, fontSize: 12.5, fontWeight: '700' }}>
+                      Voice note · {formatSeconds(pendingMedia.seconds || 1)}
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 10.5 }}>
+                      Tap play to preview or send
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity
+                onPress={handleConfirmPendingMedia}
+                disabled={sending}
+                style={[
+                  styles.sendBtn,
+                  { backgroundColor: '#10B981', opacity: sending ? 0.5 : 1 },
+                ]}
+                accessibilityLabel="Confirm send attachment"
+              >
+                {sending ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Feather name="send" size={16} color="#FFFFFF" />
+                )}
+              </TouchableOpacity>
+            </View>
+          ) : isClosed ? (
             <Text
               style={{
                 color: colors.textMuted,
@@ -1160,6 +1459,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                   placeholder="Type a message..."
                   placeholderTextColor={colors.textMuted}
                   maxLength={kind === 'direct' ? 2000 : 500}
+                  multiline
                 />
               )}
               <TouchableOpacity
@@ -1237,6 +1537,43 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     fontSize: 14,
+    maxHeight: 96,
+  },
+  msgMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    marginTop: 3,
+  },
+  dateHeaderWrap: {
+    alignItems: 'center',
+    marginVertical: 8,
+  },
+  dateHeaderText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  pendingMediaBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: 6,
+  },
+  pendingIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sendBtn: {
     width: 42,

@@ -1,5 +1,6 @@
 package com.mobile
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -37,8 +38,10 @@ import androidx.core.app.NotificationCompat
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
@@ -177,6 +180,7 @@ class SafeWalkService : Service(), LocationListener {
     private val recordingGeneration = AtomicLong(0L)
     private val pendingNativeChunks = CopyOnWriteArrayList<PendingAudioChunk>()
     private val audioEncoderExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val audioUploadExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val retryExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     data class PendingAudioChunk(
@@ -195,6 +199,14 @@ class SafeWalkService : Service(), LocationListener {
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val masterUploadClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
             .build()
     }
 
@@ -982,6 +994,119 @@ class SafeWalkService : Service(), LocationListener {
         }
     }
 
+    private fun isAppProcessForeground(): Boolean {
+        return try {
+            val info = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(info)
+            info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Uploads the pristine, seekable 30s master WAV directly from Kotlin when the app is
+     * backgrounded or killed (e.g., button-triggered / lock-screen SOS), so the Admin panel
+     * receives lossless PCM audio with a valid RIFF duration header instead of falling back
+     * to raw-concatenated Ogg/Opus slices.
+     */
+    private fun uploadMasterAudioNativelySync(alertId: String, wavFile: File): Boolean {
+        val safeAlertId = sanitizeAlertId(alertId)
+        if (!isValidRealAlertId(safeAlertId) || !wavFile.exists() || wavFile.length() <= 44L) return false
+        val token = getStoredAuthToken()
+        if (token.isEmpty()) {
+            Log.w(TAG, "Skipping native master WAV upload (no auth token) for alert=$safeAlertId")
+            return false
+        }
+
+        val multipartBody = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "audio",
+                wavFile.name,
+                wavFile.asRequestBody("audio/wav".toMediaType()),
+            )
+            .build()
+
+        var audioUrl = ""
+        for (attempt in 0..1) {
+            val uploadReq = Request.Builder()
+                .url("${apiBaseUrl()}/sos/upload-audio")
+                .header("Authorization", "Bearer $token")
+                .post(multipartBody)
+                .build()
+
+            try {
+                val res = masterUploadClient.newCall(uploadReq).execute().use { resp ->
+                    if (resp.code == 401) {
+                        clearAuthTokenIfMatches(token)
+                        Log.w(TAG, "Native master WAV upload HTTP 401 for alert=$safeAlertId")
+                        return false
+                    }
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "Native master WAV upload HTTP ${resp.code} (attempt ${attempt + 1}) for alert=$safeAlertId")
+                        Pair(resp.code in 500..599, "")
+                    } else {
+                        val raw = resp.body?.string().orEmpty()
+                        val json = JSONObject(raw)
+                        val url = if (!json.isNull("audioUrl")) json.optString("audioUrl", "") else ""
+                        Pair(false, url)
+                    }
+                }
+                if (res.second.isNotBlank()) {
+                    audioUrl = res.second
+                    break
+                }
+                if (!res.first) return false
+            } catch (e: Exception) {
+                Log.w(TAG, "Native master WAV upload attempt ${attempt + 1} failed for alert=$safeAlertId: ${e.message}")
+            }
+            if (attempt == 0) {
+                try { Thread.sleep(1500L) } catch (_: InterruptedException) { return false }
+            }
+        }
+        if (audioUrl.isBlank()) return false
+
+        val attachPayload = JSONObject().apply {
+            put("audio_url", audioUrl)
+        }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+
+        for (attempt in 0..2) {
+            val attachReq = Request.Builder()
+                .url("${apiBaseUrl()}/sos/${Uri.encode(safeAlertId)}/audio")
+                .header("Authorization", "Bearer $token")
+                .patch(attachPayload)
+                .build()
+
+            try {
+                val retry = masterUploadClient.newCall(attachReq).execute().use { resp ->
+                    when {
+                        resp.isSuccessful -> {
+                            Log.i(TAG, "Native master WAV attached to alert=$safeAlertId: $audioUrl")
+                            return true
+                        }
+                        resp.code == 401 -> {
+                            clearAuthTokenIfMatches(token)
+                            Log.w(TAG, "Native master WAV attach HTTP 401 for alert=$safeAlertId")
+                            return false
+                        }
+                        else -> {
+                            Log.w(TAG, "Native master WAV attach HTTP ${resp.code} (attempt ${attempt + 1}) for alert=$safeAlertId")
+                            resp.code in 500..599
+                        }
+                    }
+                }
+                if (!retry) return false
+            } catch (e: Exception) {
+                Log.w(TAG, "Native master WAV attach attempt ${attempt + 1} failed for alert=$safeAlertId: ${e.message}")
+            }
+            if (attempt < 2) {
+                try { Thread.sleep(1500L * (attempt + 1)) } catch (_: InterruptedException) { return false }
+            }
+        }
+        return false
+    }
+
     private fun postAudioChunkNatively(
         alertId: String,
         seq: Int,
@@ -1712,32 +1837,96 @@ class SafeWalkService : Service(), LocationListener {
                                 putString("error", audioFailureReason)
                             }
                             SafeWalkServiceModule.emitEvent("onSosAudioFailed", failMap)
-                        } else {
-                            val completionMap = Arguments.createMap().apply {
-                                putString("alertId", activeAlertId)
-                                putString("filePath", localFile.absolutePath)
-                                putBoolean("success", masterSuccess)
-                                putInt("bytesRecorded", totalBytesRecorded)
-                            }
-                            SafeWalkServiceModule.emitEvent("onSosAudioMasterCompleted", completionMap)
                         }
                     }
 
-                    // Release WakeLock and check service stop strictly AFTER queued encoder tasks finish
+                    // Release encoder WakeLock after queued encoder tasks drain, and offload
+                    // optional native master WAV upload onto audioUploadExecutor so slow uploads
+                    // never head-of-line block chunk encoding or duplicate JS uploads.
                     val finalizeTask = Runnable {
-                        releaseAudioWakeLock(threadWakeLock)
-                        if (recordingGeneration.get() == threadGen) {
-                            currentRecordingAlertId = ""
-                            if (isServiceRunning && !isRecordingAudio) {
-                                val hasFreshRoad = lastRoadRouteDistanceMeters >= 0.0 &&
-                                    (System.currentTimeMillis() - lastRoadRouteTimestamp) < 60000
-                                if (hasFreshRoad) {
-                                    updateRouteProgressNatively(lastRoadRouteDistanceMeters, lastRoadRouteEtaSecs)
-                                } else if (lastLat != 0.0 || lastLng != 0.0) {
-                                    updateProgress(lastLat, lastLng)
+                        val resolvedAlertId = resolveActiveAlertId(capturedStartAlertId)
+                        val emitCompletion = { alreadyUploaded: Boolean ->
+                            if (audioFailureReason == null && (isCurrentGeneration || !alreadyUploaded)) {
+                                val completionMap = Arguments.createMap().apply {
+                                    putString("alertId", resolvedAlertId)
+                                    putString("filePath", localFile.absolutePath)
+                                    putBoolean("success", masterSuccess)
+                                    putInt("bytesRecorded", totalBytesRecorded)
+                                    putBoolean("alreadyUploaded", alreadyUploaded)
+                                }
+                                SafeWalkServiceModule.emitEvent("onSosAudioMasterCompleted", completionMap)
+                            }
+                        }
+
+                        val shouldUploadMasterNatively =
+                            masterSuccess &&
+                                audioFailureReason == null &&
+                                isValidRealAlertId(resolvedAlertId) &&
+                                !isAppProcessForeground() &&
+                                localFile.exists()
+
+                        if (shouldUploadMasterNatively) {
+                            var uploadWakeLock: PowerManager.WakeLock? = null
+                            try {
+                                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                                uploadWakeLock = pm.newWakeLock(
+                                    PowerManager.PARTIAL_WAKE_LOCK,
+                                    "Safora:MasterAudioUploadWakeLock",
+                                ).apply {
+                                    setReferenceCounted(false)
+                                    acquire(120 * 1000L)
+                                }
+                                activeAudioWakeLocks.add(uploadWakeLock)
+                            } catch (_: Exception) {}
+
+                            releaseAudioWakeLock(threadWakeLock)
+                            val uploadTask = Runnable {
+                                var uploaded = false
+                                try {
+                                    uploaded = uploadMasterAudioNativelySync(resolvedAlertId, localFile)
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Native master WAV upload task error: ${e.message}")
+                                } finally {
+                                    emitCompletion(uploaded)
+                                    releaseAudioWakeLock(uploadWakeLock)
+                                    if (recordingGeneration.get() == threadGen) {
+                                        currentRecordingAlertId = ""
+                                        if (isServiceRunning && !isRecordingAudio) {
+                                            val hasFreshRoad = lastRoadRouteDistanceMeters >= 0.0 &&
+                                                (System.currentTimeMillis() - lastRoadRouteTimestamp) < 60000
+                                            if (hasFreshRoad) {
+                                                updateRouteProgressNatively(lastRoadRouteDistanceMeters, lastRoadRouteEtaSecs)
+                                            } else if (lastLat != 0.0 || lastLng != 0.0) {
+                                                updateProgress(lastLat, lastLng)
+                                            }
+                                        }
+                                        checkStopService()
+                                    }
                                 }
                             }
-                            checkStopService()
+                            try {
+                                audioUploadExecutor.execute(uploadTask)
+                            } catch (_: RejectedExecutionException) {
+                                uploadTask.run()
+                            }
+                        } else {
+                            if (audioFailureReason == null) {
+                                emitCompletion(false)
+                            }
+                            releaseAudioWakeLock(threadWakeLock)
+                            if (recordingGeneration.get() == threadGen) {
+                                currentRecordingAlertId = ""
+                                if (isServiceRunning && !isRecordingAudio) {
+                                    val hasFreshRoad = lastRoadRouteDistanceMeters >= 0.0 &&
+                                        (System.currentTimeMillis() - lastRoadRouteTimestamp) < 60000
+                                    if (hasFreshRoad) {
+                                        updateRouteProgressNatively(lastRoadRouteDistanceMeters, lastRoadRouteEtaSecs)
+                                    } else if (lastLat != 0.0 || lastLng != 0.0) {
+                                        updateProgress(lastLat, lastLng)
+                                    }
+                                }
+                                checkStopService()
+                            }
                         }
                     }
                     try {
@@ -2173,6 +2362,9 @@ class SafeWalkService : Service(), LocationListener {
         } catch (_: Exception) {}
         try {
             audioEncoderExecutor.shutdown()
+        } catch (_: Exception) {}
+        try {
+            audioUploadExecutor.shutdown()
         } catch (_: Exception) {}
         super.onDestroy()
     }

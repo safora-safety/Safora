@@ -156,7 +156,7 @@ export const LogsPage: React.FC = () => {
     <div className="p-3 sm:p-6 space-y-4 sm:space-y-6 relative max-w-full">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#172033] border border-indigo-500/50 text-white px-4 py-2.5 rounded-lg shadow-xl text-sm flex items-center gap-2 animate-fade-in">
+        <div className="fixed bottom-6 right-6 z-[10100] bg-[#172033] border border-indigo-500/50 text-white px-4 py-2.5 rounded-lg shadow-xl text-sm flex items-center gap-2 animate-fade-in">
           <Terminal className="w-4 h-4 text-indigo-400" />
           <span>{toastMessage}</span>
         </div>

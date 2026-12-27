@@ -202,6 +202,7 @@ export class AudioRecorderService {
           filePath,
           success,
           bytesRecorded,
+          alreadyUploaded,
         }: any) => {
           if (myGen !== pipelineGeneration) return;
           const targetAlertId =
@@ -212,8 +213,15 @@ export class AudioRecorderService {
               : currentPipelineAlertId;
 
           console.log(
-            `[AudioRecorder] Native master audio completed for alert ${targetAlertId} (${filePath}, success=${success}, bytes=${bytesRecorded})`,
+            `[AudioRecorder] Native master audio completed for alert ${targetAlertId} (${filePath}, success=${success}, bytes=${bytesRecorded}, alreadyUploaded=${Boolean(alreadyUploaded)})`,
           );
+
+          if (alreadyUploaded) {
+            if (myGen === pipelineGeneration) {
+              AudioRecorderService.cleanupPipeline();
+            }
+            return;
+          }
 
           if (success && filePath) {
             if (

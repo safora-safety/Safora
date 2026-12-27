@@ -13,12 +13,15 @@ import {
 import { typography } from '../../theme/typography';
 import { useTheme } from '../../theme/ThemeContext';
 import { Feather, FontAwesome5 } from '../common/Icon';
+import { RouteMode } from '@safora/shared-types';
+import { getJourneyLabel } from '../../utils/journeyMode';
 
 export interface ArrivalCelebrationModalProps {
   visible: boolean;
   destinationName: string;
   distanceMeters?: number;
   durationSeconds?: number;
+  mode?: RouteMode;
   onClose: () => void;
   primaryContactPhone?: string;
 }
@@ -30,10 +33,12 @@ export const ArrivalCelebrationModal: React.FC<
   destinationName,
   distanceMeters = 850,
   durationSeconds = 480,
+  mode = 'walk',
   onClose,
   primaryContactPhone,
 }) => {
   const { colors, isDark } = useTheme();
+  const journeyLabel = getJourneyLabel(mode);
   const scaleAnim = useRef(new Animated.Value(0.5)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
@@ -73,7 +78,7 @@ export const ArrivalCelebrationModal: React.FC<
 
   const getShareText = () => {
     return encodeURIComponent(
-      `Hey! I have reached ${destinationName} safely.\nMy SAFORA Safe Walk escort session is completed.\nDistance: ${formatDistance(distanceMeters)} • Duration: ${formatDuration(durationSeconds)}`,
+      `Hey! I have reached ${destinationName} safely.\nMy SAFORA ${journeyLabel} escort session is completed.\nDistance: ${formatDistance(distanceMeters)} • Duration: ${formatDuration(durationSeconds)}`,
     );
   };
 
@@ -133,7 +138,7 @@ export const ArrivalCelebrationModal: React.FC<
           </Text>
 
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Safe Walk escort session completed at{' '}
+            {journeyLabel} escort session completed at{' '}
             <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
               {destinationName}
             </Text>

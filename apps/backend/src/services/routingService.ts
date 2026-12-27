@@ -383,9 +383,10 @@ async function fetchFromStadia(
 
   const costingMap: Record<RouteMode, string> = {
     walk: "pedestrian",
+    bicycle: "bicycle",
+    bike: "motorcycle",
     scooter: "motor_scooter",
     car: "auto",
-    bike: "bicycle",
   };
   const body: any = {
     locations: [
@@ -461,7 +462,8 @@ async function fetchFromOrs(
 
   const profileMap: Record<RouteMode, string> = {
     walk: "foot-walking",
-    bike: "cycling-regular",
+    bicycle: "cycling-regular",
+    bike: "driving-car",
     scooter: "driving-car",
     car: "driving-car",
   };
@@ -570,9 +572,13 @@ async function fetchFromFossgisOsrm(
       host: "https://routing.openstreetmap.de/routed-foot",
       profile: "foot",
     },
-    bike: {
+    bicycle: {
       host: "https://routing.openstreetmap.de/routed-bike",
       profile: "bike",
+    },
+    bike: {
+      host: "https://routing.openstreetmap.de/routed-car",
+      profile: "driving",
     },
     scooter: {
       host: "https://routing.openstreetmap.de/routed-car",
@@ -651,11 +657,13 @@ export function buildOfflineFallback(
   const durationS =
     input.mode === "walk"
       ? Math.max(60, Math.round(distanceM / 1.6))
-      : input.mode === "bike"
-        ? Math.max(60, Math.round(distanceM / 4.2)) // ~15 km/h bicycle
-        : input.mode === "scooter"
-          ? Math.max(60, Math.round(distanceM / 8.88) + 20)
-          : Math.max(90, Math.round(distanceM / 7.22) + 45);
+      : input.mode === "bicycle"
+        ? Math.max(60, Math.round(distanceM / 4.16) + 15) // ~15 km/h bicycle
+        : input.mode === "bike"
+          ? Math.max(60, Math.round(distanceM / 8.88) + 20) // ~32 km/h motorcycle
+          : input.mode === "scooter"
+            ? Math.max(60, Math.round(distanceM / 7.78) + 25) // ~28 km/h scooter
+            : Math.max(90, Math.round(distanceM / 7.22) + 45);
   return {
     coordinates: [
       { latitude: input.from.lat, longitude: input.from.lng },

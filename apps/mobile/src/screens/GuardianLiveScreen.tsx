@@ -25,6 +25,7 @@ import {
 import { JourneyService } from '../services/journeyService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
 import { useTheme } from '../theme/ThemeContext';
+import { getJourneyLabel, getJourneyModeName } from '../utils/journeyMode';
 
 interface GuardianLiveScreenProps {
   route?: {
@@ -90,6 +91,9 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   const [walkerName, setWalkerName] = useState(initialName);
   const walkerNameRef = useRef(initialName);
   walkerNameRef.current = walkerName;
+  const [journeyMode, setJourneyMode] = useState<string>('walk');
+  const journeyModeRef = useRef<string>('walk');
+  journeyModeRef.current = journeyMode;
   const [coords, setCoords] = useState(initialCoords);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [isDeviated, setIsDeviated] = useState(false);
@@ -118,6 +122,9 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           String(escort.id) !== String(initialJourneyId)
         ) {
           return;
+        }
+        if ((escort as any).mode) {
+          setJourneyMode(String((escort as any).mode));
         }
         if (escort.plannedRoute && Array.isArray(escort.plannedRoute)) {
           const mapped = escort.plannedRoute
@@ -176,11 +183,12 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
       endedHandledRef.current = true;
       const isCompleted = status === 'completed';
       const currentWalker = walkerNameRef.current;
+      const tripLabel = getJourneyLabel(journeyModeRef.current);
       Alert.alert(
-        isCompleted ? 'Safe Arrival!' : 'Safe Walk Ended',
+        isCompleted ? 'Safe Arrival!' : `${tripLabel} Ended`,
         isCompleted
-          ? `${currentWalker} has reached their destination safely! Safe Walk escort session is complete.`
-          : `${currentWalker} has ended their Safe Walk escort session.`,
+          ? `${currentWalker} has reached their destination safely! ${tripLabel} escort session is complete.`
+          : `${currentWalker} has ended their ${tripLabel} escort session.`,
         [{ text: 'Exit Live View', onPress: () => navigation.goBack() }],
       );
     };
@@ -223,6 +231,9 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           if (escort.status) {
             setIsDeviated(escort.status === 'deviated');
           }
+          if ((escort as any).mode) {
+            setJourneyMode(String((escort as any).mode));
+          }
         })
         .catch(() => {});
     };
@@ -244,6 +255,9 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
 
       if (payload.walkerName) {
         setWalkerName(payload.walkerName);
+      }
+      if (payload.mode) {
+        setJourneyMode(String(payload.mode));
       }
 
       if (payload.latitude != null && payload.longitude != null) {
@@ -308,9 +322,16 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
       latitude: coords.latitude,
       longitude: coords.longitude,
       title: `${walkerName} (Live GPS)`,
-      description: isDeviated ? 'Route Deviation Warning' : 'Safe Walk Active',
+      description: isDeviated
+        ? 'Route Deviation Warning'
+        : `${getJourneyLabel(journeyMode)} Active`,
       color: isDeviated ? '#EF4444' : '#10B981',
-      icon: 'walk',
+      icon:
+        journeyMode === 'car'
+          ? 'car'
+          : journeyMode === 'bicycle'
+            ? 'bicycle'
+            : 'walk',
     },
     ...(originCoord
       ? [
@@ -423,7 +444,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
               >
                 {isDeviated
                   ? 'Off Route Corridor'
-                  : 'Live Guardian Escort Active'}
+                  : `Live ${getJourneyLabel(journeyMode)} (${getJourneyModeName(journeyMode)})`}
               </Text>
             </View>
           </View>

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal } from '../common/Modal';
-import { PlusCircle, MapPin, Crosshair } from 'lucide-react';
+import { MapLocationPickerModal } from '../map/MapLocationPickerModal';
+import { PlusCircle, MapPin, Crosshair, Map } from 'lucide-react';
 
 interface HazardDispatchModalProps {
   isOpen: boolean;
@@ -39,6 +40,14 @@ export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
   onChangeDescription,
   isSubmitting,
 }) => {
+  const [showMapPicker, setShowMapPicker] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setShowMapPicker(false);
+    }
+  }, [isOpen]);
+
   return (
     <Modal
       isOpen={isOpen}
@@ -131,8 +140,16 @@ export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
         </div>
 
         {/* Quick Coordinate Helpers */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] text-gray-400 font-mono">Quick Set:</span>
+          <button
+            type="button"
+            onClick={() => setShowMapPicker(true)}
+            className="px-2.5 py-1 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 text-[10px] text-indigo-200 font-mono font-semibold border border-indigo-500/40 flex items-center gap-1"
+          >
+            <Map className="w-3 h-3 text-indigo-300" />
+            <span>Pick on Map</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -200,6 +217,18 @@ export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
           </button>
         </div>
       </form>
+
+      <MapLocationPickerModal
+        isOpen={showMapPicker}
+        onClose={() => setShowMapPicker(false)}
+        title="Pick Hazard Pin Location"
+        initialLatitude={latitude}
+        initialLongitude={longitude}
+        onSelect={(pickedLat, pickedLng) => {
+          onChangeLatitude(pickedLat.toFixed(6));
+          onChangeLongitude(pickedLng.toFixed(6));
+        }}
+      />
     </Modal>
   );
 };

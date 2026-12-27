@@ -558,12 +558,20 @@ export async function initDatabase(): Promise<void> {
           ALTER TABLE journeys
             ADD CONSTRAINT journeys_type_check CHECK (type IN ('safe_walk', 'walk_with_me'));
         END IF;
+        IF EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'journeys_mode_check'
+            AND conrelid = 'journeys'::regclass
+            AND pg_get_constraintdef(oid) NOT LIKE '%bicycle%'
+        ) THEN
+          ALTER TABLE journeys DROP CONSTRAINT journeys_mode_check;
+        END IF;
         IF NOT EXISTS (
           SELECT 1 FROM pg_constraint
           WHERE conname = 'journeys_mode_check' AND conrelid = 'journeys'::regclass
         ) THEN
           ALTER TABLE journeys
-            ADD CONSTRAINT journeys_mode_check CHECK (mode IN ('walk', 'bike', 'scooter', 'car'));
+            ADD CONSTRAINT journeys_mode_check CHECK (mode IN ('walk', 'bicycle', 'bike', 'scooter', 'car'));
         END IF;
       END $$;
 
