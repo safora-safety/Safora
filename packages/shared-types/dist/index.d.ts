@@ -94,6 +94,14 @@ export interface RouteSafetyInfo {
     risk: number;
     unlitShare?: number | null;
 }
+export interface RouteEtaFactors {
+    baseDurationS: number;
+    trafficMultiplier: number;
+    weatherMultiplier: number;
+    trafficLabel: 'Free-flow' | 'Normal' | 'Busy hour' | 'Heavy rush';
+    weatherLabel?: string | null;
+    isNight?: boolean;
+}
 export interface ComputedRoute {
     geometry: string;
     coordinates: Coordinates[];
@@ -106,6 +114,7 @@ export interface ComputedRoute {
     label?: 'fastest' | 'safest' | 'alternative';
     extraSeconds?: number;
     hazardsAvoided?: number;
+    etaFactors?: RouteEtaFactors;
 }
 export interface RouteResponse {
     success: boolean;

@@ -8,6 +8,8 @@ import {
   BackHandler,
   ToastAndroid,
   Platform,
+  Animated,
+  Easing,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RouteMode } from '@safora/shared-types';
@@ -30,26 +32,60 @@ interface TabItem {
   labelKey: string;
   icon: string;
   family?: IconFamily;
+  flex: number;
 }
 
 const TABS: TabItem[] = [
-  { key: 'Home', labelKey: 'tab_home', icon: 'home', family: 'feather' },
-  { key: 'Map', labelKey: 'tab_map', icon: 'map', family: 'feather' },
-  { key: 'SafeWalk', labelKey: 'tab_safe_walk', icon: 'walking', family: 'fa' },
-  { key: 'Chat', labelKey: 'tab_chat', icon: 'message-circle', family: 'feather' },
-  { key: 'Profile', labelKey: 'tab_profile', icon: 'user', family: 'feather' },
+  { key: 'Home', labelKey: 'tab_home', icon: 'home', family: 'feather', flex: 1 },
+  { key: 'Map', labelKey: 'tab_map', icon: 'map', family: 'feather', flex: 1 },
+  {
+    key: 'SafeWalk',
+    labelKey: 'tab_safe_walk',
+    icon: 'walking',
+    family: 'fa',
+    flex: 1.18,
+  },
+  {
+    key: 'Chat',
+    labelKey: 'tab_chat',
+    icon: 'message-circle',
+    family: 'feather',
+    flex: 1,
+  },
+  {
+    key: 'Profile',
+    labelKey: 'tab_profile',
+    icon: 'user',
+    family: 'feather',
+    flex: 1,
+  },
 ];
+
+const TOTAL_FLEX = TABS.reduce((sum, t) => sum + t.flex, 0);
+const BAR_HEADROOM = 24;
+const BAR_CONTENT_HEIGHT = 60;
+const INDICATOR_WIDTH = 26;
+
+function getTabCenterX(index: number, innerWidth: number): number {
+  let before = 0;
+  for (let i = 0; i < index; i++) {
+    before += TABS[i].flex;
+  }
+  const centerFlex = before + TABS[index].flex / 2;
+  return (centerFlex / TOTAL_FLEX) * innerWidth;
+}
 
 export const MainTabNavigator: React.FC = () => {
   const { t } = useLanguage();
   const { colors, isDark } = useTheme();
   const isJourneyActive = useJourneyStore(state => state.isActive);
   const insets = useSafeAreaInsets();
-  // Safe bottom padding for Android 3-button navigation (~48dp), gesture bar (~16-24dp), or hardware buttons (0dp)
   const bottomBarPadding =
-    Math.max(insets.bottom, 12) + (insets.bottom > 0 ? 4 : 0);
+    Math.max(insets.bottom, 10) + (insets.bottom > 0 ? 4 : 0);
+  const barBodyHeight = BAR_CONTENT_HEIGHT + bottomBarPadding;
 
   const [activeTab, setActiveTab] = useState<TabKey>('Home');
+  const [barWidth, setBarWidth] = useState<number>(0);
   const [safeWalkDestination, setSafeWalkDestination] = useState<
     | {
         latitude: number;
@@ -65,6 +101,76 @@ export const MainTabNavigator: React.FC = () => {
   const [mapParams, setMapParams] = useState<any>(undefined);
   const [tabHistory, setTabHistory] = useState<TabKey[]>(['Home']);
   const lastBackPressRef = useRef<number>(0);
+
+  // Smooth spring animations
+  const indicatorX = useRef(new Animated.Value(0)).current;
+  const heroPressScale = useRef(new Animated.Value(1)).current;
+  const heroActiveLift = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(0)).current;
+  const tabScales = useRef<Record<TabKey, Animated.Value>>({
+    Home: new Animated.Value(1.08),
+    Map: new Animated.Value(1),
+    SafeWalk: new Animated.Value(1),
+    Chat: new Animated.Value(1),
+    Profile: new Animated.Value(1),
+  }).current;
+
+  const activeIndex = Math.max(
+    0,
+    TABS.findIndex(item => item.key === activeTab),
+  );
+
+  // Slide top glow indicator smoothly to active tab center
+  useEffect(() => {
+    if (barWidth <= 0) return;
+    const padH = 8;
+    const innerWidth = Math.max(0, barWidth - padH * 2);
+    const targetX = padH + getTabCenterX(activeIndex, innerWidth) - INDICATOR_WIDTH / 2;
+    Animated.spring(indicatorX, {
+      toValue: targetX,
+      tension: 180,
+      friction: 20,
+      useNativeDriver: true,
+    }).start();
+  }, [activeIndex, barWidth, indicatorX]);
+
+  // Subtle scale & lift animation when active tab switches
+  useEffect(() => {
+    TABS.forEach(item => {
+      const isSelected = item.key === activeTab;
+      Animated.spring(tabScales[item.key], {
+        toValue: isSelected ? 1.08 : 1,
+        tension: 210,
+        friction: 16,
+        useNativeDriver: true,
+      }).start();
+    });
+    Animated.spring(heroActiveLift, {
+      toValue: activeTab === 'SafeWalk' ? 1 : 0,
+      tension: 190,
+      friction: 16,
+      useNativeDriver: true,
+    }).start();
+  }, [activeTab, tabScales, heroActiveLift]);
+
+  // Gentle breathing emerald halo ring while a Safe Walk / Ride / Drive is live
+  useEffect(() => {
+    if (!isJourneyActive) {
+      pulseAnim.stopAnimation();
+      pulseAnim.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.timing(pulseAnim, {
+        toValue: 1,
+        duration: 1900,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isJourneyActive, pulseAnim]);
 
   const handleConsumeSafeWalkParams = useCallback(() => {
     setSafeWalkDestination(undefined);
@@ -82,7 +188,6 @@ export const MainTabNavigator: React.FC = () => {
       setSafeWalkHandoffSeq(prev => prev + 1);
     }
     if (tab === 'Map' && params) {
-      // Set or update mapParams (e.g. { openReport: true, showHeatmap: boolean })
       setMapParams({ ...params, timestamp: Date.now() });
     }
     if (tab === activeTab) return;
@@ -95,10 +200,27 @@ export const MainTabNavigator: React.FC = () => {
     setActiveTab(tab);
   };
 
+  const handleHeroPressIn = () => {
+    Animated.spring(heroPressScale, {
+      toValue: 0.9,
+      tension: 260,
+      friction: 14,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const handleHeroPressOut = () => {
+    Animated.spring(heroPressScale, {
+      toValue: 1,
+      tension: 220,
+      friction: 12,
+      useNativeDriver: true,
+    }).start();
+  };
+
   // Hardware Android Back Button Handler
   useEffect(() => {
     const onBackPress = () => {
-      // 1. If we have a tab history stack, pop one step back
       if (tabHistory.length > 1) {
         const nextHistory = tabHistory.slice(0, tabHistory.length - 1);
         const previousTab = nextHistory[nextHistory.length - 1];
@@ -107,17 +229,15 @@ export const MainTabNavigator: React.FC = () => {
         return true;
       }
 
-      // 2. If activeTab is not Home, navigate back to Home
       if (activeTab !== 'Home') {
         setActiveTab('Home');
         setTabHistory(['Home']);
         return true;
       }
 
-      // 3. User is on Home tab with no prior stack: require double-tap back within 2s to exit
       const now = Date.now();
       if (now - lastBackPressRef.current < 2000) {
-        return false; // Let OS exit app
+        return false;
       }
 
       lastBackPressRef.current = now;
@@ -127,7 +247,7 @@ export const MainTabNavigator: React.FC = () => {
           ToastAndroid.SHORT,
         );
       }
-      return true; // Consume event, prevent accidental exit
+      return true;
     };
 
     const backSubscription = BackHandler.addEventListener(
@@ -138,10 +258,26 @@ export const MainTabNavigator: React.FC = () => {
     return () => backSubscription.remove();
   }, [tabHistory, activeTab]);
 
+  const pulseScale = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.38],
+  });
+  const pulseOpacity = pulseAnim.interpolate({
+    inputRange: [0, 0.7, 1],
+    outputRange: [0.55, 0.16, 0],
+  });
+  const heroTranslateY = heroActiveLift.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -3],
+  });
+
+  const accentBarColor =
+    activeTab === 'SafeWalk' && isJourneyActive ? '#10B981' : colors.accent;
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Screen Container with preserved screen state */}
-      <View style={styles.screenArea}>
+      {/* Screen Container ends cleanly right at the navbar hairline (NO gray strip above navbar!) */}
+      <View style={[styles.screenArea, { paddingBottom: barBodyHeight }]}>
         <View
           style={[
             styles.screenWrapper,
@@ -200,19 +336,50 @@ export const MainTabNavigator: React.FC = () => {
         </View>
       </View>
 
-      {/* Bottom Navigation Bar Wrapper with 24dp transparent top headroom so Android keeps the entire raised logo button clickable */}
-      <View style={styles.tabBarOuter} pointerEvents="box-none">
-        {/* Solid bar background behind the lower portion only */}
+      {/* Absolutely Positioned Navbar Overlay:
+          24dp transparent top headroom floats directly OVER the live map/screen,
+          keeping the entire raised Safora shield clickable on Android with zero gray gap. */}
+      <View
+        style={[
+          styles.tabBarOuter,
+          { height: barBodyHeight + BAR_HEADROOM },
+        ]}
+        pointerEvents="box-none"
+        onLayout={e => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0 && w !== barWidth) setBarWidth(w);
+        }}
+      >
+        {/* Solid bar surface starting strictly at BAR_HEADROOM */}
         <View
           pointerEvents="none"
           style={[
             styles.tabBarBackground,
             {
               backgroundColor: colors.backgroundCard,
-              borderTopColor: colors.border,
+              borderTopColor: isDark
+                ? 'rgba(148, 163, 184, 0.16)'
+                : colors.border,
             },
           ]}
         />
+
+        {/* Smooth Sliding Top Glow Pill Indicator (hidden behind raised shield on center tab) */}
+        {barWidth > 0 && activeTab !== 'SafeWalk' && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.slidingIndicator,
+              {
+                backgroundColor: accentBarColor,
+                shadowColor: accentBarColor,
+                transform: [{ translateX: indicatorX }],
+              },
+            ]}
+          />
+        )}
+
+        {/* Interactive Tab Buttons Row */}
         <View
           style={[styles.bottomTabBar, { paddingBottom: bottomBarPadding }]}
           pointerEvents="box-none"
@@ -224,57 +391,101 @@ export const MainTabNavigator: React.FC = () => {
                 ? '#10B981'
                 : isActive
                   ? colors.accent
-                  : colors.textSecondary;
+                  : isDark
+                    ? '#CBD5E1'
+                    : colors.textSecondary;
               return (
                 <TouchableOpacity
                   key={tab.key}
-                  style={styles.centerTabButton}
-                  activeOpacity={0.82}
+                  style={[styles.centerTabButton, { flex: tab.flex }]}
+                  activeOpacity={1}
+                  onPressIn={handleHeroPressIn}
+                  onPressOut={handleHeroPressOut}
                   onPress={() => handleNavigateTab(tab.key)}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: isActive }}
                   accessibilityLabel={`${t('tab_safe_walk_line1')} / ${t('tab_safe_walk_line2')}`}
                 >
-                  <View
+                  <Animated.View
                     style={[
-                      styles.centerHeroCircle,
+                      styles.centerHeroWrap,
                       {
-                        backgroundColor: isJourneyActive
-                          ? isDark
-                            ? '#0A221C'
-                            : '#ECFDF5'
-                          : isActive
-                            ? isDark
-                              ? '#171C34'
-                              : '#EEF2FF'
-                            : colors.backgroundCard,
-                        borderColor: isJourneyActive
-                          ? '#10B981'
-                          : isActive
-                            ? colors.accent
-                            : colors.border,
+                        transform: [
+                          { translateY: heroTranslateY },
+                          { scale: heroPressScale },
+                        ],
                       },
-                      isActive && styles.centerHeroCircleActive,
-                      isJourneyActive && styles.centerHeroCircleLive,
                     ]}
                   >
-                    <Image
-                      source={SAFORA_TAB_ICON}
-                      style={[
-                        styles.centerHeroLogo,
-                        { tintColor: heroColor },
-                      ]}
-                      resizeMode="contain"
-                    />
+                    {/* Live Trip Breathing Emerald Halo */}
                     {isJourneyActive && (
-                      <View
+                      <Animated.View
+                        pointerEvents="none"
                         style={[
-                          styles.liveDot,
-                          { borderColor: colors.backgroundCard },
+                          styles.heroPulseRing,
+                          {
+                            opacity: pulseOpacity,
+                            transform: [{ scale: pulseScale }],
+                          },
                         ]}
                       />
                     )}
-                  </View>
+
+                    {/* Outer Cradle Ring matching navbar surface so it blends into the hairline */}
+                    <View
+                      style={[
+                        styles.centerHeroCradle,
+                        { backgroundColor: colors.backgroundCard },
+                      ]}
+                    >
+                      <Animated.View
+                        style={[
+                          styles.centerHeroCircle,
+                          {
+                            backgroundColor: isJourneyActive
+                              ? isDark
+                                ? '#0A2820'
+                                : '#ECFDF5'
+                              : isActive
+                                ? isDark
+                                  ? '#181E3B'
+                                  : '#EEF2FF'
+                                : isDark
+                                  ? '#111827'
+                                  : '#F8FAFC',
+                            borderColor: isJourneyActive
+                              ? '#10B981'
+                              : isActive
+                                ? colors.accent
+                                : isDark
+                                  ? 'rgba(148, 163, 184, 0.28)'
+                                  : colors.border,
+                            transform: [{ scale: tabScales.SafeWalk }],
+                          },
+                          isActive && styles.centerHeroCircleActive,
+                          isJourneyActive && styles.centerHeroCircleLive,
+                        ]}
+                      >
+                        <Image
+                          source={SAFORA_TAB_ICON}
+                          style={[
+                            styles.centerHeroLogo,
+                            { tintColor: heroColor },
+                          ]}
+                          resizeMode="contain"
+                        />
+                        {isJourneyActive && (
+                          <View
+                            style={[
+                              styles.liveDot,
+                              { borderColor: colors.backgroundCard },
+                            ]}
+                          />
+                        )}
+                      </Animated.View>
+                    </View>
+                  </Animated.View>
+
                   <View style={styles.centerLabelWrap}>
                     <Text
                       style={[
@@ -284,7 +495,7 @@ export const MainTabNavigator: React.FC = () => {
                             ? '#10B981'
                             : isActive
                               ? colors.accent
-                              : colors.textMuted,
+                              : colors.textSecondary,
                         },
                         (isActive || isJourneyActive) && styles.labelBold,
                       ]}
@@ -318,36 +529,31 @@ export const MainTabNavigator: React.FC = () => {
             return (
               <TouchableOpacity
                 key={tab.key}
-                style={[
-                  styles.tabButton,
-                  isActive && {
-                    backgroundColor: isDark
-                      ? 'rgba(79, 70, 229, 0.12)'
-                      : 'rgba(79, 70, 229, 0.08)',
-                  },
-                ]}
-                activeOpacity={0.7}
+                style={[styles.tabButton, { flex: tab.flex }]}
+                activeOpacity={0.72}
                 onPress={() => handleNavigateTab(tab.key)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isActive }}
                 accessibilityLabel={t(tab.labelKey)}
               >
-                {isActive && (
-                  <View
-                    style={[
-                      styles.activeGlowLine,
-                      { backgroundColor: colors.accent },
-                    ]}
-                  />
-                )}
-                <View style={styles.tabIconContainer}>
+                <Animated.View
+                  style={[
+                    styles.tabIconPill,
+                    isActive && {
+                      backgroundColor: isDark
+                        ? 'rgba(99, 102, 241, 0.18)'
+                        : 'rgba(79, 70, 229, 0.1)',
+                    },
+                    { transform: [{ scale: tabScales[tab.key] }] },
+                  ]}
+                >
                   <Icon
                     name={tab.icon}
                     family={tab.family}
-                    size={20}
+                    size={19}
                     color={isActive ? colors.accent : colors.textMuted}
                   />
-                </View>
+                </Animated.View>
                 <Text
                   style={[
                     styles.tabLabel,
@@ -385,80 +591,121 @@ const styles = StyleSheet.create({
     display: 'none',
   },
   tabBarOuter: {
-    position: 'relative',
-    paddingTop: 22,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: BAR_HEADROOM,
     backgroundColor: 'transparent',
-    zIndex: 20,
-    elevation: 16,
+    zIndex: 30,
+    elevation: 20,
   },
   tabBarBackground: {
     position: 'absolute',
-    top: 22,
+    top: BAR_HEADROOM,
     left: 0,
     right: 0,
     bottom: 0,
     borderTopWidth: 1,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
     elevation: 12,
   },
+  slidingIndicator: {
+    position: 'absolute',
+    top: BAR_HEADROOM,
+    left: 0,
+    width: INDICATOR_WIDTH,
+    height: 3,
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.75,
+    shadowRadius: 6,
+    elevation: 15,
+    zIndex: 31,
+  },
   bottomTabBar: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingBottom: 12,
     paddingTop: 6,
     paddingHorizontal: 8,
     justifyContent: 'space-around',
-    zIndex: 21,
-    elevation: 16,
+    zIndex: 32,
+    elevation: 20,
   },
   centerTabButton: {
-    flex: 1.15,
     minWidth: 0,
     alignItems: 'center',
     justifyContent: 'flex-end',
     paddingBottom: 2,
     paddingHorizontal: 2,
-    marginTop: -22,
+    marginTop: -BAR_HEADROOM,
     position: 'relative',
-    zIndex: 22,
+    zIndex: 33,
+    elevation: 22,
+  },
+  centerHeroWrap: {
+    width: 56,
+    height: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 1,
+  },
+  heroPulseRing: {
+    position: 'absolute',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#10B981',
+  },
+  centerHeroCradle: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.22,
+    shadowRadius: 6,
     elevation: 18,
   },
   centerHeroCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    marginBottom: 3,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 18,
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 19,
     position: 'relative',
   },
   centerHeroCircleActive: {
     shadowColor: '#6366F1',
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.5,
     shadowRadius: 10,
   },
   centerHeroCircleLive: {
     shadowColor: '#10B981',
-    shadowOpacity: 0.55,
+    shadowOpacity: 0.6,
     shadowRadius: 12,
   },
   centerHeroLogo: {
-    width: 28,
-    height: 28,
+    width: 26,
+    height: 26,
   },
   liveDot: {
     position: 'absolute',
-    top: 3,
-    right: 3,
+    top: 2,
+    right: 2,
     width: 9,
     height: 9,
     borderRadius: 4.5,
@@ -470,37 +717,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   centerTabLine1: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '700',
     textAlign: 'center',
   },
   centerTabLine2: {
-    fontSize: 9.5,
+    fontSize: 9,
     fontWeight: '600',
     textAlign: 'center',
   },
   tabButton: {
-    flex: 1,
     minWidth: 0,
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
+    justifyContent: 'flex-end',
+    paddingBottom: 6,
     paddingHorizontal: 2,
-    borderRadius: 12,
-    position: 'relative',
   },
-  activeGlowLine: {
-    position: 'absolute',
-    top: -6,
-    width: 24,
-    height: 3,
-    borderRadius: 2,
-  },
-  tabIconContainer: {
-    marginBottom: 4,
-    height: 22,
+  tabIconPill: {
+    width: 46,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 3,
   },
   tabLabel: {
     fontSize: 10.5,

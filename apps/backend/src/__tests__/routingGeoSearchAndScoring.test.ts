@@ -15,6 +15,8 @@ import {
   scoreRouteAgainstHazards,
   selectBestRoutes,
   buildOfflineFallback,
+  computeRealisticEta,
+  deduplicateRoutes,
 } from "../services/routingService";
 import { computeRouteSchema } from "../validation/schemas";
 import { JourneyService } from "../services/journeyService";
@@ -288,6 +290,74 @@ describe("V2 Phase 4 — Maps, Search v2, Routing & Hazard Scoring", () => {
       expect(JourneyService.getCorridorThresholdForMode("bicycle")).toBeGreaterThanOrEqual(250);
       expect(JourneyService.getCorridorThresholdForMode("bike")).toBeGreaterThanOrEqual(350);
       expect(JourneyService.getCorridorThresholdForMode("car")).toBeGreaterThanOrEqual(350);
+    });
+
+    it("adjusts ETAs for IST rush hours, late-night free-flow, weather delays, and deduplicates near-identical paths", () => {
+      // Wednesday 18:00 IST = 12:30 UTC (Heavy evening rush)
+      const eveningRush = new Date("2026-12-30T12:30:00.000Z");
+      // Thursday 02:00 IST = Wednesday 20:30 UTC (Late-night free-flow)
+      const lateNight = new Date("2026-12-30T20:30:00.000Z");
+      // Wednesday 15:30 IST = 10:00 UTC (Normal hour)
+      const normalHour = new Date("2026-12-30T10:00:00.000Z");
+
+      const carRush = computeRealisticEta(600, "car", "stadia", null, eveningRush);
+      const carNight = computeRealisticEta(600, "car", "stadia", null, lateNight);
+      const carNormal = computeRealisticEta(600, "car", "stadia", null, normalHour);
+      expect(carRush.etaFactors.trafficLabel).toBe("Heavy rush");
+      expect(carRush.durationS).toBeGreaterThan(carNormal.durationS);
+      expect(carNight.etaFactors.trafficLabel).toBe("Free-flow");
+      expect(carNight.durationS).toBeLessThan(carNormal.durationS);
+
+      const bikeFallbackNormal = computeRealisticEta(600, "bike", "osrm", null, normalHour);
+      expect(bikeFallbackNormal.durationS).toBeLessThan(carNormal.durationS);
+
+      const stormWeather = {
+        gridCell: "30.32,78.03",
+        temperatureC: 22,
+        precipitationMm: 12,
+        windSpeedKmh: 40,
+        weatherCode: 95,
+        conditionLabel: "Thunderstorm",
+        cautionBanner: null,
+        waterloggingMultiplier: 1.5,
+        attribution: "Open-Meteo",
+        fetchedAt: normalHour.toISOString(),
+      };
+      const carStorm = computeRealisticEta(600, "car", "stadia", stormWeather, normalHour);
+      expect(carStorm.etaFactors.weatherLabel).toBe("Storm delay");
+      expect(carStorm.durationS).toBeGreaterThan(carNormal.durationS);
+
+      const baseRoute = {
+        coordinates: [
+          { latitude: 30.31, longitude: 78.03 },
+          { latitude: 30.315, longitude: 78.035 },
+          { latitude: 30.32, longitude: 78.04 },
+          { latitude: 30.325, longitude: 78.045 },
+          { latitude: 30.33, longitude: 78.05 },
+        ],
+        distanceM: 2500,
+        durationS: 420,
+        steps: [],
+        provider: "osrm" as const,
+      };
+      const dup = {
+        ...baseRoute,
+        distanceM: 2515,
+        durationS: 428,
+      };
+      const distinct = {
+        ...baseRoute,
+        coordinates: [
+          { latitude: 30.31, longitude: 78.03 },
+          { latitude: 30.318, longitude: 78.048 },
+          { latitude: 30.325, longitude: 78.052 },
+          { latitude: 30.329, longitude: 78.051 },
+          { latitude: 30.33, longitude: 78.05 },
+        ],
+        distanceM: 2850,
+        durationS: 490,
+      };
+      expect(deduplicateRoutes([baseRoute, dup, distinct])).toHaveLength(2);
     });
   });
 });

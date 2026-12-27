@@ -25,7 +25,9 @@ import {
   SafePlaceMarkerItem,
 } from '../components/map/OpenMapView';
 import {
+  ComputedRoute,
   HazardReport,
+  RouteEtaFactors,
   RouteMode,
   RouteStep,
 } from '@safora/shared-types';
@@ -151,6 +153,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     travelTimes: MultiModalTravelTimes;
     steps?: RouteStep[];
     safetyScore?: number;
+    etaFactors?: RouteEtaFactors;
+    routes?: ComputedRoute[];
+    selectedRouteIndex?: number;
+    warning?: string | null;
   } | null>(null);
   const [travelMode, setTravelMode] = useState<RouteMode>('car');
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
@@ -542,6 +548,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         travelTimes: result.travelTimes,
         steps: result.steps || [],
         safetyScore: result.safetyScore,
+        etaFactors: result.etaFactors,
+        routes: result.alternativeRoutes,
+        selectedRouteIndex: 0,
+        warning: result.warning ?? null,
       });
 
       if (mapRef.current) {
@@ -651,6 +661,33 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     if (m.includes('arrive') || m.includes('destination')) return 'flag';
     if (m.includes('uturn') || m.includes('u-turn')) return 'rotate-ccw';
     return 'arrow-up';
+  };
+
+  const handleSelectAlternativeRoute = (idx: number) => {
+    setActiveRoute(prev => {
+      if (!prev || !prev.routes || !prev.routes[idx]) return prev;
+      const chosen = prev.routes[idx];
+      const nextTravelTimes = {
+        ...prev.travelTimes,
+        ...(travelMode === 'car' ? { carSeconds: chosen.durationS } : {}),
+        ...(travelMode === 'bicycle' ? { bicycleSeconds: chosen.durationS } : {}),
+        ...(travelMode === 'bike' ? { bikeSeconds: chosen.durationS } : {}),
+        ...(travelMode === 'scooter' ? { scooterSeconds: chosen.durationS } : {}),
+        ...(travelMode === 'walk' ? { walkSeconds: chosen.durationS } : {}),
+      };
+      navAnnouncedKeysRef.current = new Set();
+      setNavStepIndex(0);
+      return {
+        ...prev,
+        selectedRouteIndex: idx,
+        coordinates: chosen.coordinates,
+        distanceMeters: Math.round(chosen.distanceM),
+        steps: Array.isArray(chosen.steps) ? chosen.steps : [],
+        safetyScore: chosen.safety?.score,
+        etaFactors: chosen.etaFactors,
+        travelTimes: nextTravelTimes,
+      };
+    });
   };
 
   const getActiveRouteEtaSeconds = () => {
@@ -995,6 +1032,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           clusters={showHeatmap ? clusters : []}
           safePlaces={showSafePlaces ? safePlaceMarkers : []}
           polyline={activeRoute ? activeRoute.coordinates : undefined}
+          alternatePolylines={
+            activeRoute?.routes && activeRoute.routes.length > 1
+              ? activeRoute.routes
+                  .filter((_, idx) => idx !== (activeRoute.selectedRouteIndex ?? 0))
+                  .map(r => ({
+                    coordinates: r.coordinates,
+                    color: r.label === 'safest' ? '#10B981' : '#94A3B8',
+                  }))
+              : undefined
+          }
           polylineColor={
             travelMode === 'car'
               ? '#3B82F6'
@@ -1811,6 +1858,88 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 Distance: {formatDistance(activeRoute.distanceMeters)}
                 {isCalculatingRoute ? ' • Calculating...' : ''}
               </Text>
+              {(activeRoute.safetyScore != null ||
+                activeRoute.etaFactors?.weatherLabel ||
+                (activeRoute.etaFactors?.trafficLabel &&
+                  activeRoute.etaFactors.trafficLabel !== 'Normal')) && (
+                <View style={styles.etaBadgesRow}>
+                  {activeRoute.safetyScore != null && (
+                    <View
+                      style={[
+                        styles.etaChip,
+                        {
+                          backgroundColor:
+                            activeRoute.safetyScore >= 75
+                              ? 'rgba(16, 185, 129, 0.16)'
+                              : activeRoute.safetyScore >= 50
+                                ? 'rgba(245, 158, 11, 0.16)'
+                                : 'rgba(239, 68, 68, 0.16)',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.etaChipText,
+                          {
+                            color:
+                              activeRoute.safetyScore >= 75
+                                ? '#10B981'
+                                : activeRoute.safetyScore >= 50
+                                  ? '#F59E0B'
+                                  : '#EF4444',
+                          },
+                        ]}
+                      >
+                        Safety {activeRoute.safetyScore}/100
+                      </Text>
+                    </View>
+                  )}
+                  {activeRoute.etaFactors?.trafficLabel &&
+                    activeRoute.etaFactors.trafficLabel !== 'Normal' && (
+                      <View
+                        style={[
+                          styles.etaChip,
+                          {
+                            backgroundColor:
+                              activeRoute.etaFactors.trafficLabel === 'Free-flow'
+                                ? 'rgba(56, 189, 248, 0.16)'
+                                : activeRoute.etaFactors.trafficLabel === 'Heavy rush'
+                                  ? 'rgba(239, 68, 68, 0.16)'
+                                  : 'rgba(245, 158, 11, 0.16)',
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.etaChipText,
+                            {
+                              color:
+                                activeRoute.etaFactors.trafficLabel === 'Free-flow'
+                                  ? '#38BDF8'
+                                  : activeRoute.etaFactors.trafficLabel === 'Heavy rush'
+                                    ? '#F87171'
+                                    : '#FBBF24',
+                            },
+                          ]}
+                        >
+                          {activeRoute.etaFactors.trafficLabel}
+                        </Text>
+                      </View>
+                    )}
+                  {activeRoute.etaFactors?.weatherLabel && (
+                    <View
+                      style={[
+                        styles.etaChip,
+                        { backgroundColor: 'rgba(59, 130, 246, 0.16)' },
+                      ]}
+                    >
+                      <Text style={[styles.etaChipText, { color: '#60A5FA' }]}>
+                        {activeRoute.etaFactors.weatherLabel}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
             </View>
             <TouchableOpacity
               style={[
@@ -1827,6 +1956,65 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <Text style={styles.closeRouteBtnText}>Clear</Text>
             </TouchableOpacity>
           </View>
+
+          {/* Selectable Alternative Path Options (Safest · Fastest · Alt) */}
+          {activeRoute.routes && activeRoute.routes.length > 1 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.altRoutesRow}
+              style={{ marginBottom: 10 }}
+            >
+              {activeRoute.routes.map((opt, idx) => {
+                const isSelected = (activeRoute.selectedRouteIndex ?? 0) === idx;
+                const badgeLabel =
+                  opt.label === 'safest'
+                    ? 'Safest'
+                    : opt.label === 'fastest'
+                      ? 'Fastest'
+                      : `Path ${idx + 1}`;
+                const badgeColor =
+                  opt.label === 'safest'
+                    ? '#10B981'
+                    : opt.label === 'fastest'
+                      ? '#3B82F6'
+                      : '#94A3B8';
+                return (
+                  <TouchableOpacity
+                    key={`${opt.label || 'alt'}-${idx}-${opt.distanceM}`}
+                    activeOpacity={0.82}
+                    onPress={() => handleSelectAlternativeRoute(idx)}
+                    style={[
+                      styles.altRoutePill,
+                      {
+                        backgroundColor: isSelected
+                          ? 'rgba(79, 70, 229, 0.2)'
+                          : 'rgba(255, 255, 255, 0.04)',
+                        borderColor: isSelected
+                          ? badgeColor
+                          : 'rgba(255, 255, 255, 0.12)',
+                      },
+                    ]}
+                  >
+                    <View style={styles.altRouteTop}>
+                      <Text
+                        style={[styles.altRouteLabel, { color: badgeColor }]}
+                      >
+                        {badgeLabel}
+                      </Text>
+                      <Text style={styles.altRouteScore}>
+                        {opt.safety?.score ?? 100}
+                      </Text>
+                    </View>
+                    <Text style={styles.altRouteMeta}>
+                      {formatDurationText(opt.durationS)} •{' '}
+                      {formatDistance(Math.round(opt.distanceM))}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
 
           {/* Transport Mode Options: Walk, Bicycle, Bike, Car */}
           <View style={styles.modeTabsRow}>
@@ -2622,6 +2810,55 @@ const styles = StyleSheet.create({
   routeDistanceSub: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  etaBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 5,
+  },
+  etaChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  etaChipText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  altRoutesRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingRight: 4,
+  },
+  altRoutePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    minWidth: 106,
+  },
+  altRouteTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    marginBottom: 2,
+  },
+  altRouteLabel: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  altRouteScore: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#CBD5E1',
+  },
+  altRouteMeta: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#94A3B8',
   },
   closeRouteBtn: {
     paddingVertical: 4,

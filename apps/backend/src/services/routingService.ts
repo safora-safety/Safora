@@ -1,9 +1,11 @@
 import {
   Coordinates,
   ComputedRoute,
+  RouteEtaFactors,
   RouteMode,
   RouteResponse,
   RouteStep,
+  WeatherConditions,
 } from "@safora/shared-types";
 import { db } from "../config/database";
 import { MemoryCache } from "../utils/cache";
@@ -741,66 +743,299 @@ async function fetchHazardsForRoutes(
   }
 }
 
+export function deduplicateRoutes(
+  rawRoutes: RawProviderRoute[],
+): RawProviderRoute[] {
+  const unique: RawProviderRoute[] = [];
+  const sampleAt = (coords: Coordinates[], frac: number): Coordinates =>
+    coords[
+      Math.min(
+        coords.length - 1,
+        Math.max(0, Math.floor((coords.length - 1) * frac)),
+      )
+    ];
+
+  for (const candidate of rawRoutes) {
+    if (!candidate.coordinates || candidate.coordinates.length < 2) continue;
+    const isDup = unique.some((existing) => {
+      if (
+        Math.abs(existing.distanceM - candidate.distanceM) > 40 ||
+        Math.abs(existing.durationS - candidate.durationS) > 15
+      ) {
+        return false;
+      }
+      const fracs = [0.25, 0.5, 0.75];
+      return fracs.every((f) => {
+        const a = sampleAt(existing.coordinates, f);
+        const b = sampleAt(candidate.coordinates, f);
+        return haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude) < 35;
+      });
+    });
+    if (!isDup) {
+      unique.push(candidate);
+    }
+  }
+  return unique;
+}
+
+/**
+ * Adjusts base provider route duration for:
+ * 1) Dehradun/India IST (UTC+5:30) busy/rush hours vs late-night free-flow
+ * 2) Two-wheeler filtering differentiation when ORS/OSRM collapses bike/scooter to car
+ * 3) Cached Open-Meteo weather (storm, heavy rain, rain, light rain, fog, wind)
+ */
+export function computeRealisticEta(
+  baseDurationS: number,
+  mode: RouteMode,
+  provider: "stadia" | "ors" | "osrm" | "offline",
+  weather?: WeatherConditions | null,
+  now: Date = new Date(),
+): { durationS: number; etaFactors: RouteEtaFactors } {
+  const rawBase = Math.max(60, Math.round(Number(baseDurationS) || 60));
+
+  // If fallback router collapsed bike/scooter onto driving-car, apply agile urban 2-wheeler factor
+  const providerModeFactor =
+    (provider === "ors" || provider === "osrm") && mode === "bike"
+      ? 0.92
+      : (provider === "ors" || provider === "osrm") && mode === "scooter"
+        ? 0.96
+        : 1.0;
+
+  const adjustedBase = Math.max(60, Math.round(rawBase * providerModeFactor));
+
+  // Convert current time to IST (UTC+05:30)
+  const ist = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+  const day = ist.getUTCDay(); // 0=Sun .. 6=Sat
+  const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const isWeekend = day === 0 || day === 6;
+  const isNight = mins >= 19 * 60 || mins < 5 * 60 + 30;
+
+  let trafficMultiplier = 1.0;
+  let trafficLabel: RouteEtaFactors["trafficLabel"] = "Normal";
+
+  if (!isWeekend && mins >= 8 * 60 + 30 && mins < 11 * 60) {
+    trafficLabel = "Heavy rush";
+    trafficMultiplier =
+      mode === "car"
+        ? 1.28
+        : mode === "bike"
+          ? 1.14
+          : mode === "scooter"
+            ? 1.16
+            : mode === "bicycle"
+              ? 1.06
+              : 1.03;
+  } else if (!isWeekend && mins >= 17 * 60 && mins < 20 * 60 + 30) {
+    trafficLabel = "Heavy rush";
+    trafficMultiplier =
+      mode === "car"
+        ? 1.35
+        : mode === "bike"
+          ? 1.16
+          : mode === "scooter"
+            ? 1.19
+            : mode === "bicycle"
+              ? 1.08
+              : 1.04;
+  } else if (
+    (!isWeekend && mins >= 12 * 60 + 30 && mins < 14 * 60 + 30) ||
+    (isWeekend &&
+      ((mins >= 11 * 60 && mins < 13 * 60 + 30) ||
+        (mins >= 16 * 60 + 30 && mins < 20 * 60 + 30)))
+  ) {
+    trafficLabel = "Busy hour";
+    trafficMultiplier =
+      mode === "car"
+        ? 1.14
+        : mode === "bike"
+          ? 1.07
+          : mode === "scooter"
+            ? 1.09
+            : mode === "bicycle"
+              ? 1.03
+              : 1.01;
+  } else if (mins >= 22 * 60 + 30 || mins < 5 * 60 + 30) {
+    trafficLabel = "Free-flow";
+    trafficMultiplier =
+      mode === "car"
+        ? 0.88
+        : mode === "bike"
+          ? 0.92
+          : mode === "scooter"
+            ? 0.93
+            : mode === "bicycle"
+              ? 0.98
+              : 1.04; // cautious late-night walking pace
+  }
+
+  let weatherMultiplier = 1.0;
+  let weatherLabel: string | null = null;
+
+  if (weather) {
+    const code = Number(weather.weatherCode);
+    const rain = Number(weather.precipitationMm || 0);
+    const wind = Number(weather.windSpeedKmh || 0);
+
+    if (
+      (Number.isFinite(code) &&
+        (code === 95 || code === 96 || code === 99 || code === 65 || code === 82)) ||
+      rain >= 7.5
+    ) {
+      weatherLabel = "Storm delay";
+      weatherMultiplier =
+        mode === "car"
+          ? 1.28
+          : mode === "bike" || mode === "scooter"
+            ? 1.32
+            : mode === "bicycle"
+              ? 1.3
+              : 1.18;
+    } else if (
+      (Number.isFinite(code) &&
+        (code === 61 || code === 63 || code === 80 || code === 81)) ||
+      rain >= 1.5
+    ) {
+      weatherLabel = "Rain delay";
+      weatherMultiplier =
+        mode === "car"
+          ? 1.16
+          : mode === "bike" || mode === "scooter"
+            ? 1.2
+            : mode === "bicycle"
+              ? 1.18
+              : 1.1;
+    } else if (
+      (Number.isFinite(code) && code >= 51 && code <= 57) ||
+      rain >= 0.2
+    ) {
+      weatherLabel = "Light rain";
+      weatherMultiplier =
+        mode === "car"
+          ? 1.06
+          : mode === "bike" || mode === "scooter"
+            ? 1.08
+            : mode === "bicycle"
+              ? 1.08
+              : 1.04;
+    } else if (Number.isFinite(code) && (code === 45 || code === 48)) {
+      weatherLabel = "Low visibility";
+      weatherMultiplier =
+        mode === "car"
+          ? 1.18
+          : mode === "bike" || mode === "scooter"
+            ? 1.22
+            : mode === "bicycle"
+              ? 1.15
+              : 1.05;
+    }
+
+    if (Number.isFinite(wind) && wind >= 35) {
+      weatherMultiplier +=
+        mode === "bicycle" || mode === "bike" || mode === "scooter"
+          ? 0.08
+          : mode === "walk"
+            ? 0.05
+            : 0.02;
+      if (!weatherLabel) weatherLabel = "High wind";
+    }
+  }
+
+  const combined = Math.min(1.75, Math.max(0.82, trafficMultiplier * weatherMultiplier));
+  const durationS = Math.max(60, Math.round(adjustedBase * combined));
+
+  return {
+    durationS,
+    etaFactors: {
+      baseDurationS: rawBase,
+      trafficMultiplier: Math.round(trafficMultiplier * 100) / 100,
+      weatherMultiplier: Math.round(weatherMultiplier * 100) / 100,
+      trafficLabel,
+      weatherLabel,
+      isNight,
+    },
+  };
+}
+
 export class RoutingService {
   static async computeRoutes(
     input: RouteRequestInput,
   ): Promise<RouteResponse> {
     const prefer = input.prefer || "fastest";
     const language = input.language || "en";
-    const cacheKey = [
-      "route_v2",
+    const rawCacheKey = [
+      "route_raw_v3",
       input.mode,
       input.from.lat.toFixed(4),
       input.from.lng.toFixed(4),
       input.to.lat.toFixed(4),
       input.to.lng.toFixed(4),
-      prefer,
       language,
       input.alternatives === false ? "0" : "1",
     ].join("_");
 
-    const cached = MemoryCache.get<RouteResponse>(cacheKey);
-    if (cached) return cached;
+    let rawRoutes = MemoryCache.get<RawProviderRoute[]>(rawCacheKey) || null;
 
-    const deadline = Date.now() + ROUTE_DEADLINE_MS;
-    const remTimeout = () =>
-      Math.max(1000, Math.min(ROUTER_TIMEOUT_MS, deadline - Date.now()));
+    if (!rawRoutes) {
+      const deadline = Date.now() + ROUTE_DEADLINE_MS;
+      const remTimeout = () =>
+        Math.max(1000, Math.min(ROUTER_TIMEOUT_MS, deadline - Date.now()));
 
-    let rawRoutes: RawProviderRoute[] | null = null;
-    if (Date.now() < deadline) rawRoutes = await fetchFromStadia(input, remTimeout());
-    if (!rawRoutes && Date.now() < deadline)
-      rawRoutes = await fetchFromOrs(input, remTimeout());
-    if (!rawRoutes && Date.now() < deadline)
-      rawRoutes = await fetchFromFossgisOsrm(input, remTimeout());
-    if (!rawRoutes || rawRoutes.length === 0) {
-      rawRoutes = [buildOfflineFallback(input)];
+      if (Date.now() < deadline) rawRoutes = await fetchFromStadia(input, remTimeout());
+      if (!rawRoutes && Date.now() < deadline)
+        rawRoutes = await fetchFromOrs(input, remTimeout());
+      if (!rawRoutes && Date.now() < deadline)
+        rawRoutes = await fetchFromFossgisOsrm(input, remTimeout());
+      if (!rawRoutes || rawRoutes.length === 0) {
+        rawRoutes = [buildOfflineFallback(input)];
+      } else {
+        rawRoutes = deduplicateRoutes(rawRoutes);
+        if (rawRoutes.length > 0 && rawRoutes[0].provider !== "offline") {
+          MemoryCache.set(rawCacheKey, rawRoutes, ROUTE_CACHE_TTL_SECONDS);
+        }
+      }
     }
 
-    const hazards = await fetchHazardsForRoutes(rawRoutes);
+    const [hazards, weather] = await Promise.all([
+      fetchHazardsForRoutes(rawRoutes),
+      WeatherService.getCachedConditions(input.from.lat, input.from.lng).catch(
+        () => null,
+      ),
+    ]);
 
-    const hasWaterlogging = hazards.some((h) => h.category === "waterlogging");
-    const waterloggingMultiplier = hasWaterlogging
-      ? await WeatherService.getCachedWaterloggingMultiplier(
-          input.from.lat,
-          input.from.lng,
-        ).catch(() => 1.0)
-      : 1.0;
+    const waterloggingMultiplier =
+      weather &&
+      Number.isFinite(Number(weather.waterloggingMultiplier)) &&
+      Number(weather.waterloggingMultiplier) >= 1.0 &&
+      Number(weather.waterloggingMultiplier) <= 2.0
+        ? Number(weather.waterloggingMultiplier)
+        : 1.0;
 
-    const computed: ComputedRoute[] = rawRoutes.map((r) => ({
-      geometry: encodePolyline(r.coordinates),
-      coordinates: r.coordinates,
-      distanceM: r.distanceM,
-      durationS: r.durationS,
-      steps: r.steps,
-      safety: scoreRouteAgainstHazards(r.coordinates, hazards, {
-        waterloggingMultiplier,
-      }),
-      provider: r.provider,
-      approximate: Boolean(r.approximate),
-    }));
+    const now = new Date();
+    const computed: ComputedRoute[] = rawRoutes.map((r) => {
+      const eta = computeRealisticEta(
+        r.durationS,
+        input.mode,
+        r.provider,
+        weather,
+        now,
+      );
+      return {
+        geometry: encodePolyline(r.coordinates),
+        coordinates: r.coordinates,
+        distanceM: r.distanceM,
+        durationS: eta.durationS,
+        etaFactors: eta.etaFactors,
+        steps: r.steps,
+        safety: scoreRouteAgainstHazards(r.coordinates, hazards, {
+          waterloggingMultiplier,
+        }),
+        provider: r.provider,
+        approximate: Boolean(r.approximate),
+      };
+    });
 
     const { routes, warning } = selectBestRoutes(computed, prefer);
-    const response: RouteResponse = {
+    return {
       success: true,
       mode: input.mode,
       prefer,
@@ -808,11 +1043,5 @@ export class RoutingService {
       warning,
       routes,
     };
-
-    if (response.provider !== "offline") {
-      MemoryCache.set(cacheKey, response, ROUTE_CACHE_TTL_SECONDS);
-    }
-
-    return response;
   }
 }
