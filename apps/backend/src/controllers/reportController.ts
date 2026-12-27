@@ -6,6 +6,14 @@ import { ReportModel } from "../models/Report";
 import { HazardReport } from "@safora/shared-types";
 import { AppError } from "../errors/AppError";
 
+function maskEmail(email?: string | null): string | undefined {
+  if (!email) return undefined;
+  const trimmed = String(email).trim();
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0) return "***";
+  return `${trimmed.slice(0, 1)}***${trimmed.slice(atIdx)}`;
+}
+
 function parseFiniteFloat(raw: unknown, fallback: number): number {
   if (raw === undefined || raw === null || raw === "") return fallback;
   const n = parseFloat(String(raw));
@@ -110,9 +118,20 @@ export async function getReports(
       status,
       offset,
       category,
+      Boolean(isStaff),
     );
+    const isModerator = authReq.user?.role === "moderator";
     const formatted = isStaff
-      ? reports.map(ReportModel.toStaff)
+      ? reports.map((r) => {
+          const staffDto = ReportModel.toStaff(r);
+          if (isModerator && staffDto.reporterEmail) {
+            return {
+              ...staffDto,
+              reporterEmail: maskEmail(staffDto.reporterEmail),
+            };
+          }
+          return staffDto;
+        })
       : reports.map(ReportModel.toPublic);
 
     res.status(200).json({
@@ -170,8 +189,18 @@ export async function getNearbyReports(
     const isStaff =
       authReq.user &&
       (authReq.user.role === "admin" || authReq.user.role === "moderator");
+    const isModerator = authReq.user?.role === "moderator";
     const formatted = isStaff
-      ? reports.map(ReportModel.toStaff)
+      ? reports.map((r) => {
+          const staffDto = ReportModel.toStaff(r);
+          if (isModerator && staffDto.reporterEmail) {
+            return {
+              ...staffDto,
+              reporterEmail: maskEmail(staffDto.reporterEmail),
+            };
+          }
+          return staffDto;
+        })
       : reports.map(ReportModel.toPublic);
 
     res.status(200).json({

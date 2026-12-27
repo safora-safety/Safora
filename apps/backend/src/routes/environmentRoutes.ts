@@ -331,11 +331,58 @@ interface OverpassSafePlace {
 }
 
 const OVERPASS_CACHE_TTL_MS = 30 * 60 * 1000;
+const OVERPASS_NEG_CACHE_TTL_MS = 60 * 1000;
 const OVERPASS_CACHE_MAX = 60;
 const overpassCache = new Map<
   string,
   { expiresAt: number; places: Omit<OverpassSafePlace, "distanceMeters">[] }
 >();
+const inFlightOverpass = new Map<
+  string,
+  Promise<Omit<OverpassSafePlace, "distanceMeters">[]>
+>();
+
+function setOverpassCache(
+  key: string,
+  places: Omit<OverpassSafePlace, "distanceMeters">[],
+  ttlMs: number,
+): void {
+  const now = Date.now();
+  if (overpassCache.size >= OVERPASS_CACHE_MAX) {
+    for (const [k, entry] of overpassCache) {
+      if (entry.expiresAt <= now) {
+        overpassCache.delete(k);
+      }
+    }
+    while (overpassCache.size >= OVERPASS_CACHE_MAX) {
+      const oldestKey = overpassCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      overpassCache.delete(oldestKey);
+    }
+  }
+  overpassCache.delete(key);
+  overpassCache.set(key, {
+    expiresAt: now + ttlMs,
+    places,
+  });
+}
+
+function makeOverpassId(elType: string | undefined, rawId: unknown): number {
+  const numId = Number(rawId);
+  const typeOffset = elType === "way" ? 1 : elType === "relation" ? 2 : 0;
+  if (Number.isSafeInteger(numId) && numId > 0) {
+    const combined = 1_000_000_000_000 + typeOffset * 100_000_000_000 + numId;
+    if (Number.isSafeInteger(combined)) {
+      return combined;
+    }
+  }
+  const str = `${elType || "node"}:${String(rawId ?? "")}`;
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) | 0;
+  }
+  return 900_000_000 + (Math.abs(hash) % 100_000_000);
+}
 
 function haversineMeters(
   lat1: number,
@@ -386,70 +433,78 @@ async function fetchOverpassSafePlaces(
     cached && cached.expiresAt > Date.now() ? cached.places : null;
 
   if (!rawPlaces) {
-    const query = `[out:json][timeout:5];(
+    let pending = inFlightOverpass.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const query = `[out:json][timeout:5];(
       nwr["amenity"~"^(police|hospital|clinic|pharmacy|fire_station|fuel|bus_station)$"](around:${cellRadius},${lat},${lng});
       nwr["railway"="station"](around:${cellRadius},${lat},${lng});
     );out center 80;`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
-    try {
-      const response = await fetch("https://overpass-api.de/api/interpreter", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": "SaforaSafetyApp/2.0",
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal,
-      });
-      if (!response.ok) return [];
-      const json: any = await response.json();
-      const elements: any[] = Array.isArray(json?.elements) ? json.elements : [];
-      const collected: Omit<OverpassSafePlace, "distanceMeters">[] = [];
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5500);
+        try {
+          const response = await fetch("https://overpass-api.de/api/interpreter", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              "User-Agent": "SaforaSafetyApp/2.0",
+            },
+            body: `data=${encodeURIComponent(query)}`,
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            setOverpassCache(key, [], OVERPASS_NEG_CACHE_TTL_MS);
+            return [];
+          }
+          const json: any = await response.json();
+          const elements: any[] = Array.isArray(json?.elements)
+            ? json.elements
+            : [];
+          const collected: Omit<OverpassSafePlace, "distanceMeters">[] = [];
 
-      for (const el of elements) {
-        const tags: Record<string, string> = el?.tags || {};
-        const type = classifyOverpassType(tags);
-        if (!type) continue;
-        const pLat = Number(el?.lat ?? el?.center?.lat);
-        const pLng = Number(el?.lon ?? el?.center?.lon);
-        if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
-        const name = (
-          tags["name:en"] ||
-          tags.name ||
-          tags.brand ||
-          `${type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}`
-        )
-          .trim()
-          .slice(0, 120);
-        const phone = (tags.phone || tags["contact:phone"] || "").trim() || null;
-        const openingHours = (tags.opening_hours || "").trim() || null;
-        collected.push({
-          id: 900000000 + (Number(el.id) % 100000000),
-          type,
-          name,
-          phone,
-          openingHours,
-          latitude: pLat,
-          longitude: pLng,
-          isVerifiedStop: false,
-        });
-      }
+          for (const el of elements) {
+            const tags: Record<string, string> = el?.tags || {};
+            const type = classifyOverpassType(tags);
+            if (!type) continue;
+            const pLat = Number(el?.lat ?? el?.center?.lat);
+            const pLng = Number(el?.lon ?? el?.center?.lon);
+            if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) continue;
+            const name = (
+              tags["name:en"] ||
+              tags.name ||
+              tags.brand ||
+              `${type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}`
+            )
+              .trim()
+              .slice(0, 120);
+            const phone =
+              (tags.phone || tags["contact:phone"] || "").trim() || null;
+            const openingHours = (tags.opening_hours || "").trim() || null;
+            collected.push({
+              id: makeOverpassId(el?.type, el?.id),
+              type,
+              name,
+              phone,
+              openingHours,
+              latitude: pLat,
+              longitude: pLng,
+              isVerifiedStop: false,
+            });
+          }
 
-      if (overpassCache.size >= OVERPASS_CACHE_MAX) {
-        const firstKey = overpassCache.keys().next().value;
-        if (firstKey) overpassCache.delete(firstKey);
-      }
-      overpassCache.set(key, {
-        expiresAt: Date.now() + OVERPASS_CACHE_TTL_MS,
-        places: collected,
-      });
-      rawPlaces = collected;
-    } catch {
-      return [];
-    } finally {
-      clearTimeout(timer);
+          setOverpassCache(key, collected, OVERPASS_CACHE_TTL_MS);
+          return collected;
+        } catch {
+          setOverpassCache(key, [], OVERPASS_NEG_CACHE_TTL_MS);
+          return [];
+        } finally {
+          clearTimeout(timer);
+          inFlightOverpass.delete(key);
+        }
+      })();
+      inFlightOverpass.set(key, pending);
     }
+    rawPlaces = await pending;
   }
 
   return rawPlaces

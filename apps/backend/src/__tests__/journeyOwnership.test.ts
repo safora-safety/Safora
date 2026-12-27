@@ -176,7 +176,7 @@ describe("Journey Corridor Deviation & Ownership Authorization", () => {
       jest.spyOn(JourneyRepository, "insertBreadcrumb").mockResolvedValueOnce();
       jest
         .spyOn(JourneyRepository, "updateLastLocation")
-        .mockResolvedValueOnce();
+        .mockResolvedValueOnce({ id: 101 });
       jest
         .spyOn(JourneyRepository, "setDeviatedAt")
         .mockResolvedValueOnce(true);
@@ -194,6 +194,42 @@ describe("Journey Corridor Deviation & Ownership Authorization", () => {
       expect(result.status).toBe("deviated");
       expect(result.onRoute).toBe(false);
       expect(result.deviationMeters).toBeGreaterThan(150);
+    });
+
+    it("throws 404 and skips Watchdog update when journey ended concurrently during updateLocation", async () => {
+      const { WatchdogService } = await import("../services/watchdogService");
+      jest.spyOn(JourneyRepository, "findById").mockResolvedValueOnce({
+        id: 202,
+        user_id: 10,
+        origin_lat: 30.3,
+        origin_lng: 78.0,
+        dest_lat: 30.31,
+        dest_lng: 78.0,
+        status: "active",
+        started_at: new Date(),
+      } as any);
+      jest.spyOn(JourneyRepository, "insertBreadcrumb").mockResolvedValueOnce();
+      jest
+        .spyOn(JourneyRepository, "updateLastLocation")
+        .mockResolvedValueOnce(null);
+      const watchdogSpy = jest.spyOn(WatchdogService, "updateLocation");
+
+      await expect(
+        JourneyService.updateLocation(
+          202,
+          { latitude: 30.305, longitude: 78.003 },
+          { userId: 10, userRole: "user" },
+        ),
+      ).rejects.toMatchObject({ statusCode: 404 });
+
+      expect(watchdogSpy).not.toHaveBeenCalled();
+
+      // Verify ended/unregistered journeys are never re-inserted into Watchdog
+      WatchdogService.unregisterJourney(202);
+      const beforeCount = WatchdogService.getActiveCount();
+      WatchdogService.updateLocation(202, 30.305, 78.003);
+      WatchdogService.setDeviated(202, new Date());
+      expect(WatchdogService.getActiveCount()).toBe(beforeCount);
     });
   });
 });

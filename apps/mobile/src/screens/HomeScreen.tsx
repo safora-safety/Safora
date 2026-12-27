@@ -108,6 +108,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [isAudioRecording, setIsAudioRecording] = useState(false);
 
   const lastAlertedJourneyIdRef = useRef<string | number | null>(null);
+  const activeTrackedWalkerRef = useRef(activeTrackedWalker);
+  activeTrackedWalkerRef.current = activeTrackedWalker;
+  const weatherSeqRef = useRef(0);
   const isDispatchingSosRef = useRef(false);
   const sosCancelledRef = useRef(false);
   const [sosHapticsEnabled, setSosHapticsEnabled] = useState(true);
@@ -243,30 +246,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
 
     const unsubEnd = onJourneyEnded((payload: any) => {
       const status = payload?.status || 'completed';
-      setActiveTrackedWalker(prev => {
-        if (!prev) return null;
-        if (
-          !payload?.journeyId ||
-          String(prev.journeyId) === String(payload.journeyId)
-        ) {
-          const wName = prev.walkerName || 'Walker';
-          if (status === 'completed') {
-            Vibration.vibrate(500);
-            Alert.alert(
-              'Safe Arrival Confirmed',
-              `${wName} has reached their destination safely! Safe Walk escort session completed.`,
-            );
-          } else if (status === 'cancelled') {
-            Vibration.vibrate([0, 200, 100, 200]);
-            Alert.alert(
-              'Safe Walk Cancelled',
-              `${wName} has cancelled their Safe Walk session.`,
-            );
-          }
-          return null;
+      const prev = activeTrackedWalkerRef.current;
+      if (!prev) return;
+      if (
+        !payload?.journeyId ||
+        String(prev.journeyId) === String(payload.journeyId)
+      ) {
+        const wName = prev.walkerName || 'Walker';
+        setActiveTrackedWalker(null);
+        if (status === 'completed') {
+          Vibration.vibrate(500);
+          Alert.alert(
+            'Safe Arrival Confirmed',
+            `${wName} has reached their destination safely! Safe Walk escort session completed.`,
+          );
+        } else if (status === 'cancelled') {
+          Vibration.vibrate([0, 200, 100, 200]);
+          Alert.alert(
+            'Safe Walk Cancelled',
+            `${wName} has cancelled their Safe Walk session.`,
+          );
         }
-        return prev;
-      });
+      }
     });
 
     return () => {
@@ -294,13 +295,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   };
 
   const loadWeatherAndAdvisories = (lat: number, lng: number) => {
+    const seq = ++weatherSeqRef.current;
     setWeatherLoading(true);
     EnvironmentService.getWeather(lat, lng)
-      .then(w => setWeather(w))
-      .catch(() => setWeather(null))
-      .finally(() => setWeatherLoading(false));
+      .then(w => {
+        if (seq === weatherSeqRef.current) setWeather(w);
+      })
+      .catch(() => {
+        if (seq === weatherSeqRef.current) setWeather(null);
+      })
+      .finally(() => {
+        if (seq === weatherSeqRef.current) setWeatherLoading(false);
+      });
     EnvironmentService.getAdvisories()
-      .then(list => setAdvisories(list))
+      .then(list => {
+        if (seq === weatherSeqRef.current) setAdvisories(list);
+      })
       .catch(() => {});
   };
 
@@ -406,6 +416,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   }, [fakeCallDelay]);
 
   const handleSosPress = async () => {
+    if (isDispatchingSosRef.current || sosCountdown !== null) return;
     if (isGuest) {
       Alert.alert(
         'SOS Locked in Guest Mode',

@@ -198,7 +198,7 @@ export const UserTable: React.FC<UserTableProps> = ({
                             </button>
                           )}
 
-                        {canManageUsers && (
+                        {canManageUsers && String(user.id) !== String(currentUserId) && (
                           <>
                             {/* Change Role */}
                             <button

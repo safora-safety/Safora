@@ -9,6 +9,7 @@ import { StatCard } from '../components/common/StatCard';
 import { LiveCommandMap } from '../components/map/LiveCommandMap';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
+import { isValidCoord } from '../utils/coord';
 import {
   Flame,
   Footprints,
@@ -39,6 +40,7 @@ export const DashboardPage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [inspectedPhoto, setInspectedPhoto] = useState<string | null>(null);
+  const [isTriggeringDrill, setIsTriggeringDrill] = useState(false);
   const [drillFeedback, setDrillFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [refreshIntervalMs, setRefreshIntervalMs] = useState<number>(readRefreshIntervalMs);
   const [showResolvedOnRadar, setShowResolvedOnRadar] = useState<boolean>(readShowResolvedRadar);
@@ -58,19 +60,23 @@ export const DashboardPage: React.FC = () => {
   }, []);
 
   const handleTriggerDrillSos = async () => {
+    if (isTriggeringDrill) return;
     const confirmed = window.confirm(
-      'Trigger a simulated SOS drill beacon at Dehradun (30.3165, 78.0322)? This will send a test alert to all online dispatchers.'
+      'Create an isolated SOS test drill record at Dehradun (30.3165, 78.0322)? Test drills do NOT alert real guardians or trigger live dispatcher alarms.'
     );
     if (!confirmed) return;
+    setIsTriggeringDrill(true);
     setDrillFeedback(null);
     try {
       await broadcastTestSos(30.3165, 78.0322);
-      setDrillFeedback({ type: 'success', message: 'Simulated SOS drill dispatched successfully.' });
+      setDrillFeedback({ type: 'success', message: 'Isolated SOS test drill recorded (view via Include Tests).' });
     } catch (err: any) {
       setDrillFeedback({
         type: 'error',
         message: err?.response?.data?.message || 'Failed to trigger simulated SOS drill.',
       });
+    } finally {
+      setIsTriggeringDrill(false);
     }
     if (drillFeedbackTimerRef.current) clearTimeout(drillFeedbackTimerRef.current);
     drillFeedbackTimerRef.current = setTimeout(() => {
@@ -81,9 +87,9 @@ export const DashboardPage: React.FC = () => {
 
   const loadReqIdRef = useRef(0);
 
-  const loadData = async () => {
+  const loadData = async (silent = false) => {
     const reqId = ++loadReqIdRef.current;
-    setIsLoading(true);
+    if (!silent) setIsLoading(true);
     setLoadError(null);
     const t0 = Date.now();
     try {
@@ -152,8 +158,8 @@ export const DashboardPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, refreshIntervalMs);
+    loadData(false);
+    const interval = setInterval(() => loadData(true), refreshIntervalMs);
     return () => clearInterval(interval);
   }, [refreshIntervalMs]);
 
@@ -184,15 +190,16 @@ export const DashboardPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <button
             onClick={handleTriggerDrillSos}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-red-300 font-semibold text-xs transition-colors"
+            disabled={isTriggeringDrill}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-red-300 font-semibold text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             title="Simulate an emergency SOS broadcast drill on WebSocket"
           >
             <Radio className="w-3.5 h-3.5 text-red-400" />
-            <span>Simulate SOS Drill</span>
+            <span>{isTriggeringDrill ? 'Triggering...' : 'Simulate SOS Drill'}</span>
           </button>
 
           <button
-            onClick={loadData}
+            onClick={() => loadData(false)}
             disabled={isLoading}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-gray-300 font-semibold text-xs transition-colors disabled:opacity-50"
           >
@@ -229,7 +236,7 @@ export const DashboardPage: React.FC = () => {
             <span>{loadError}</span>
           </div>
           <button
-            onClick={loadData}
+            onClick={() => loadData(false)}
             className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
           >
             Retry
@@ -323,8 +330,7 @@ export const DashboardPage: React.FC = () => {
                 <div className="font-bold text-sm">{activeEmergency.userName || 'Citizen in Distress'}</div>
                 <div className="text-xs text-red-200 font-mono">
                   GPS:{' '}
-                  {Number.isFinite(Number(activeEmergency.latitude)) &&
-                  Number.isFinite(Number(activeEmergency.longitude))
+                  {isValidCoord(activeEmergency.latitude, activeEmergency.longitude)
                     ? `${Number(activeEmergency.latitude).toFixed(4)}, ${Number(activeEmergency.longitude).toFixed(4)}`
                     : 'N/A'}
                 </div>
@@ -337,8 +343,15 @@ export const DashboardPage: React.FC = () => {
               </div>
             )}
 
-            {/* Inbound SOS List */}
-            {sosAlerts.slice(0, 3).map((sos) => (
+            {/* Inbound SOS List (deduped against activeEmergency banner above) */}
+            {sosAlerts
+              .filter(
+                (sos) =>
+                  !activeEmergency ||
+                  String(sos.id) !== String(activeEmergency.alertId)
+              )
+              .slice(0, 3)
+              .map((sos) => (
               <div
                 key={`sos-card-${sos.id}`}
                 onClick={() => navigate('/sos')}
@@ -365,7 +378,7 @@ export const DashboardPage: React.FC = () => {
                       ? 'Watchdog escalation: missed safety check-in.'
                       : 'Watchdog escalation: route deviation unconfirmed.'
                     : `GPS: ${
-                        Number.isFinite(Number(sos.latitude)) && Number.isFinite(Number(sos.longitude))
+                        isValidCoord(sos.latitude, sos.longitude)
                           ? `${Number(sos.latitude).toFixed(4)}, ${Number(sos.longitude).toFixed(4)}`
                           : 'N/A'
                       }`}

@@ -11,24 +11,24 @@
 
 | Requirement group | Main implementation | Verification |
 |---|---|---|
-| **ACC-1..4, SEC-5, SEC-6** accounts, Brevo mail, sessions, deletion | `authRoutes.ts`, `authController.ts`, `mailService.ts`, `webhookRoutes.ts`, `refresh_tokens`, `otp_codes`, `email_outbox`, `react-native-keychain` | Backend auth, OTP, refresh-rotation, mailer & webhook tests |
+| **ACC-1..4, SEC-5, SEC-6** accounts, Brevo mail, sessions, deletion | `authRoutes.ts`, `authController.ts`, `mailService.ts` (real Safora PNG logo in all 16 templates, `staff-welcome` redacted vars, `role-updated`), `webhookRoutes.ts`, `refresh_tokens`, `otp_codes`, `email_outbox`, `010_deletion_requests_and_profile_photo.sql` (`safora/avatars` + 7-day admin-approved deletion requests), `react-native-keychain` | Backend auth, OTP, refresh-rotation, mailer & webhook tests |
 | **ACC-5, TRK-9, TRK-11** guardian handshake & escalation ladder | `guardianRoutes.ts`, `guardianInviteService.ts`, `escalationService.ts`, `sosRoutes.ts`, `guardian_invites`, `alert_deliveries`, `sos_escalation_state` | Backend guardian, escalation ladder & SOS guard tests |
 | **SEC-2, SEC-3, MAP-9c..e** report privacy, confirmations, trust | `reportRoutes.ts`, `reportController.ts`, `reportRepository.ts`, `report_confirmations`, 11 categories incl. `damaged_bridge` | `safetyDecay`, confirmation uniqueness & DTO redaction tests |
-| **TRK-1..5, TRK-10, TRK-12..13** Safe Walk, watchdog, check-ins, battery | `journeyRoutes.ts`, `watchdogService.ts`, `checkinRoutes.ts`, `scheduledWalkRoutes.ts`, `SafeWalkService.kt` | `journeyOwnership`, watchdog & check-in tests |
-| **TRK-8, TRG-1..6, SEC-7** no-unlock triggers, SMS, per-user duress PIN | `SafeWalkService.kt`, `apk`/`play` Gradle flavors, `CalculatorDecoyModal`, `FakeCallModal` | Mobile component & trigger tests; device matrix checklist |
-| **MAP-1, MAP-3..8** OpenFreeMap, search v2, routing, voice, safe places | `geoRoutes.ts`, `routeRoutes.ts`, `routingService.ts`, `environmentRoutes.ts`, `dehradunPlaces.json`, `OpenMapView` | Backend geo/routing & mobile map/navigation tests |
-| **CHT-1..4** staged chat & duress codeword | `chatRoutes.ts`, `chatService.ts`, `contacts`, `threads`, `messages`, Socket.IO chat rooms | Backend chat access/quota/media & mobile chat tests |
-| **MED-1, AGE-1, LOC-1, LOC-5** medical card, consents, i18n, haptics | `medicalCardRoutes.ts`, `medicalCardService.ts`, `medical_cards` (AES-256-GCM), `staff_audit_log`, `users.consents`, EN/HI locales | Backend encryption/audit tests; mobile modal & localization tests |
-| **SEC-10, ADM-1, ADM-3, ADM-4** moderator role, abuse queue, dispatch ops | `abuseFlagRoutes.ts`, `adminOpsRoutes.ts`, `sos_events`, `staff_audit_log`, `apps/frontend/src/pages/*` | Backend role/RBAC/evidence-packet & frontend CAD component tests |
-| **WX-1..3, LOC-2..4, ENG-7** weather, quakes, advisories, audits, version gate | `environmentRoutes.ts`, `weatherService.ts`, `internalRoutes.ts`, `place_audits`, `safe_stops`, `adminOpsRoutes.ts` (`/api/app/version`) | Backend weather/quake/retention tests |
-| **ENG-1, ENG-4** migrations, CI, supply chain | `scripts/migrate.ts` (`001`..`009`, 32 tables), `.github/workflows/ci.yml`, `.github/dependabot.yml`, `render.yaml` | CI pipeline + gitleaks + informational `npm audit` |
+| **TRK-1..5, TRK-10, TRK-12..13** Safe Walk, watchdog, check-ins, battery | `journeyRoutes.ts`, `watchdogService.ts`, `checkinRoutes.ts`, `scheduledWalkRoutes.ts`, simplified `SafeWalkScreen` (SOS / Hold to Complete / Cancel), `SafeWalkService.kt` | `journeyOwnership`, watchdog & check-in tests |
+| **TRK-8, TRG-1..6, SEC-7** no-unlock triggers, per-user duress PIN & backup | `SafeWalkService.kt`, `apk`/`play` Gradle flavors (`SEND_SMS`/`SmsSentReceiver` removed; `VolumePanicAccessibilityService` only), `011_encrypted_safety_codes.sql` (`GET/PUT /api/users/me/safety-codes`, `AES-256-GCM`, `MEDICAL_CARD_ENC_KEY`, Keychain sync + eye reveal toggle), `CalculatorDecoyModal`, `FakeCallModal` | Mobile component & trigger tests; device matrix checklist |
+| **MAP-1, MAP-3..8** Esri basemap, search v2, routing, voice, safe places | `geoRoutes.ts`, `routeRoutes.ts`, `routingService.ts`, `environmentRoutes.ts`, `dehradunPlaces.json`, `OpenMapView` (key-free Esri `World_Street_Map`; dark CSS inversion for Dark Canvas, full color for Street Map) | Backend geo/routing & mobile map/navigation tests |
+| **CHT-1..4** staged chat & duress codeword | 5th bottom tab `Chat`, `chatRoutes.ts`, `chatService.ts`, `contacts`, `threads`, `messages`, Socket.IO chat rooms, `011_encrypted_safety_codes.sql` | Backend chat access/quota/media & mobile chat tests |
+| **MED-1, AGE-1, LOC-1, LOC-5** medical card, consents, i18n, haptics | `medicalCardRoutes.ts`, `medicalCardService.ts`, `medical_cards` (AES-256-GCM), `staff_audit_log`, `users.consents`, custom `LanguageContext.tsx` + `translations.ts` (EN/HI) | Backend encryption/audit tests; mobile modal & localization tests |
+| **SEC-10, ADM-1, ADM-3, ADM-4** moderator role, abuse queue, dispatch ops | `abuseFlagRoutes.ts` (`GET /api/abuse-flags/mine`), moderator PII masking, admin-only `POST /api/users`, `adminOpsRoutes.ts`, `sos_events`, `staff_audit_log`, `apps/frontend/src/pages/*` (live evidence audio auto-play disabled + `AudioPlayer` fixes) | Backend role/RBAC/evidence-packet & frontend CAD component tests |
+| **WX-1..3, LOC-2..4, ENG-7** weather, quakes, Sachet, advisories, audits, version gate | `environmentRoutes.ts`, `weatherService.ts`, animated `WeatherGreetingCard` (Open-Meteo fallback), `internalRoutes.ts` (`POST /api/internal/sachet-check` NDMA Sachet RSS poller), `place_audits`, `safe_stops`, `adminOpsRoutes.ts` (`/api/app/version`) | Backend weather/quake/retention tests |
+| **ENG-1, ENG-4** migrations, CI, supply chain | `scripts/migrate.ts` (`001_report_confirmations_and_abuse_flags.sql`..`011_encrypted_safety_codes.sql`, 32 app/migration tables / 35 total in Neon incl. 3 PostGIS built-ins), `.github/workflows/ci.yml`, `render.yaml` (Dependabot removed) | CI pipeline + gitleaks + informational `npm audit` |
 
 ## 2. Test Coverage Summary
 
 | Metric | Value |
 |---|---|
-| Automated test suites | 30+ suites across backend, admin console, and mobile |
-| Automated tests | 251+ passing (prior to the final completion sprint) |
+| Automated test suites | 35 suites across backend (21), admin console (3), and mobile (11) |
+| Automated tests | 300 passing (backend 220, frontend 15, mobile 65) |
 | Historical manual field checklist | 143 V1 cases in [`v1_manual_testing_checklist.md`](v1_manual_testing_checklist.md) |
 | V2 device & scenario test plan | [`v2/testing-and-beta.md`](v2/testing-and-beta.md) |
 

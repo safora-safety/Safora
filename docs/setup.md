@@ -43,16 +43,16 @@ Copy `apps/backend/.env.example` to `apps/backend/.env`. Key variables:
 | `SENDER_EMAIL` | Verified sender address (`EMAIL_FROM` supported as fallback) |
 | `OTP_HMAC_SECRET` | HMAC-SHA-256 secret for hashing OTP codes (64 hex chars) |
 | `BREVO_WEBHOOK_SECRET` | Shared secret for `POST /api/webhooks/brevo` bounce/spam webhook |
-| `MEDICAL_CARD_ENC_KEY` | 32-byte key (64 hex chars or base64) for AES-256-GCM `medical_cards` |
+| `MEDICAL_CARD_ENC_KEY` | 32-byte key (64 hex chars or base64) for AES-256-GCM `medical_cards`, `duress_pin_enc`, and `duress_codeword_enc` (`011_encrypted_safety_codes.sql`) |
 | `MEDICAL_CARD_ENC_KEY_V2` | Optional rotated key for keyring-based re-encryption |
-| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Hazard photos, SOS audio, and chat media |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Hazard photos, SOS audio, chat media, and profile avatars (`safora/avatars`) |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase Admin push notifications |
 | `GOOGLE_CLIENT_IDS` | Comma-separated Google OAuth client IDs |
 | `MAPTILER_API_KEY` | Server-side geocoding fallback **only** (never in APK) |
 | `STADIA_API_KEY`, `ORS_API_KEY` | Optional routing providers (falls back to free FOSSGIS OSRM) |
-| `INTERNAL_TICK_SECRET` | Authenticates `POST /api/internal/{tick,quake-check,retention}` |
+| `INTERNAL_TICK_SECRET` | Authenticates `POST /api/internal/{tick,quake-check,sachet-check,retention}` |
 | `CORRIDOR_THRESHOLD_METERS` | Safe Walk corridor default in metres (20–1000, default `150`) |
-| `RETENTION_DAYS` / `RETENTION_DRY_RUN` | Purge threshold (`90` on Render; `30` example default) and dry-run toggle (`true`) |
+| `RETENTION_DAYS` / `RETENTION_DRY_RUN` | Purge threshold (defaults to `30` in `retentionService.ts` / `.env.example`; `90` in Render blueprint config) and dry-run toggle (defaults to `true` unless set to `false` or overridden in request body) |
 | `USGS_RADIUS_KM` / `USGS_MIN_MAG` | Earthquake poller filters (`200` km, `3.5` magnitude) |
 | `APP_LATEST_VERSION`, `APP_MIN_SUPPORTED_VERSION`, `APP_CRITICAL_UPDATE`, `APP_RELEASES_URL` | Public version gate served at `GET /api/app/version` |
 
@@ -72,7 +72,7 @@ Ensure PostGIS is enabled (`CREATE EXTENSION IF NOT EXISTS postgis;`), then run 
 npm run migrate --workspace=apps/backend
 ```
 
-`apps/backend/scripts/migrate.ts` tracks applied files in `schema_migrations` (`001_v2_phase0.sql` through `009_v2_completion.sql`, yielding 32 tables). Optionally seed an admin account with `npm run seed:admin --workspace=apps/backend`.
+`apps/backend/scripts/migrate.ts` tracks applied files in `schema_migrations` (11 SQL migrations: `001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`, yielding 32 app/migration tables; 35 total in Neon incl. 3 PostGIS built-ins). Optionally seed an admin account with `npm run seed:admin --workspace=apps/backend`.
 
 ## 5. Run Locally
 
@@ -93,19 +93,19 @@ cd apps/mobile && npm run android
 ## 6. Test
 
 ```bash
-npm test                  # 30+ suites, 251+ tests (prior to final completion sprint)
+npm test                  # 35 suites, 300 tests (backend 21/220, frontend 3/15, mobile 11/65)
 npm run test --workspace=apps/backend
 npm run test --workspace=@safora/frontend
 npm run test --workspace=mobile
 ```
 
-CI (`.github/workflows/ci.yml`) builds `@safora/shared-types`, backend (no `--passWithNoTests`), frontend, mobile typecheck/tests, runs gitleaks, and emits an informational `npm audit --omit=dev --audit-level=high` report. Dependabot checks `npm` and `github-actions` weekly.
+CI (`.github/workflows/ci.yml`) builds `@safora/shared-types`, backend (no `--passWithNoTests`), frontend, mobile typecheck/tests, runs gitleaks, and emits an informational `npm audit --omit=dev --audit-level=high` report.
 
 ## 7. Android Flavors, Signing & Release Builds
 
 Safora uses two Gradle product flavors under `distribution`:
-- **`apk`** (`assembleApkRelease`): standalone signed APK with `SEND_SMS` and opt-in `AccessibilityService` volume trigger.
-- **`play`** (`bundlePlayRelease`): Google Play compliant AAB without `SEND_SMS` or `AccessibilityService`.
+- **`apk`** (`assembleApkRelease`): standalone signed APK with opt-in `VolumePanicAccessibilityService` volume trigger (`SEND_SMS` and `SmsSentReceiver` intentionally removed).
+- **`play`** (`bundlePlayRelease`): Google Play compliant AAB without `VolumePanicAccessibilityService` or `SEND_SMS`.
 
 Configure release signing via Gradle properties or environment variables (keep the keystore **outside** the repo):
 - `SAFORA_UPLOAD_STORE_FILE` (or `MYAPP_UPLOAD_STORE_FILE`)
@@ -132,14 +132,15 @@ All internal routes require header `X-Internal-Secret: <INTERNAL_TICK_SECRET>` (
 |---|---|---|
 | `POST /api/internal/tick` | Every **60 s** | Keeps free-tier instance warm and executes watchdog scan (deviation, lost contact, overdue, check-in miss, escalation ladder) |
 | `POST /api/internal/quake-check` | Every **10 min** | Polls USGS earthquake feed (`USGS_RADIUS_KM`, `USGS_MIN_MAG`) and inserts expiring advisories |
-| `POST /api/internal/retention` | **Daily** | Purges expired breadcrumbs and chat messages (defaults to `RETENTION_DRY_RUN=true`; pass `{ "dryRun": false }` only when ready) |
+| `POST /api/internal/sachet-check` | Periodic | Polls NDMA Sachet RSS feed for official disaster/weather advisories (protected by `X-Internal-Secret`) |
+| `POST /api/internal/retention` | **Daily** | Purges expired breadcrumbs and chat messages (`RETENTION_DAYS` defaults to `30` in `retentionService.ts` / `.env.example`, `90` in Render blueprint config; `RETENTION_DRY_RUN` defaults to `true` unless set to `false` or overridden in request body) |
 
 ### Brevo bounce/spam webhook
 Configure Brevo to call `POST /api/webhooks/brevo` with header `X-Brevo-Secret: <BREVO_WEBHOOK_SECRET>` (or `X-Webhook-Secret`). Returns `503` if unset. Permanent bounce/complaint events mark `users.email_bounced_at` so future transactional mail is skipped.
 
 ### Rotating secrets safely
 1. **`JWT_SECRET`:** rotate in Render env; existing short-lived 15-minute access tokens expire automatically, and bumping `users.token_version` revokes all active sessions immediately.
-2. **`MEDICAL_CARD_ENC_KEY`:** add the new key as `MEDICAL_CARD_ENC_KEY_V2`, re-encrypt rows with the new `key_version`, then promote it and remove the old key.
+2. **`MEDICAL_CARD_ENC_KEY`:** add the new key as `MEDICAL_CARD_ENC_KEY_V2`, re-encrypt `medical_cards` as well as `duress_pin_enc`/`duress_codeword_enc` (`011_encrypted_safety_codes.sql`) with the new `key_version`, then promote it and remove the old key.
 3. **`OTP_HMAC_SECRET` / `INTERNAL_TICK_SECRET` / `BREVO_WEBHOOK_SECRET`:** update in Render and in the external cron/webhook caller together; OTPs expire within 10 minutes.
 4. **Third-party keys (`BREVO_*`, `CLOUDINARY_*`, `FIREBASE_*`, `STADIA_API_KEY`, `ORS_API_KEY`, `MAPTILER_API_KEY`):** regenerate in the provider dashboard, update Render, and revoke the previous key.
 
@@ -148,7 +149,7 @@ Configure Brevo to call `POST /api/webhooks/brevo` with header `X-Brevo-Secret: 
 `render.yaml` defines the `safora-backend` web service and `safora-admin` static site with all V2 env vars (`sync: false` for secrets). After deploying:
 1. Run `npm run migrate --workspace=apps/backend` against `DATABASE_URL_DIRECT`.
 2. Verify `/api/health`, `/api/docs`, and (as `'admin'`) `/api/diagnostics`.
-3. Configure the three internal cron jobs and the Brevo webhook above.
+3. Configure the four internal cron jobs and the Brevo webhook above.
 
 ## 10. Troubleshooting
 

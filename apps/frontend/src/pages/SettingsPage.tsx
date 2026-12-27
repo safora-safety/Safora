@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { apiClient } from '../services/api';
 import { journeyService } from '../services/journeyService';
 import { useAuth } from '../context/AuthContext';
@@ -23,6 +23,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 
+const readBoundedInt = (key: string, fallback: number, min: number, max: number): number => {
+  const parsed = parseInt(localStorage.getItem(key) || '', 10);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) return fallback;
+  return parsed;
+};
+
 export const SettingsPage: React.FC = () => {
   const { user, updateToken } = useAuth();
 
@@ -44,23 +50,55 @@ export const SettingsPage: React.FC = () => {
     return localStorage.getItem('safora_sound_alerts') !== 'false';
   });
   const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(() => {
-    return parseInt(localStorage.getItem('safora_refresh_interval') || '15', 10);
+    return readBoundedInt('safora_refresh_interval', 15, 10, 300);
   });
   const [playingChime, setPlayingChime] = useState(false);
+  const chimeFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chimeAudioCtxRef = useRef<AudioContext | null>(null);
+
+  useEffect(() => {
+    const handleSoundEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ muted?: boolean }>).detail;
+      if (typeof detail?.muted === 'boolean') {
+        setSoundAlerts(!detail.muted);
+      } else {
+        setSoundAlerts(localStorage.getItem('safora_sound_alerts') !== 'false');
+      }
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'safora_sound_alerts' || e.key === null) {
+        setSoundAlerts(localStorage.getItem('safora_sound_alerts') !== 'false');
+      }
+    };
+    window.addEventListener('safora:sound-toggle', handleSoundEvent);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('safora:sound-toggle', handleSoundEvent);
+      window.removeEventListener('storage', handleStorage);
+      if (chimeFallbackTimerRef.current) {
+        clearTimeout(chimeFallbackTimerRef.current);
+        chimeFallbackTimerRef.current = null;
+      }
+      if (chimeAudioCtxRef.current) {
+        chimeAudioCtxRef.current.close().catch(() => {});
+        chimeAudioCtxRef.current = null;
+      }
+    };
+  }, []);
 
   // Safety Escalation & Geofence Thresholds
   const [deviationThreshold, setDeviationThreshold] = useState<number>(() => {
-    return parseInt(localStorage.getItem('safora_deviation_threshold') || '150', 10);
+    return readBoundedInt('safora_deviation_threshold', 150, 20, 1000);
   });
   const [deviationInput, setDeviationInput] = useState<string>(() => {
-    return localStorage.getItem('safora_deviation_threshold') || '150';
+    return String(readBoundedInt('safora_deviation_threshold', 150, 20, 1000));
   });
   const [isSavingDeviation, setIsSavingDeviation] = useState(false);
   const [watchdogTimeout, setWatchdogTimeout] = useState<number>(() => {
-    return parseInt(localStorage.getItem('safora_watchdog_timeout') || '60', 10);
+    return readBoundedInt('safora_watchdog_timeout', 60, 15, 600);
   });
   const [audioRecordingDuration, setAudioRecordingDuration] = useState<number>(() => {
-    return parseInt(localStorage.getItem('safora_audio_duration') || '30', 10);
+    return readBoundedInt('safora_audio_duration', 30, 10, 300);
   });
 
   // Map & Radar Visual Preferences
@@ -68,7 +106,7 @@ export const SettingsPage: React.FC = () => {
     return localStorage.getItem('safora_map_layer') || 'default';
   });
   const [clusterDensityRadius, setClusterDensityRadius] = useState<number>(() => {
-    return parseInt(localStorage.getItem('safora_cluster_radius') || '330', 10);
+    return readBoundedInt('safora_cluster_radius', 330, 50, 2000);
   });
   const [showResolvedOnRadar, setShowResolvedOnRadar] = useState<boolean>(() => {
     return localStorage.getItem('safora_show_resolved_radar') === 'true';
@@ -80,31 +118,68 @@ export const SettingsPage: React.FC = () => {
   });
 
   const handleTestChime = () => {
+    let cleanedUp = false;
+    const finish = (ctx?: AudioContext | null) => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (chimeFallbackTimerRef.current) {
+        clearTimeout(chimeFallbackTimerRef.current);
+        chimeFallbackTimerRef.current = null;
+      }
+      if (ctx) {
+        ctx.close().catch(() => {});
+        if (chimeAudioCtxRef.current === ctx) {
+          chimeAudioCtxRef.current = null;
+        }
+      }
+      setPlayingChime(false);
+    };
+
     try {
       setPlayingChime(true);
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime); // A5 note
-      osc.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + 0.8);
-      gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.8);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.onended = () => {
-        try {
-          osc.disconnect();
-          gain.disconnect();
-        } catch {}
-        audioCtx.close().catch(() => {});
-        setPlayingChime(false);
+      const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtxClass) {
+        finish(null);
+        return;
+      }
+      const audioCtx = new AudioCtxClass();
+      chimeAudioCtxRef.current = audioCtx;
+
+      // Guarantee button never sticks on "Playing..." if audio is blocked or suspended
+      chimeFallbackTimerRef.current = setTimeout(() => {
+        finish(audioCtx);
+      }, 1500);
+
+      const startTone = () => {
+        if (cleanedUp) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(880, audioCtx.currentTime); // A5 note
+        osc.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + 0.8);
+        gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.8);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.onended = () => {
+          try {
+            osc.disconnect();
+            gain.disconnect();
+          } catch {}
+          finish(audioCtx);
+        };
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.8);
       };
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.8);
+
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().then(startTone).catch(() => finish(audioCtx));
+      } else {
+        startTone();
+      }
     } catch (err) {
       console.warn('Audio test failed:', err);
-      setPlayingChime(false);
+      finish(chimeAudioCtxRef.current);
     }
   };
 
@@ -428,7 +503,9 @@ export const SettingsPage: React.FC = () => {
                   <div>
                     <span className="text-white font-bold block">Route Deviation Geofence Sensitivity (Server)</span>
                     <span className="text-gray-400 text-[11px] block">
-                      Distance walker can stray from corridor before flagging breach (20–1000m, default 150m)
+                      {user?.role === 'admin'
+                        ? 'Distance walker can stray from corridor before flagging breach (20–1000m, default 150m)'
+                        : 'Read-only for moderators (Admin only). Distance before flagging corridor breach.'}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -437,15 +514,16 @@ export const SettingsPage: React.FC = () => {
                       min={20}
                       max={1000}
                       step={10}
+                      disabled={user?.role !== 'admin'}
                       value={deviationInput}
                       onChange={(e) => setDeviationInput(e.target.value)}
-                      className="w-24 bg-obsidian-800 border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none focus:border-indigo-500"
+                      className="w-24 bg-obsidian-800 border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none focus:border-indigo-500 disabled:opacity-50"
                       aria-label="Route deviation threshold in meters"
                     />
                     <span className="text-gray-400 text-[11px]">m</span>
                     <button
                       type="button"
-                      disabled={isSavingDeviation}
+                      disabled={isSavingDeviation || user?.role !== 'admin'}
                       onClick={() => handleDeviationChange(Number(deviationInput))}
                       className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-colors disabled:opacity-50"
                     >
@@ -458,7 +536,7 @@ export const SettingsPage: React.FC = () => {
                     <button
                       key={preset}
                       type="button"
-                      disabled={isSavingDeviation}
+                      disabled={isSavingDeviation || user?.role !== 'admin'}
                       onClick={() => {
                         setDeviationInput(String(preset));
                         handleDeviationChange(preset);

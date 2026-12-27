@@ -76,6 +76,7 @@ export const UsersPage: React.FC = () => {
   const [createLoading, setCreateLoading] = useState(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const usersReqSeqRef = useRef(0);
 
   const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ type, message: msg });
@@ -95,9 +96,16 @@ export const UsersPage: React.FC = () => {
     };
   }, []);
 
+  const debouncedSearchRef = useRef(debouncedSearch);
+  debouncedSearchRef.current = debouncedSearch;
+
   useEffect(() => {
     const handle = setTimeout(() => {
-      setDebouncedSearch(searchQuery.trim());
+      const trimmed = searchQuery.trim();
+      if (trimmed !== debouncedSearchRef.current) {
+        setDebouncedSearch(trimmed);
+        setCurrentPage(1);
+      }
     }, 300);
     return () => clearTimeout(handle);
   }, [searchQuery]);
@@ -134,6 +142,7 @@ export const UsersPage: React.FC = () => {
   };
 
   const loadData = useCallback(async () => {
+    const seq = ++usersReqSeqRef.current;
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -146,6 +155,8 @@ export const UsersPage: React.FC = () => {
         }),
         userService.getUserStats(),
       ]);
+
+      if (seq !== usersReqSeqRef.current) return;
 
       const failures: string[] = [];
       if (usersRes.status === 'fulfilled') {
@@ -161,6 +172,7 @@ export const UsersPage: React.FC = () => {
       if (statsRes.status === 'fulfilled') {
         setStats(statsRes.value);
       } else {
+        setStats(null);
         failures.push('user statistics');
       }
 
@@ -168,10 +180,13 @@ export const UsersPage: React.FC = () => {
         setLoadError(`Unable to load ${failures.join(' and ')} from the backend API.`);
       }
     } catch (err) {
+      if (seq !== usersReqSeqRef.current) return;
       console.error('Failed to load user management data:', err);
       setLoadError('Failed to retrieve user data');
     } finally {
-      setIsLoading(false);
+      if (seq === usersReqSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [debouncedSearch, roleFilter, currentPage, pageSize]);
 
@@ -358,7 +373,7 @@ export const UsersPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Total Registered Users"
-          value={stats?.total ?? users.length}
+          value={stats?.total ?? '—'}
           subtitle={roleFilter === 'all' ? 'Active filter (All users)' : 'Click to show all'}
           icon={<Users className="w-5 h-5 text-indigo-400" />}
           color="indigo"
@@ -369,7 +384,7 @@ export const UsersPage: React.FC = () => {
         />
         <StatCard
           title="Security Administrators"
-          value={stats?.admins ?? users.filter((u) => u.role === 'admin').length}
+          value={stats?.admins ?? '—'}
           subtitle={roleFilter === 'admin' ? 'Active filter (Admins)' : 'Click to filter admins'}
           icon={<ShieldAlert className="w-5 h-5 text-red-400" />}
           color="red"
@@ -380,7 +395,7 @@ export const UsersPage: React.FC = () => {
         />
         <StatCard
           title="Field Moderators"
-          value={stats?.moderators ?? users.filter((u) => u.role === 'moderator').length}
+          value={stats?.moderators ?? '—'}
           subtitle={roleFilter === 'moderator' ? 'Active filter (Moderators)' : 'Click to filter moderators'}
           icon={<ShieldCheck className="w-5 h-5 text-amber-400" />}
           color="amber"
@@ -391,7 +406,7 @@ export const UsersPage: React.FC = () => {
         />
         <StatCard
           title="Standard Users"
-          value={stats?.users ?? users.filter((u) => u.role === 'user' || !u.role).length}
+          value={stats?.users ?? '—'}
           subtitle={roleFilter === 'user' ? 'Active filter (Users)' : 'Click to filter standard users'}
           icon={<UserCheck className="w-5 h-5 text-emerald-400" />}
           color="emerald"
@@ -411,7 +426,6 @@ export const UsersPage: React.FC = () => {
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
-              setCurrentPage(1);
             }}
             placeholder={
               isAdmin

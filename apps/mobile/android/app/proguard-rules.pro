@@ -85,8 +85,8 @@
 -keep class com.mobile.SaforaTileService { *; }
 -keep class com.mobile.SaforaSosWidgetProvider { *; }
 -keep class com.mobile.SaforaWidgetActionReceiver { *; }
+# Only present in the apk flavor (not play flavor)
 -keep class com.mobile.VolumePanicAccessibilityService { *; }
--keep class com.mobile.SmsSentReceiver { *; }
 -keep class com.mobile.FlavorCapabilities { *; }
 -keep class com.mobile.NativeSosSender { *; }
 -keep class com.mobile.SecureTokenStore { *; }

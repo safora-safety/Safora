@@ -20,12 +20,24 @@ import {
 } from "../controllers/userController";
 import { authMiddleware, requireStaff, requireAdmin } from "../middleware/auth";
 import { validateBody } from "../middleware/validate";
-import { deleteAccountRateLimiter } from "../middleware/rateLimiter";
+import {
+  createRateLimiter,
+  deleteAccountRateLimiter,
+  userOrIpKeyGenerator,
+} from "../middleware/rateLimiter";
 import { avatarUploadMiddleware } from "../services/cloudinaryService";
 import {
   deleteAccountSchema,
   rejectDeletionRequestSchema,
+  safetyCodesSchema,
 } from "../validation/schemas";
+
+const safetyCodesRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many safety code updates. Please try again later.",
+});
 
 const router = Router();
 
@@ -34,7 +46,12 @@ router.use(authMiddleware as any);
 // User-level endpoints (any authenticated user)
 router.get("/me/visibility", getMyVisibility);
 router.get("/me/safety-codes", getMySafetyCodes);
-router.put("/me/safety-codes", updateMySafetyCodes);
+router.put(
+  "/me/safety-codes",
+  safetyCodesRateLimiter,
+  validateBody(safetyCodesSchema),
+  updateMySafetyCodes,
+);
 router.post("/me/safe-exit", deleteAccountRateLimiter, safeExit);
 router.post("/me/avatar", avatarUploadMiddleware.single("avatar"), uploadMyAvatar);
 router.delete("/me/avatar", deleteMyAvatar);

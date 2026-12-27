@@ -21,15 +21,32 @@ export function configureGoogleSignIn(): void {
 export class GoogleSignInService {
   /**
    * Prompts the native Google Sign-In sheet, returns the verified Google ID Token
+   * or null if the user cancelled the sign-in flow.
    */
-  static async promptGoogleSignIn(): Promise<string> {
+  static async promptGoogleSignIn(): Promise<string | null> {
     configureGoogleSignIn();
 
     await GoogleSignin.hasPlayServices({
       showPlayServicesUpdateDialog: true,
     });
 
-    const response = await GoogleSignin.signIn();
+    let response: any;
+    try {
+      response = await GoogleSignin.signIn();
+    } catch (err: any) {
+      if (
+        err?.code === statusCodes.SIGN_IN_CANCELLED ||
+        err?.code === 'SIGN_IN_CANCELLED' ||
+        err?.type === 'cancelled'
+      ) {
+        return null;
+      }
+      throw err;
+    }
+
+    if (response && response.type === 'cancelled') {
+      return null;
+    }
 
     let idToken: string | null | undefined;
 

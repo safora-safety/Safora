@@ -429,4 +429,33 @@ describe("V2 Phase 1", () => {
       expect(markSpy).toHaveBeenCalledWith("complained@example.com");
     });
   });
+
+  describe("MailService bounced secret redaction", () => {
+    it("redacts vars for bounced staff-welcome and guardian-invite emails", async () => {
+      const querySpy = jest.spyOn(db, "query") as jest.MockedFunction<any>;
+      querySpy
+        .mockResolvedValueOnce({ rows: [{ email_bounced_at: new Date() }] })
+        .mockResolvedValueOnce({ rows: [{ id: 101 }] })
+        .mockResolvedValueOnce({ rows: [{ email_bounced_at: new Date() }] })
+        .mockResolvedValueOnce({ rows: [{ id: 102 }] });
+
+      const staffRes = await MailService.enqueue(
+        "staff-welcome",
+        "bounced@example.com",
+        { name: "Mod", password: "PlaintextTempPassword!" },
+        2,
+      );
+      expect(staffRes.status).toBe("skipped");
+      expect(querySpy.mock.calls[1]?.[1]?.[2]).toBe("{}");
+
+      const inviteRes = await MailService.enqueue(
+        "guardian-invite",
+        "bounced@example.com",
+        { name: "Guardian", inviteToken: "super-secret-token" },
+        2,
+      );
+      expect(inviteRes.status).toBe("skipped");
+      expect(querySpy.mock.calls[3]?.[1]?.[2]).toBe("{}");
+    });
+  });
 });

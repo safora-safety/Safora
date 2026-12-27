@@ -111,6 +111,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const routeSeqRef = useRef(0);
   const suppressNextSearchRef = useRef(false);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusSearchAbortRef = useRef<AbortController | null>(null);
+  const isScrollingDropdownRef = useRef(false);
+  const hazardVoteInFlightRef = useRef<Set<string>>(new Set());
+  const [votingHazardId, setVotingHazardId] = useState<string | null>(null);
   const [coords, setCoords] = useState<LocationCoordinates>(CAMPUS_COORDINATES);
   const [userLivePos, setUserLivePos] =
     useState<LocationCoordinates>(CAMPUS_COORDINATES);
@@ -180,6 +184,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       if (blurTimerRef.current) {
         clearTimeout(blurTimerRef.current);
         blurTimerRef.current = null;
+      }
+      if (focusSearchAbortRef.current) {
+        focusSearchAbortRef.current.abort();
+        focusSearchAbortRef.current = null;
       }
     };
   }, []);
@@ -508,6 +516,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     },
     modeOverride?: RouteMode,
   ) => {
+    const prevMode = travelMode;
     const activeMode = modeOverride ?? travelMode;
     const mySeq = ++routeSeqRef.current;
     setIsCalculatingRoute(true);
@@ -522,6 +531,9 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       };
       const result = await fetchMultiModalRoute(start, end, activeMode);
       if (mySeq !== routeSeqRef.current) return;
+      if (modeOverride) {
+        setTravelMode(activeMode);
+      }
       setActiveRoute({
         destinationName: destination.name,
         destinationCoord: end,
@@ -542,6 +554,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     } catch (err) {
       console.warn('[MapScreen] Failed to calculate multi-modal route:', err);
       if (mySeq === routeSeqRef.current) {
+        setTravelMode(prevMode);
         Alert.alert(
           'Route Unavailable',
           'Could not calculate a route right now. Please check your internet connection.',
@@ -683,6 +696,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       setShowGuestGuardModal(true);
       return;
     }
+    const key = String(reportId);
+    if (hazardVoteInFlightRef.current.has(key)) return;
+    hazardVoteInFlightRef.current.add(key);
+    setVotingHazardId(key);
     try {
       const res = await ReportService.confirm(reportId);
       setHazards(prev =>
@@ -712,6 +729,9 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           ? err.message
           : 'Could not verify this hazard right now. Please check your internet connection and try again.';
       Alert.alert('Verification Failed', msg);
+    } finally {
+      hazardVoteInFlightRef.current.delete(key);
+      setVotingHazardId(prev => (prev === key ? null : prev));
     }
   };
 
@@ -720,6 +740,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       setShowGuestGuardModal(true);
       return;
     }
+    const key = String(reportId);
+    if (hazardVoteInFlightRef.current.has(key)) return;
+    hazardVoteInFlightRef.current.add(key);
+    setVotingHazardId(key);
     try {
       const res = await ReportService.confirm(reportId, 'cleared');
       if (res.autoResolved) {
@@ -762,6 +786,9 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           ? err.message
           : 'Could not submit cleared vote right now. Please check your internet connection and try again.';
       Alert.alert('Action Failed', msg);
+    } finally {
+      hazardVoteInFlightRef.current.delete(key);
+      setVotingHazardId(prev => (prev === key ? null : prev));
     }
   };
 
@@ -785,6 +812,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         return 'navigation';
       case 'harassment':
         return 'shield-off';
+      case 'damaged_bridge':
+        return 'alert-octagon';
       case 'landslide':
         return 'alert-octagon';
       case 'wildlife':
@@ -862,6 +891,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     h.category === 'waterlogging' ||
                     h.category === 'traffic' ||
                     h.category === 'harassment' ||
+                    h.category === 'damaged_bridge' ||
                     h.category === 'landslide' ||
                     h.category === 'wildlife' ||
                     h.category === 'poor_coverage' ||
@@ -895,6 +925,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         h.category === 'waterlogging' ||
         h.category === 'traffic' ||
         h.category === 'harassment' ||
+        h.category === 'damaged_bridge' ||
         h.category === 'landslide' ||
         h.category === 'wildlife' ||
         h.category === 'poor_coverage' ||
@@ -1012,34 +1043,54 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 .catch(() => {});
               // Re-query immediately when refocusing an existing search term so suggestions never stay blank
               if (searchQuery.trim().length >= 2 && searchResults.length === 0) {
+                if (focusSearchAbortRef.current) {
+                  focusSearchAbortRef.current.abort();
+                }
+                const controller = new AbortController();
+                focusSearchAbortRef.current = controller;
                 const mySeq = ++searchSeqRef.current;
                 setIsSearching(true);
-                searchPlaces(searchQuery.trim(), {
-                  latitude: userLivePos.latitude,
-                  longitude: userLivePos.longitude,
-                })
+                searchPlaces(
+                  searchQuery.trim(),
+                  {
+                    latitude: userLivePos.latitude,
+                    longitude: userLivePos.longitude,
+                  },
+                  controller.signal,
+                )
                   .then(results => {
-                    if (mySeq === searchSeqRef.current) {
+                    if (
+                      mySeq === searchSeqRef.current &&
+                      !controller.signal.aborted
+                    ) {
                       setSearchResults(results);
                     }
                   })
                   .catch(() => {})
                   .finally(() => {
-                    if (mySeq === searchSeqRef.current) {
+                    if (focusSearchAbortRef.current === controller) {
+                      focusSearchAbortRef.current = null;
+                    }
+                    if (
+                      mySeq === searchSeqRef.current &&
+                      !controller.signal.aborted
+                    ) {
                       setIsSearching(false);
                     }
                   });
               }
             }}
             onBlur={() => {
-              // Slight delay so taps on dropdown rows register before closing
+              // Slight delay so taps and scroll gestures on dropdown rows keep it open
               if (blurTimerRef.current) {
                 clearTimeout(blurTimerRef.current);
               }
               blurTimerRef.current = setTimeout(() => {
-                setIsSearchFocused(false);
+                if (!isScrollingDropdownRef.current) {
+                  setIsSearchFocused(false);
+                }
                 blurTimerRef.current = null;
-              }, 180);
+              }, 220);
             }}
             onClear={() => {
               searchSeqRef.current++;
@@ -1114,6 +1165,28 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
                   style={{ maxHeight: 210 }}
+                  onTouchStart={() => {
+                    isScrollingDropdownRef.current = true;
+                    if (blurTimerRef.current) {
+                      clearTimeout(blurTimerRef.current);
+                      blurTimerRef.current = null;
+                    }
+                  }}
+                  onScrollBeginDrag={() => {
+                    isScrollingDropdownRef.current = true;
+                  }}
+                  onScrollEndDrag={() => {
+                    isScrollingDropdownRef.current = false;
+                  }}
+                  onMomentumScrollEnd={() => {
+                    isScrollingDropdownRef.current = false;
+                  }}
+                  onTouchEnd={() => {
+                    isScrollingDropdownRef.current = false;
+                  }}
+                  onTouchCancel={() => {
+                    isScrollingDropdownRef.current = false;
+                  }}
                 >
                   {recentSearches.map(item => (
                     <TouchableOpacity
@@ -1176,6 +1249,28 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={true}
                 style={{ maxHeight: 220 }}
+                onTouchStart={() => {
+                  isScrollingDropdownRef.current = true;
+                  if (blurTimerRef.current) {
+                    clearTimeout(blurTimerRef.current);
+                    blurTimerRef.current = null;
+                  }
+                }}
+                onScrollBeginDrag={() => {
+                  isScrollingDropdownRef.current = true;
+                }}
+                onScrollEndDrag={() => {
+                  isScrollingDropdownRef.current = false;
+                }}
+                onMomentumScrollEnd={() => {
+                  isScrollingDropdownRef.current = false;
+                }}
+                onTouchEnd={() => {
+                  isScrollingDropdownRef.current = false;
+                }}
+                onTouchCancel={() => {
+                  isScrollingDropdownRef.current = false;
+                }}
               >
                 {searchResults.map(item => (
                   <TouchableOpacity
@@ -1611,8 +1706,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                   justifyContent: 'center',
                   alignItems: 'center',
                   gap: 5,
+                  opacity: votingHazardId === String(selectedHazard.id) ? 0.6 : 1,
                 },
               ]}
+              disabled={votingHazardId === String(selectedHazard.id)}
               onPress={() => handleConfirmHazard(selectedHazard.id)}
             >
               <Feather name="alert-triangle" size={12} color="#FFFFFF" />
@@ -1628,8 +1725,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                   justifyContent: 'center',
                   alignItems: 'center',
                   gap: 5,
+                  opacity: votingHazardId === String(selectedHazard.id) ? 0.6 : 1,
                 },
               ]}
+              disabled={votingHazardId === String(selectedHazard.id)}
               onPress={() => handleResolveHazard(selectedHazard.id)}
             >
               <Feather name="check-circle" size={12} color="#10B981" />
@@ -1709,7 +1808,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 styles.closeRouteBtn,
                 { flexDirection: 'row', alignItems: 'center', gap: 4 },
               ]}
-              onPress={() => setActiveRoute(null)}
+              onPress={() => {
+                routeSeqRef.current++;
+                setIsCalculatingRoute(false);
+                setActiveRoute(null);
+              }}
             >
               <Feather name="x" size={12} color={colors.textSecondary} />
               <Text style={styles.closeRouteBtnText}>Clear</Text>
@@ -1725,7 +1828,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 travelMode === 'car' && styles.modeTabActiveCar,
               ]}
               onPress={() => {
-                setTravelMode('car');
                 if (activeRoute) {
                   plotRouteTo(
                     {
@@ -1769,7 +1871,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 travelMode === 'bike' && styles.modeTabActiveBike,
               ]}
               onPress={() => {
-                setTravelMode('bike');
                 if (activeRoute) {
                   plotRouteTo(
                     {
@@ -1816,7 +1917,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 },
               ]}
               onPress={() => {
-                setTravelMode('scooter');
                 if (activeRoute) {
                   plotRouteTo(
                     {
@@ -1863,7 +1963,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 travelMode === 'walk' && styles.modeTabActiveWalk,
               ]}
               onPress={() => {
-                setTravelMode('walk');
                 if (activeRoute) {
                   plotRouteTo(
                     {

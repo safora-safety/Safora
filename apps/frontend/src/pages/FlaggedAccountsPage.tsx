@@ -37,6 +37,7 @@ export const FlaggedAccountsPage: React.FC = () => {
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flagsReqSeqRef = useRef(0);
 
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message });
@@ -57,22 +58,27 @@ export const FlaggedAccountsPage: React.FC = () => {
   }, []);
 
   const loadFlags = useCallback(async () => {
+    const seq = ++flagsReqSeqRef.current;
     setIsLoading(true);
     setLoadError(null);
     try {
       const res = await abuseFlagService.getAbuseFlags(
         statusFilter === 'all' ? undefined : statusFilter
       );
+      if (seq !== flagsReqSeqRef.current) return;
       setFlags(res.flags);
       setCounts(res.counts);
     } catch (err: any) {
+      if (seq !== flagsReqSeqRef.current) return;
       setFlags([]);
       setLoadError(
         err?.response?.data?.message ||
           'Unable to load flagged accounts queue from the backend API.'
       );
     } finally {
-      setIsLoading(false);
+      if (seq === flagsReqSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [statusFilter]);
 

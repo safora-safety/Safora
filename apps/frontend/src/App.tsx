@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
+import { TOKEN_KEY, REFRESH_TOKEN_KEY, USER_KEY } from './services/api';
 import { AlertTriangle } from 'lucide-react';
 import { Navbar } from './components/common/Navbar';
 import { Sidebar } from './components/common/Sidebar';
@@ -83,12 +84,14 @@ export class ErrorBoundary extends React.Component<
             </pre>
             <button
               onClick={() => {
-                localStorage.clear();
+                localStorage.removeItem(TOKEN_KEY);
+                localStorage.removeItem(REFRESH_TOKEN_KEY);
+                localStorage.removeItem(USER_KEY);
                 window.location.href = '/login';
               }}
               className="px-4 py-2 bg-red-600 hover:bg-red-500 rounded-xl text-xs font-semibold text-white transition-colors"
             >
-              Clear Storage &amp; Return to Login
+              Clear Session &amp; Return to Login
             </button>
           </div>
         </div>
@@ -110,6 +113,7 @@ const AdminLayout: React.FC = () => {
       const isInput =
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
         target?.isContentEditable;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -189,23 +193,37 @@ const AdminOnlyRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 
 // Route controller that enforces authentication
 const AppRoutes: React.FC = () => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
+  const isStaff = user?.role === 'admin' || user?.role === 'moderator';
 
   return (
     <Routes>
       {/* Public Login Screen */}
-      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/login"
+        element={
+          isAuthenticated && isStaff ? (
+            <Navigate to="/" replace />
+          ) : (
+            <LoginPage />
+          )
+        }
+      />
 
       {/* Authenticated Command Center Routes */}
       <Route
         path="/"
         element={
-          isAuthenticated ? (
+          !isAuthenticated ? (
+            <Navigate to="/login" replace />
+          ) : isLoading && !user ? (
+            <div className="min-h-screen bg-obsidian-950 flex items-center justify-center text-indigo-400 font-mono text-xs">
+              Verifying Operator Clearance...
+            </div>
+          ) : (
             <SocketProvider>
               <AdminLayout />
             </SocketProvider>
-          ) : (
-            <Navigate to="/login" replace />
           )
         }
       >

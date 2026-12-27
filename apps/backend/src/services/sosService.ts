@@ -13,6 +13,7 @@ import { SosAlertModel } from "../models/SosAlert";
 import { TrustedContactModel } from "../models/TrustedContact";
 import { NotificationModel } from "../models/Notification";
 import { GuardianInviteService } from "./guardianInviteService";
+import { ChatService } from "./chatService";
 import { MailService } from "../mail/mailService";
 import {
   broadcastSosAudio,
@@ -402,7 +403,11 @@ export class SosService {
       isTest: Boolean(r.is_test),
       source: r.source || "user",
       escalationReason: r.escalation_reason || null,
+      assignedResponderName: r.assigned_responder_name || null,
+      assignedResponderPhone: r.assigned_responder_phone || null,
+      isFalseAlarm: Boolean(r.is_false_alarm),
       createdAt: r.created_at,
+      resolvedAt: r.resolved_at || null,
     }));
   }
 
@@ -436,7 +441,11 @@ export class SosService {
         isTest: Boolean(r.is_test),
         source: r.source || "user",
         escalationReason: r.escalation_reason || null,
+        assignedResponderName: r.assigned_responder_name || null,
+        assignedResponderPhone: r.assigned_responder_phone || null,
+        isFalseAlarm: Boolean(r.is_false_alarm),
         createdAt: r.created_at,
+        resolvedAt: r.resolved_at || null,
       })),
       totalCount,
     };
@@ -452,6 +461,20 @@ export class SosService {
       throw new AppError(
         `Invalid status. Must be one of: ${allowed.join(", ")}`,
         400,
+      );
+    }
+    const existing = await SosRepository.findById(alertId);
+    if (!existing) {
+      throw new AppError("SOS alert not found", 404);
+    }
+    if (
+      existing.is_test === true &&
+      actorUserId != null &&
+      String(existing.user_id) !== String(actorUserId)
+    ) {
+      throw new AppError(
+        "Forbidden: Staff cannot modify a user's isolated drill alert",
+        403,
       );
     }
     const row = await SosRepository.updateAlertStatus(alertId, status);
@@ -566,6 +589,19 @@ export class SosService {
     );
     if (!updated) {
       throw new AppError("Guardian request not found", 404);
+    }
+
+    // Non-blocking: auto-link accepted guardian & ward as mutual 1:1 chat contacts
+    if (action === "accept") {
+      ChatService.ensureMutualContactForGuardian(
+        updated.user_id,
+        guardianUserId,
+      ).catch((err) => {
+        console.warn(
+          "[SosService] Failed to sync mutual chat contact:",
+          err instanceof Error ? err.message : String(err),
+        );
+      });
     }
 
     // Non-blocking email notice to walker when guardian accepts or declines

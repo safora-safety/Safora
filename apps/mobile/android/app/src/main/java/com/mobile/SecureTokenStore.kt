@@ -24,6 +24,7 @@ object SecureTokenStore {
     private const val KEY_ALIAS = "safora_native_sos_master_key"
     private const val PREFS_NAME = "safora_native_sos_secure_prefs"
     private const val KEY_TOKEN = "enc_auth_token"
+    private const val KEY_REFRESH_TOKEN = "enc_refresh_token"
     private const val KEY_API_URL = "api_base_url"
     private const val KEY_USER_NAME = "enc_user_name"
     private const val KEY_CONTACTS_JSON = "enc_contacts_json"
@@ -94,6 +95,7 @@ object SecureTokenStore {
             Log.w(TAG, "Keystore encrypt failed, regenerating key once: ${e.message}")
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .remove(KEY_TOKEN)
+                .remove(KEY_REFRESH_TOKEN)
                 .remove(KEY_USER_NAME)
                 .remove(KEY_CONTACTS_JSON)
                 .commit()
@@ -196,6 +198,47 @@ object SecureTokenStore {
                 .edit()
                 .remove(KEY_TOKEN)
                 .commit()
+        }
+    }
+
+    @Synchronized
+    fun saveRefreshToken(context: Context, refreshToken: String): Boolean {
+        return try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            if (refreshToken.isBlank()) {
+                prefs.remove(KEY_REFRESH_TOKEN)
+            } else {
+                prefs.putString(KEY_REFRESH_TOKEN, encryptLocked(refreshToken.trim(), context))
+            }
+            prefs.commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed saving native SOS refresh token: ${e.message}")
+            false
+        }
+    }
+
+    @Synchronized
+    fun getRefreshToken(context: Context): String {
+        return try {
+            val enc = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_REFRESH_TOKEN, null) ?: return ""
+            decryptLocked(enc, context, KEY_REFRESH_TOKEN)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed decrypting native SOS refresh token: ${e.message}")
+            ""
+        }
+    }
+
+    @Synchronized
+    fun clearRefreshToken(context: Context): Boolean {
+        return try {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_REFRESH_TOKEN)
+                .commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed clearing native SOS refresh token: ${e.message}")
+            false
         }
     }
 

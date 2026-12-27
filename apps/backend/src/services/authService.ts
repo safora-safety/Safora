@@ -93,10 +93,13 @@ export class AuthService {
         email_verified: googlePayload.email_verified,
       };
     } catch (err: unknown) {
-      // Fallback: tokeninfo endpoint check
+      // Fallback: tokeninfo endpoint check with 5s timeout
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
       try {
         const response = await fetch(
           `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken.trim())}`,
+          { signal: controller.signal },
         );
         if (!response.ok) {
           throw new Error("Tokeninfo returned non-200");
@@ -129,6 +132,8 @@ export class AuthService {
               ? err.message
               : String(err);
         throw new AppError(`Google authentication failed: ${msg}`, 401);
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
 
@@ -367,6 +372,7 @@ export class AuthService {
       email: user.email,
       role: user.role || "user",
       tokenVersion: Number(row.token_version ?? 0),
+      passwordChangedAt: row.password_changed_at,
     });
 
     return { token, refreshToken: result.refreshToken, user };

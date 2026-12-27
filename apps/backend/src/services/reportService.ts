@@ -190,11 +190,18 @@ export class ReportService {
     status?: string,
     offset = 0,
     category?: string,
+    includeDuplicates = false,
   ): Promise<{ reports: HazardReport[]; totalCount: number }> {
     const boundedLimit = Math.min(1000, Math.max(1, limit));
     const [rows, totalCount] = await Promise.all([
-      ReportRepository.findAll(boundedLimit, status, offset, category),
-      ReportRepository.countAll(status, category),
+      ReportRepository.findAll(
+        boundedLimit,
+        status,
+        offset,
+        category,
+        includeDuplicates,
+      ),
+      ReportRepository.countAll(status, category, includeDuplicates),
     ]);
     const reports = rows.map((r) => ReportModel.fromRow(r));
     return { reports, totalCount };

@@ -19,6 +19,7 @@ import { ResetPasswordScreen } from '../screens/ResetPasswordScreen';
 import { MainTabNavigator } from './MainTabNavigator';
 import { LanguageProvider } from '../i18n/LanguageContext';
 import { colors } from '../theme/colors';
+import { userNeedsTerms } from '../utils/authHelpers';
 
 export type RootStackParamList = {
   AccountSelect: undefined;
@@ -64,19 +65,8 @@ export const RootNavigator: React.FC = () => {
     hydrateAuth();
   }, [hydrateAuth]);
 
-  const hasAcceptedTerms = Boolean(
-    user?.terms_accepted_at || (user as any)?.termsAcceptedAt,
-  );
-  const hasConfirmed18Plus = Boolean(
-    user?.ageConfirmed18Plus ||
-      user?.age_confirmed_18_plus ||
-      user?.age_notice_ack ||
-      (user as any)?.ageNoticeAck,
-  );
-
-  // Show Terms until user explicitly confirms 18+ / age notice and accepts terms
-  const needsTerms =
-    isAuthenticated && !isGuest && user && (!hasAcceptedTerms || !hasConfirmed18Plus);
+  // Show Terms until user explicitly confirms 18+ and accepts terms
+  const needsTerms = isAuthenticated && !isGuest && userNeedsTerms(user);
 
   const prevAuthRef = useRef(isAuthenticated);
   const prevNeedsTermsRef = useRef(needsTerms);

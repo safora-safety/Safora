@@ -15,26 +15,26 @@ Version 2.0.0 (Phases 0–8) is **complete**. All core product, security, tracki
 | # | Module | State | Key Implementation |
 |--:|---|:---:|---|
 | 0 | Trust fixes & migration runner | ✅ Complete | Custom `scripts/migrate.ts`, `report_confirmations` (`present`/`cleared`), `abuse_flags`, strict DTO redaction, OpenAPI docs |
-| 1 | Accounts, e-mail & session hardening | ✅ Complete | Brevo SMTP/API mailer + bounce webhook (`/api/webhooks/brevo`), OTP codes, 15m JWT + 30d rotating refresh tokens in Keychain, `DELETE /api/auth/account` |
+| 1 | Accounts, e-mail & session hardening | ✅ Complete | Brevo SMTP/API mailer (real Safora PNG logo in all 16 templates, `staff-welcome` with redacted vars, `role-updated` email) + bounce webhook (`/api/webhooks/brevo`), OTP codes, 15m JWT + 30d rotating refresh tokens in Keychain, profile avatar upload/delete (`safora/avatars`) + 7-day admin-approved deletion requests (`010_deletion_requests_and_profile_photo.sql`) |
 | 2 | Guardian handshake & escalation ladder | ✅ Complete | `pending → accepted → revoked` guardian invites, 3-tier `sos_escalation_state`, `alert_deliveries`, `/api/sos/:id/ack`, `/api/sos/:id/sms-status` |
-| 3 | Full watchdog, check-ins & triggers | ✅ Complete | Deviation/lost-contact/overdue/check-in rules, `/api/checkins`, `/api/scheduled-walks`, `walk_with_me`, battery warnings, no-unlock triggers (`apk` flavor) |
-| 4 | Map, search v2, routing & voice | ✅ Complete | OpenFreeMap vector basemap, proxied `/api/geo/search` + curated Dehradun places, `/api/route` adapter (`Stadia → ORS → OSRM`), safest route, TTS/haptic guidance |
-| 5 | Chat (`CHT-1..4`) | ✅ Complete | Walk/SOS threads, accepted-contact DMs, voice notes & images, client-side duress codeword |
-| 6 | Medical card, consent & i18n | ✅ Complete | AES-256-GCM `medical_cards` (`/api/medical-card`), `staff_audit_log`, 18+ & unbundled consents, EN/HI locales, vibration patterns |
-| 7 | Admin & moderator ops | ✅ Complete | `'user' | 'moderator' | 'admin'` split, abuse-flag queue, SOS timeline/assign/notes/callback/false-alarm, non-certified evidence packet (JSON/PDF), analytics CSV |
-| 8 | Environmental hazards & release polish | ✅ Complete | `/api/weather` (Open-Meteo), `/api/internal/quake-check` (USGS), BIS seismic-zone weighting, `/api/safe-places/nearby`, `/api/place-audits`, `/api/app/version`, `apk`/`play` flavors, R8/ProGuard enabled |
+| 3 | Full watchdog, check-ins & triggers | ✅ Complete | Deviation/lost-contact/overdue/check-in rules, `/api/checkins`, `/api/scheduled-walks`, `walk_with_me`, simplified `SafeWalkScreen` (SOS / Hold to Complete / Cancel), battery warnings, no-unlock triggers (`VolumePanicAccessibilityService` in `apk` flavor; `SEND_SMS` / `SmsSentReceiver` intentionally removed) |
+| 4 | Map, search v2, routing & voice | ✅ Complete | Key-free Esri `World_Street_Map` (dark CSS inversion for Dark Canvas, full color for Street Map) across web & mobile, proxied `/api/geo/search` + curated Dehradun places, `/api/route` adapter (`Stadia → ORS → OSRM`), safest route, TTS/haptic guidance |
+| 5 | Chat (`CHT-1..4`) | ✅ Complete | 5th bottom tab `Chat`, walk/SOS threads, accepted-contact DMs, voice notes & images, client-side duress codeword with encrypted server backup (`011_encrypted_safety_codes.sql`) |
+| 6 | Medical card, consent & i18n | ✅ Complete | AES-256-GCM `medical_cards` (`/api/medical-card`), encrypted safety codes backup (`011_encrypted_safety_codes.sql`, `GET/PUT /api/users/me/safety-codes`, Keychain sync + eye reveal toggle in Settings), `staff_audit_log`, 18+ & unbundled consents, custom `LanguageContext.tsx` + `translations.ts` (EN/HI), vibration patterns |
+| 7 | Admin & moderator ops | ✅ Complete | `'user' | 'moderator' | 'admin'` split, moderator PII masking, `GET /api/abuse-flags/mine`, admin-only `POST /api/users`, abuse-flag queue, SOS timeline/assign/notes/callback/false-alarm (live evidence audio auto-play disabled + `AudioPlayer` fixes), non-certified evidence packet (JSON/PDF), analytics CSV |
+| 8 | Environmental hazards & release polish | ✅ Complete | `/api/weather` (Open-Meteo + animated `WeatherGreetingCard` fallback on Home), `/api/internal/quake-check` (USGS), `/api/internal/sachet-check` (NDMA Sachet RSS poller), BIS seismic-zone weighting, `/api/safe-places/nearby`, `/api/place-audits`, `/api/app/version`, `apk`/`play` flavors, R8/ProGuard enabled |
 
 ## 3. Quality Figures
 
 | Measure | Value |
 |---|---|
-| Automated tests | 30+ suites, 251+ tests passing (prior to the final completion sprint) |
+| Automated tests | 35 suites, 300 tests passing (backend 21/220, frontend 3/15, mobile 11/65) |
 | Historical field baseline | 143 V1 field cases in 18 areas |
-| API surface | ~132+ REST endpoints documented in `apps/backend/src/docs/openapi.yaml` |
-| Database schema | 32 PostgreSQL + PostGIS tables (after `009_v2_completion.sql`) |
+| API surface | 131 paths / 146 operations documented in `apps/backend/src/docs/openapi.yaml` |
+| Database schema | 32 app/migration tables (35 total in Neon incl. 3 PostGIS built-ins) across 11 SQL migrations (`001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`) |
 | Hazard categories | 11 categories (including `damaged_bridge`) |
 | Android SDK & version | `compileSdk 37` / `targetSdk 36`, version `2.0.0`, flavors `apk` & `play` |
-| CI & supply chain | GitHub Actions (shared-types, backend without `--passWithNoTests`, frontend, mobile, gitleaks, informational `npm audit`), Dependabot |
+| CI & supply chain | GitHub Actions (shared-types, backend without `--passWithNoTests`, frontend, mobile, gitleaks, informational `npm audit`; Dependabot removed) |
 
 ## 4. Deferred / External Items
 

@@ -4,6 +4,7 @@ import {
   clearAuthTokens,
   getAccessToken,
   getRefreshToken,
+  reconcileTokensWithNative,
   setAuthTokens,
 } from './tokenService';
 
@@ -27,12 +28,13 @@ let onUnauthorizedCallback: (() => void) | null = null;
 let onTokenRefreshedCallback:
   | ((accessToken: string, refreshToken?: string) => void)
   | null = null;
-let isHandling401 = false;
+let handling401Generation: number | null = null;
 let refreshPromise: Promise<RefreshResult> | null = null;
 let authSessionGeneration = 0;
 
 export function bumpAuthSessionGeneration(): number {
   authSessionGeneration += 1;
+  handling401Generation = null;
   return authSessionGeneration;
 }
 
@@ -46,7 +48,9 @@ export function setTokenRefreshedHandler(
   onTokenRefreshedCallback = fn;
 }
 
-export async function refreshAccessTokenSingleFlight(): Promise<RefreshResult> {
+export async function refreshAccessTokenSingleFlight(
+  failedToken?: string | null,
+): Promise<RefreshResult> {
   if (refreshPromise) return refreshPromise;
 
   const isGuest =
@@ -54,9 +58,13 @@ export async function refreshAccessTokenSingleFlight(): Promise<RefreshResult> {
     'true';
   if (isGuest) return { status: 'invalid' };
 
+  // Adopt any newer tokens rotated by Android background SOS before attempting JS refresh
+  await reconcileTokensWithNative().catch(() => null);
   const refreshToken = await getRefreshToken();
   if (!refreshToken) return { status: 'invalid' };
 
+  const staleToken =
+    failedToken ?? (await getAccessToken().catch(() => null));
   const startGeneration = authSessionGeneration;
 
   refreshPromise = axios
@@ -87,7 +95,7 @@ export async function refreshAccessTokenSingleFlight(): Promise<RefreshResult> {
       onTokenRefreshedCallback?.(nextToken, nextRefresh);
       return { status: 'ok', token: nextToken, refreshToken: nextRefresh };
     })
-    .catch((err: any): RefreshResult => {
+    .catch(async (err: any): Promise<RefreshResult> => {
       if (startGeneration !== authSessionGeneration) {
         return { status: 'transient' };
       }
@@ -95,6 +103,17 @@ export async function refreshAccessTokenSingleFlight(): Promise<RefreshResult> {
       if (status === 401 || status === 403) {
         const code = err?.response?.data?.code;
         if (code === 'TOKEN_ALREADY_ROTATED') {
+          await reconcileTokensWithNative().catch(() => null);
+          const latestToken = await getAccessToken().catch(() => null);
+          if (
+            startGeneration === authSessionGeneration &&
+            latestToken &&
+            latestToken !== 'guest-session-token' &&
+            Boolean(staleToken) &&
+            latestToken !== staleToken
+          ) {
+            return { status: 'ok', token: latestToken };
+          }
           return { status: 'transient' };
         }
         return { status: 'invalid' };
@@ -138,10 +157,10 @@ const EXCLUDED_AUTH_PATHS = [
   '/auth/logout',
   '/auth/forgot-password',
   '/auth/reset-password',
+  '/auth/otp',
+  '/auth/verify-otp',
   '/auth/change-password',
   '/auth/account',
-  '/users/fcm-token',
-  '/users/me',
 ];
 
 function isExcludedAuthPath(url?: string): boolean {
@@ -181,7 +200,12 @@ apiClient.interceptors.response.use(
       if (!skipAuthLogout && !isExcludedAuthPath(url)) {
         if (!originalRequest._retry) {
           originalRequest._retry = true;
-          const result = await refreshAccessTokenSingleFlight();
+          const failedAuth = hdrs.get('Authorization');
+          const failedToken =
+            typeof failedAuth === 'string' && failedAuth.startsWith('Bearer ')
+              ? failedAuth.slice(7)
+              : null;
+          const result = await refreshAccessTokenSingleFlight(failedToken);
           if (result.status === 'ok') {
             const retryHeaders = AxiosHeaders.from(originalRequest.headers as any);
             retryHeaders.set('Authorization', `Bearer ${result.token}`);
@@ -193,8 +217,9 @@ apiClient.interceptors.response.use(
           }
         }
 
-        if (!isHandling401) {
-          isHandling401 = true;
+        const currentGen = authSessionGeneration;
+        if (handling401Generation !== currentGen) {
+          handling401Generation = currentGen;
           try {
             await clearAuthTokens();
           } catch {
@@ -206,7 +231,9 @@ apiClient.interceptors.response.use(
           }
 
           setTimeout(() => {
-            isHandling401 = false;
+            if (handling401Generation === currentGen) {
+              handling401Generation = null;
+            }
           }, 3000);
         }
       }

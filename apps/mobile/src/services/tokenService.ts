@@ -1,5 +1,6 @@
 import * as Keychain from 'react-native-keychain';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NativeModules, Platform } from 'react-native';
 
 const ACCESS_TOKEN_SERVICE = 'safora_access_token';
 const REFRESH_TOKEN_SERVICE = 'safora_refresh_token';
@@ -66,6 +67,118 @@ export function getJwtExpiryMs(token: string | null | undefined): number | null 
     return null;
   }
   return null;
+}
+
+export function getJwtIssuedAtMs(token: string | null | undefined): number | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const decoded = base64UrlDecode(parts[1]);
+  if (!decoded) return null;
+  try {
+    const payload = JSON.parse(decoded) as { iat?: unknown };
+    if (typeof payload.iat === 'number' && Number.isFinite(payload.iat)) {
+      return payload.iat * 1000;
+    }
+  } catch {
+    const match = decoded.match(/"iat"\s*:\s*(\d+)/);
+    if (match) {
+      const iat = Number(match[1]);
+      if (Number.isFinite(iat)) return iat * 1000;
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Reconciles JS Keychain tokens with Android Keystore tokens.
+ * Prevents refresh-token reuse revocation after a background native SOS
+ * (widget / tile / volume / guard) rotated the token while JS was closed.
+ */
+export async function reconcileTokensWithNative(): Promise<{
+  adopted: boolean;
+  token: string | null;
+  refreshToken: string | null;
+}> {
+  if (Platform.OS !== 'android') {
+    return { adopted: false, token: null, refreshToken: null };
+  }
+  const mod = (NativeModules as any)?.SaforaTriggers;
+  if (typeof mod?.getNativeTokens !== 'function') {
+    return { adopted: false, token: null, refreshToken: null };
+  }
+  try {
+    const isGuest = (await AsyncStorage.getItem('@safora_is_guest')) === 'true';
+    if (isGuest) {
+      return { adopted: false, token: null, refreshToken: null };
+    }
+    const native = await mod.getNativeTokens();
+    const nativeToken =
+      typeof native?.token === 'string' ? native.token.trim() : '';
+    const nativeRefresh =
+      typeof native?.refreshToken === 'string'
+        ? native.refreshToken.trim()
+        : '';
+
+    const [jsToken, jsRefresh] = await Promise.all([
+      getAccessToken(),
+      getRefreshToken(),
+    ]);
+
+    if (!nativeRefresh && !nativeToken) {
+      return { adopted: false, token: jsToken, refreshToken: jsRefresh };
+    }
+    if (
+      nativeToken === jsToken &&
+      nativeRefresh === (jsRefresh || '')
+    ) {
+      return { adopted: false, token: jsToken, refreshToken: jsRefresh };
+    }
+
+    const nativeValid =
+      Boolean(nativeToken) &&
+      nativeToken !== 'guest-session-token' &&
+      Boolean(nativeRefresh);
+    const nativeIat = nativeValid ? (getJwtIssuedAtMs(nativeToken) ?? 0) : -1;
+    const jsIat = jsToken ? (getJwtIssuedAtMs(jsToken) ?? 0) : -1;
+
+    // Native is strictly newer (e.g. rotated by background SOS while app was killed)
+    if (nativeValid && nativeIat > jsIat) {
+      await setAuthTokens(nativeToken, nativeRefresh);
+      return {
+        adopted: true,
+        token: nativeToken,
+        refreshToken: nativeRefresh,
+      };
+    }
+
+    // Equal iat with differing refresh tokens: prefer native only if JS lacks a refresh token
+    if (nativeValid && nativeIat === jsIat && !jsRefresh) {
+      await setAuthTokens(nativeToken, nativeRefresh);
+      return {
+        adopted: true,
+        token: nativeToken,
+        refreshToken: nativeRefresh,
+      };
+    }
+
+    // JS is newer: push JS refresh token back down to Android Keystore if native fell behind
+    if (jsToken && jsRefresh && jsIat > nativeIat) {
+      if (typeof mod.syncNativeRefreshToken === 'function') {
+        mod.syncNativeRefreshToken(jsRefresh)?.catch?.(() => {});
+      }
+      try {
+        (NativeModules as any)?.SafeWalkService?.updateAuthToken?.(
+          jsToken,
+        )?.catch?.(() => {});
+      } catch {}
+    }
+
+    return { adopted: false, token: jsToken, refreshToken: jsRefresh };
+  } catch {
+    return { adopted: false, token: null, refreshToken: null };
+  }
 }
 
 export async function getAccessToken(): Promise<string | null> {

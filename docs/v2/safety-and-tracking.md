@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | V2 – **Implemented** (deferred: `TRK-6` web tracking link, `ADM-5` municipal CAD connector) |
+| **Version** | V2 – **Implemented** (removed: `TRK-8` auto-SIM SMS; deferred: `TRK-6` web tracking link, `ADM-5` municipal CAD connector) |
 | **Covers** | ACC-5, TRK-1 to TRK-13, TRG-1 to TRG-6, CHT-1 to CHT-4, ADM-4, ADM-5 |
 | **Reasoning and sources** | [`architecture-decisions.md`](./architecture-decisions.md), [`references.md`](./references.md) |
 | **Status tags** | ✅ verified · 📄 documented only · 🔬 needs a test · 🗓 planned. All items are 🗓 unless marked |
@@ -22,7 +22,7 @@ No Telegram; guardians use the Safora app. A trusted contact is reachable throug
 | Channel | Suits | Consent step | Cost |
 |---|---|---|---|
 | **App** (FCM push and in-app inbox) | A guardian who has Safora | The guardian accepts the invitation inside a verified account | Free |
-| **On-device SMS** (safety net) | Any phone number the walker entered | The walker confirms the number; the guardian can ask the walker to stop | The walker's SIM plan; APK build only |
+| **On-device SMS** (manual composer only; auto-SIM `TRK-8` **Removed**) | Any phone number the walker entered | The walker taps Send in the OS `sms:` composer | The walker's SIM plan |
 | **Web tracking link** (deferred, section 5) | A guardian without the app | None needed (the link is private, expiring and revocable) | Free |
 
 A guardian who does not yet have Safora is invited by a share message with the download link. Because installing an APK is real friction, the SMS safety net still reaches such guardians during an SOS.
@@ -97,7 +97,7 @@ An SOS or an escalation event reaches guardians through every available channel,
 ```mermaid
 flowchart TD
     E["Trigger: user SOS, watchdog or check-in miss"] --> O["Fan-out orchestrator"]
-    E -->|"on the phone, in parallel, all tiers"| S["On-device SMS from the user's SIM"]
+    E -->|"manual sms: composer on HomeScreen<br/>(auto-SIM TRK-8 removed)"| S["Optional manual SMS composer"]
     O --> P1["Tier 1 (primary): notify now"]
     P1 --> A["FCM push + in-app inbox"]
     P1 --> L["Create tracking link"]
@@ -116,7 +116,7 @@ flowchart TD
 3. **No primary acknowledgement after 2 minutes:** notify the secondary tier (`priority_tier = 2`) on the same channels, with the same 2-minute wait.
 4. **No secondary acknowledgement after 2 minutes:** notify the tertiary tier, with the same pattern.
 5. **If no secondary or tertiary contacts exist, or all tiers are exhausted without acknowledgement, the ladder stays with primary.** It does not fall back to notifying everyone. This is a deliberate choice: the behaviour is simple and avoids a confusing moment when everyone is suddenly pinged. A walker with only one contact is effectively primary and has no ladder to climb, and the interface says so ("add a secondary contact to enable escalation").
-6. **On-device SMS (TRK-8) goes to everyone regardless of tier**, in parallel and from the moment of the trigger. It is a phone-originated safety net, not part of the server-orchestrated ladder, and costs nothing extra to send at once.
+6. **Auto-SIM SMS (`TRK-8`) has been removed** (privacy and banking-app/Play risk rationale; `SMS_SUPPORTED = false` in `apk` flavor). `HomeScreen.tsx` retains only the **manual `sms:` composer** fallback. The server endpoint `/api/sos/:id/sms-status` is retained strictly for backwards compatibility.
 7. Every SOS still creates a tracking link and follows the drill, idempotency, acknowledgement and all-clear rules below. The ladder changes only *when each tier's push fires*.
 
 ### Forward reference – V3 offline messaging
@@ -156,7 +156,7 @@ CREATE TABLE sos_escalation_state (
 
 The existing 30-second watchdog tick checks `sos_escalation_state` rows. If `acked_at IS NULL`, `now() − tier_notified_at > 2 minutes`, `current_tier < 3` and a contact exists at the next tier, it advances the tier and notifies. If no next tier exists and there is still no acknowledgement, nothing further happens: this **is** the "stay with primary" behaviour.
 
-SMS results are reported back by the phone (`POST /api/sos/:id/sms-status`) so that staff can see whether the walker's phone really sent them.
+`/api/sos/:id/sms-status` is retained for compatibility only; automatic SIM SMS sending (`TRK-8`) is removed.
 
 ### Acceptance criteria
 - Three tiers, none acknowledging: primary at T+0, secondary at T+2 min, tertiary at T+4 min, then nothing further.
@@ -421,27 +421,11 @@ Dropped on 21 September 2026 (decision Y3). Guardians use the Safora app. If gua
 
 ---
 
-## 8. On-Device SMS from the User's SIM (TRK-8)
+## 8. On-Device SMS from the User's SIM (TRK-8) – **Removed**
 
-### Why
-It is the only free way to send an **automatic** SMS in India. Because it is person-to-person from the user's own SIM, it does not need the template registration that India requires for application-to-person SMS [R30]. It also works with **no internet** if there is cell signal, which the current `sms:` composer handles poorly because the user must tap Send.
-
-> **V1 state.** V1 opens a pre-filled SMS in the phone's messaging app and the user confirms the send, because Android does not allow silent sending without the `SEND_SMS` permission.
-
-### Design
-- Android `SmsManager` through a small native module. The `SEND_SMS` permission is declared **only in the APK build flavour**; Google Play restricts SMS permissions to default handlers with narrow exceptions [R14], so a future Play build removes the module (ADR-005).
-- SMS text of at most two segments: `Name needs help. Live: <tracking link> Map: https://maps.google.com/?q=lat,lng Battery 68%. Sent by Safora.`
-- Multi-SIM: use the SIM the user chose for SMS and show it in Settings.
-- Delivery: register sent and delivered intents; report each result to the server (`sms-status`) so that staff see it. With no signal, queue and retry for up to 10 minutes.
-- The interface states that the user's plan charges apply.
-- Runs **in parallel** with the server fan-out, never instead of it.
-
-### 🔬 Verify
-The runtime-permission prompt and background sending on a sideloaded APK on Android 12 to 14 (Samsung, Xiaomi, Realme).
-
-### Acceptance criteria
-- With data off and the SIM on, an SOS sends an SMS to all `verified` and SMS-only contacts without any tap after the countdown.
-- The result of each SMS appears in the staff console after the phone regains internet.
+> **Status: Removed.** Automatic background SIM sending (`SEND_SMS` / `SmsManager` / `SmsSentReceiver`) was removed from the codebase for privacy and banking-app compatibility (`SMS_SUPPORTED = false` in the `apk` flavor; only `VolumePanicAccessibilityService` remains `apk`-only).
+>
+> **Current behaviour:** `HomeScreen.tsx` keeps the **manual `sms:` composer** so the user explicitly taps Send in their messaging app when desired. The backend route `POST /api/sos/:id/sms-status` is retained only for backwards compatibility.
 
 ---
 
@@ -473,9 +457,9 @@ flowchart TD
     N --> S1["1. Vibrate pattern + 3 s cancel window"]
     S1 --> S2["2. Last known location and battery"]
     S2 --> S3["3. HTTPS POST /api/sos with stored token (no React Native needed)"]
-    S2 --> S4["4. In parallel: SmsManager to guardians (TRK-8)"]
-    S2 --> S5["5. Try audio evidence (TRG-6)"]
-    S3 -->|"failure"| S6["6. Retry queue; SMS already sent"]
+    S2 --> S4["4. Auto-SIM SMS removed (TRK-8); manual sms: composer in HomeScreen"]
+    S2 --> S5["5. Try audio FGS immediately via ACTION_RECORD_AUDIO (TRG-6)"]
+    S3 -->|"failure"| S6["6. Retry queue (SharedPreferences)"]
 ```
 
 Running without the React Native bridge matters: the JavaScript engine may not be alive on a locked phone.
@@ -494,7 +478,7 @@ Running without the React Native bridge matters: the JavaScript engine may not b
 
 ### Locked-screen audio evidence (TRG-6)
 
-> **V1 status.** Approach A was built, tested and verified in V1 in `SafeWalkService.kt` under `FOREGROUND_SERVICE_TYPE_MICROPHONE` with the dual-pipe audio engine (see [`../v1/dual-pipe-audio-streaming.md`](../v1/dual-pipe-audio-streaming.md)). V2 only needs to extend it to cold hardware triggers (volume pattern, Quick Settings tile) when no walk is active.
+> **Implementation status.** Approach A was built in `SafeWalkService.kt` under `FOREGROUND_SERVICE_TYPE_MICROPHONE` with the dual-pipe audio engine (see [`../v1/dual-pipe-audio-streaming.md`](../v1/dual-pipe-audio-streaming.md)). Hardware volume SOS now attempts `startForegroundService` / `startService` with `ACTION_RECORD_AUDIO` immediately when `RECORD_AUDIO` is granted, falling back to a tap-to-record notification only if Android blocks background microphone FGS start. In the web admin portal, live audio **auto-play is disabled** (`SocketContext.tsx`), and `AudioPlayer.tsx` handles resume/seekable playback and error states.
 
 A microphone foreground service generally cannot be started from the background [R12]. Three approaches are tested and the result recorded per device:
 
@@ -585,8 +569,8 @@ Voice notes of at most 2 minutes and 1 MB (Opus or AAC); images resized on the p
 **Goal.** A way to trigger an SOS silently through an ordinary-looking chat message, for situations where reaching for the SOS button is itself dangerous. The principle is the same as the UK "Ask for Angela" scheme [R60]: a phrase that means something different to the person who knows to listen for it.
 
 **Design.**
-- Per user, set in Settings, following the per-user-secret pattern of the duress PIN (SEC-7) but with a **phrase**, for example "send me the blue umbrella photo".
-- Checked **on the device only**, before a message is sent. The phrase is never transmitted as plain distress text. The message that is sent, if any, still looks ordinary; alternatively nothing is sent and the app silently starts the SOS flow.
+- Per user, set in Settings with an **eye reveal toggle**, following the per-user-secret pattern of the duress PIN (SEC-7) but with a **phrase**, for example "send me the blue umbrella photo".
+- Matching runs **on the device only**, before a message is sent. The phrase is never transmitted as plain distress text when triggered; for cross-device backup/sync it is also stored **encrypted** in `users.duress_codeword_enc` (`011_encrypted_safety_codes.sql`, AES-256-GCM using `MEDICAL_CARD_ENC_KEY`) via `GET/PUT /api/users/me/safety-codes`. The message that is sent, if any, still looks ordinary; alternatively nothing is sent and the app silently starts the SOS flow.
 - On a match, the **same SOS flow** as any other trigger runs (through the escalation ladder, section 2, starting at the primary tier). There is no parallel "codeword SOS" path.
 - **No visible confirmation.** Unlike the normal SOS, there is no countdown or on-screen indication, because nothing may look different to someone watching the screen. This is a documented exception to the "always show a cancel window" pattern, accepting a small risk of accidental triggering in exchange for not exposing the user.
 - **Reject trivial or common phrases**, as the duress PIN rejects `0000` and `1234`; a phrase like "help" or "call me" would misfire.
@@ -613,16 +597,16 @@ Voice notes of at most 2 minutes and 1 MB (Opus or AAC); images resized on the p
 
 ## 12. Forensic Evidence Dossier (ADM-4) and Municipal CAD Connector (ADM-5)
 
-### ADM-4 – One-click forensic evidence packet (PDF)
+### ADM-4 – One-click evidence packet (JSON / `?format=pdf`)
 
-**Goal.** Generate a non-certified incident evidence packet (JSON or `?format=pdf`) for review or handoff to authorities. Footer disclaimer: *"Generated by Safora; not certified evidence."* (Do not claim court admissibility or tamper-evident legal certification without formal statutory certification.)
+**Goal.** Generate a non-certified incident evidence packet (JSON default or `?format=pdf` via `adminOpsRoutes.ts`) for review or handoff to authorities. Footer disclaimer: *"Generated by Safora; not certified evidence."* (Do not claim court admissibility or tamper-evident legal certification without formal statutory certification.)
 
-**Contents.**
-1. **Case metadata:** alert ID, citizen profile (name, emergency contacts, medical note), start and stop times, device model and battery progression.
-2. **GPS breadcrumb map:** a map snapshot with time-stamped corridor waypoints, speed and lateral-deviation markers.
-3. **Audio evidence log:** a link to the signed master recording and any stitched rescue slices, a waveform thumbnail, the audio format (Opus 24 kbps, AAC 32 kbps or 16 kHz PCM WAV) and the clarity-filter status.
-4. **Guardian and dispatcher audit trail:** a chronological ledger of WebSocket broadcasts, FCM delivery confirmations, SMS transmissions and staff triage notes (`dispatched → acknowledged → resolved`).
-5. **Cryptographic checksum:** a SHA-256 hash of the audio file and the payload JSON, embedded in the footer to show the chain of custody.
+**Contents (as implemented).**
+1. **Alert metadata:** alert ID, timestamps, status, coordinates, battery, audio URL (if present), and basic citizen/assignment fields.
+2. **Delivery ledger:** guardian `alert_deliveries` records across channels and tiers.
+3. **Timeline:** chronological `sos_events` entries (status changes, assignments, notes, callbacks, false-alarm marks).
+4. **Breadcrumbs:** latest **500** journey breadcrumbs (`breadcrumbsTruncated` flag when capped).
+5. **Disclaimer & checksum:** `"Generated by Safora; not certified evidence."` plus a **SHA-256 checksum of the JSON payload** (`X-Evidence-SHA256` header on PDF). *(Does not include device model, map snapshot, waveform thumbnail, or audio-file hash.)*
 
 ### ADM-5 – Public-safety CAD and 112 ERSS connector *(deferred)*
 

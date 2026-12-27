@@ -37,7 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const { activeEmergency, isConnected } = useSocket();
-  const [internalSosCount, setInternalSosCount] = useState<number>(0);
+  const [internalActiveSosIds, setInternalActiveSosIds] = useState<Set<string>>(new Set());
   const [internalHazardsCount, setInternalHazardsCount] = useState<number>(0);
   const [internalFlaggedCount, setInternalFlaggedCount] = useState<number>(0);
   const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(
@@ -63,8 +63,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         isAdmin ? abuseFlagService.getAbuseFlags('open') : Promise.resolve(null),
       ]);
       if (alerts.status === 'fulfilled') {
-        const active = alerts.value.filter((a) => a.status !== 'resolved').length;
-        setInternalSosCount(active);
+        const activeIds = new Set(
+          alerts.value
+            .filter((a) => a.status !== 'resolved')
+            .map((a) => String(a.id))
+        );
+        setInternalActiveSosIds(activeIds);
       }
       if (pendingReports.status === 'fulfilled') {
         const total =
@@ -95,9 +99,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [activeEmergency, isAdmin]);
 
-  const effectiveSosCount = activeEmergency
-    ? Math.max(1, internalSosCount, activeSosCount)
-    : internalSosCount || activeSosCount;
+  const internalSosCount = internalActiveSosIds.size;
+  const activeEmergencyId = activeEmergency != null ? String(activeEmergency.alertId) : null;
+  const unionSosCount =
+    activeEmergencyId && !internalActiveSosIds.has(activeEmergencyId)
+      ? internalSosCount + 1
+      : internalSosCount;
+  const effectiveSosCount = Math.max(unionSosCount, activeSosCount);
 
   const effectiveHazardCount = internalHazardsCount || unmoderatedCount;
 

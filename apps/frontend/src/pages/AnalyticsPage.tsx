@@ -381,7 +381,7 @@ export const AnalyticsPage: React.FC = () => {
               </h3>
             </div>
             <p className="text-xs text-gray-400 font-mono mt-1">
-              Non-drill operational SOS metrics: acknowledgment speed, resolution duration, guardian response, and false alarm rate
+              All-time non-drill operational SOS metrics: acknowledgment speed, resolution duration, guardian response, and false alarm rate
             </p>
           </div>
           <button
@@ -427,8 +427,8 @@ export const AnalyticsPage: React.FC = () => {
             value={
               isLoading && !responseStats
                 ? '—'
-                : responseStats
-                ? `${Math.round(responseStats.guardianAckRate * 100)}%`
+                : responseStats && Number.isFinite(Number(responseStats.guardianAckRate))
+                ? `${Math.round(Number(responseStats.guardianAckRate) * 100)}%`
                 : 'N/A'
             }
             subtitle="Verified acks"
@@ -440,8 +440,8 @@ export const AnalyticsPage: React.FC = () => {
             value={
               isLoading && !responseStats
                 ? '—'
-                : responseStats
-                ? `${(responseStats.falseAlarmRate * 100).toFixed(1)}%`
+                : responseStats && Number.isFinite(Number(responseStats.falseAlarmRate))
+                ? `${(Number(responseStats.falseAlarmRate) * 100).toFixed(1)}%`
                 : 'N/A'
             }
             subtitle={responseStats ? `${responseStats.falseAlarmCount} flagged` : 'Flagged drills'}
@@ -585,7 +585,7 @@ export const AnalyticsPage: React.FC = () => {
                         color: '#FFF',
                       }}
                       formatter={(value: any, name: any, item: any) => [
-                        `${value} incidents (${item.payload.percentage}%)`,
+                        `${value} incidents (${item?.payload?.percentage ?? '0.0'}%)`,
                         name,
                       ]}
                     />

@@ -16,6 +16,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChatMessage, ChatThread, ChatThreadKind } from '@safora/shared-types';
 import { useTheme } from '../../theme/ThemeContext';
@@ -89,22 +90,63 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
+  const [failedMedia, setFailedMedia] = useState<{
+    uri: string;
+    mimeType: string;
+    fileName?: string;
+    bytes: number;
+    seconds?: number;
+    error: string;
+  } | null>(null);
   const listRef = useRef<FlatList<ChatMessage> | null>(null);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recordingStartMsRef = useRef<number>(0);
   const isStoppingVoiceRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
   const activeThreadRef = useRef<ChatThread | null>(null);
   activeThreadRef.current = thread;
 
+  const scheduleScrollToEnd = (delay = 60) => {
+    if (scrollTimerRef.current) {
+      clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      listRef.current?.scrollToEnd({ animated: true });
+    }, delay);
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Open thread, fetch history, flush offline queue, and attach live Socket.IO room
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setInput('');
+      setFailedMedia(null);
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
+      return;
+    }
     let cancelled = false;
     let activeThreadId: string | null = null;
     setLoading(true);
     setErrorMsg(null);
     setMessages([]);
     setThread(null);
+    setInput('');
+    setFailedMedia(null);
 
     ChatService.flushOfflineQueue().catch(() => {});
 
@@ -116,7 +158,21 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         joinChatThreadRoom(t.id);
         const list = await ChatService.getMessages(t.id);
         if (cancelled) return;
-        setMessages(list);
+        setMessages(prev => {
+          const merged = [...list];
+          for (const live of prev) {
+            if (
+              !merged.some(
+                m =>
+                  m.id === live.id ||
+                  (live.clientId && m.clientId === live.clientId),
+              )
+            ) {
+              merged.push(live);
+            }
+          }
+          return merged;
+        });
         ChatService.markRead(t.id);
       })
       .catch((err: any) => {
@@ -145,7 +201,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       if (user?.id != null && String(incoming.senderId) !== String(user.id)) {
         ChatService.markRead(activeThreadId);
       }
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+      scheduleScrollToEnd(60);
     });
 
     const unsubRead = onChatRead(payload => {
@@ -178,6 +234,10 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
+      }
       unsubMsg();
       unsubRead();
       unsubDel();
@@ -201,17 +261,54 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       setIsRecordingVoice(false);
       setRecordingSeconds(0);
       setPlayingMessageId(null);
+      setInput('');
+      setFailedMedia(null);
     };
   }, [visible, kind, refId, peerUserId, user?.id]);
 
   const triggerSilentCodewordSos = async () => {
     // CHT-4: ZERO visible confirmation, countdown, toast, vibration, or alert.
     try {
+      let lat: number | null = null;
+      let lng: number | null = null;
+      let accuracy: number | undefined;
+
       const coords = await getCurrentCoordinates().catch(() => null);
+      if (
+        coords &&
+        Number.isFinite(coords.latitude) &&
+        Number.isFinite(coords.longitude) &&
+        (coords.latitude !== 0 || coords.longitude !== 0)
+      ) {
+        lat = coords.latitude;
+        lng = coords.longitude;
+        accuracy = coords.accuracy;
+      } else {
+        // Fall back to last-known cached location, then (0, 0) as last resort so distress alert is never dropped
+        try {
+          const cachedRaw = await AsyncStorage.getItem(
+            '@safora_last_known_location',
+          );
+          if (cachedRaw) {
+            const parsed = JSON.parse(cachedRaw);
+            if (
+              parsed &&
+              Number.isFinite(parsed.latitude) &&
+              Number.isFinite(parsed.longitude) &&
+              (parsed.latitude !== 0 || parsed.longitude !== 0)
+            ) {
+              lat = parsed.latitude;
+              lng = parsed.longitude;
+              accuracy = parsed.accuracy;
+            }
+          }
+        } catch {}
+      }
+
       await SosService.triggerSOS({
-        latitude: coords?.latitude ?? 0,
-        longitude: coords?.longitude ?? 0,
-        accuracy: coords?.accuracy,
+        latitude: lat ?? 0,
+        longitude: lng ?? 0,
+        accuracy,
       });
     } catch {
       // Silently ignore so screen appearance never betrays the user
@@ -226,6 +323,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     if (!text || !thread || sending) return;
 
     // Guard against double-tap BEFORE any async codeword/network call
+    const targetThreadId = thread.id;
     setSending(true);
     const clientId = generateClientUuid();
     if (!overrideText) setInput('');
@@ -236,7 +334,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       if (isDuress) {
         const decoyMsg: ChatMessage = {
           id: -Date.now(),
-          threadId: thread.id,
+          threadId: targetThreadId,
           senderId: user?.id != null ? Number(user.id) : null,
           senderName: user?.name || null,
           clientId,
@@ -244,29 +342,39 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
           body: text,
           createdAt: new Date().toISOString(),
         };
-        setMessages(prev => [...prev, decoyMsg]);
-        setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+        if (
+          isMountedRef.current &&
+          activeThreadRef.current?.id === targetThreadId
+        ) {
+          setMessages(prev => [...prev, decoyMsg]);
+          scheduleScrollToEnd(60);
+        }
         triggerSilentCodewordSos();
         return;
       }
 
       const sent = await ChatService.sendMessage({
-        threadId: thread.id,
+        threadId: targetThreadId,
         body: text,
         kind: msgKind,
         clientId,
       });
-      setMessages(prev =>
-        prev.some(m => m.id === sent.id || m.clientId === sent.clientId)
-          ? prev
-          : [...prev, sent],
-      );
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+      if (
+        isMountedRef.current &&
+        activeThreadRef.current?.id === targetThreadId
+      ) {
+        setMessages(prev =>
+          prev.some(m => m.id === sent.id || m.clientId === sent.clientId)
+            ? prev
+            : [...prev, sent],
+        );
+        scheduleScrollToEnd(80);
+      }
     } catch (err: any) {
       const status = err?.response?.status;
       if (!status || status >= 500) {
         await ChatService.enqueueOffline({
-          threadId: thread.id,
+          threadId: targetThreadId,
           clientId,
           kind: msgKind,
           body: text,
@@ -277,13 +385,80 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
           'Your message was saved on this device and will send when reconnected.',
         );
       } else {
+        if (
+          !overrideText &&
+          isMountedRef.current &&
+          activeThreadRef.current?.id === targetThreadId
+        ) {
+          setInput(prev => (prev ? prev : text));
+        }
         Alert.alert(
           'Could Not Send',
           err?.response?.data?.message || 'Unable to send message.',
         );
       }
     } finally {
-      setSending(false);
+      if (isMountedRef.current) {
+        setSending(false);
+      }
+    }
+  };
+
+  const uploadMediaAssetWithRetryState = async (
+    targetThreadId: string,
+    asset: {
+      uri: string;
+      mimeType: string;
+      fileName?: string;
+      bytes: number;
+      seconds?: number;
+    },
+  ) => {
+    if (!Number.isFinite(asset.bytes) || asset.bytes <= 0) {
+      Alert.alert(
+        'Cannot Read File Size',
+        'Could not determine the file size of this attachment. Please choose another file or record again.',
+      );
+      return;
+    }
+
+    setSending(true);
+    try {
+      const uploaded = await ChatService.uploadChatMedia(targetThreadId, asset);
+      if (
+        !isMountedRef.current ||
+        activeThreadRef.current?.id !== targetThreadId
+      ) {
+        return;
+      }
+      setFailedMedia(null);
+      setMessages(prev =>
+        prev.some(m => m.id === uploaded.id || m.clientId === uploaded.clientId)
+          ? prev
+          : [...prev, uploaded],
+      );
+      scheduleScrollToEnd(80);
+    } catch (err: any) {
+      const errText =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Could not upload media.';
+      if (
+        isMountedRef.current &&
+        activeThreadRef.current?.id === targetThreadId
+      ) {
+        setFailedMedia({ ...asset, error: errText });
+      }
+      Alert.alert(
+        asset.mimeType.startsWith('audio/')
+          ? 'Voice Note Failed'
+          : 'Upload Failed',
+        errText,
+      );
+    } finally {
+      if (isMountedRef.current) {
+        setSending(false);
+      }
     }
   };
 
@@ -313,26 +488,36 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       });
       const asset = result?.assets?.[0];
       if (!asset?.uri) return;
-      setSending(true);
-      const uploaded = await ChatService.uploadChatMedia(thread.id, {
+      let fileSize = Number(asset.fileSize || 0);
+      if (!Number.isFinite(fileSize) || fileSize <= 0) {
+        try {
+          const resp = await fetch(asset.uri);
+          const blob = await resp.blob();
+          if (blob && typeof blob.size === 'number') {
+            fileSize = blob.size;
+          }
+        } catch {
+          fileSize = 0;
+        }
+      }
+      if (!Number.isFinite(fileSize) || fileSize <= 0) {
+        Alert.alert(
+          'Unreadable Photo Size',
+          'Could not verify the size of this photo. Please choose another image (≤500 KB).',
+        );
+        return;
+      }
+      await uploadMediaAssetWithRetryState(thread.id, {
         uri: asset.uri,
         mimeType: asset.type || 'image/jpeg',
         fileName: asset.fileName,
-        bytes: Number(asset.fileSize || 0),
+        bytes: fileSize,
       });
-      setMessages(prev =>
-        prev.some(m => m.id === uploaded.id || m.clientId === uploaded.clientId)
-          ? prev
-          : [...prev, uploaded],
-      );
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
     } catch (err: any) {
       Alert.alert(
         'Upload Failed',
         err?.response?.data?.message || err?.message || 'Could not upload media.',
       );
-    } finally {
-      setSending(false);
     }
   };
 
@@ -347,8 +532,10 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       MAX_VOICE_DURATION_SEC,
       Math.max(1, Math.round((Date.now() - recordingStartMsRef.current) / 1000)),
     );
-    setIsRecordingVoice(false);
-    setRecordingSeconds(0);
+    if (isMountedRef.current) {
+      setIsRecordingVoice(false);
+      setRecordingSeconds(0);
+    }
 
     const sound = getNitroSound();
     const activeThread = activeThreadRef.current;
@@ -359,7 +546,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
 
     try {
       const rawUri: string | null = await sound.stopRecorder();
-      if (!rawUri) return;
+      if (!rawUri || !isMountedRef.current) return;
       const uri =
         Platform.OS === 'android' &&
         !rawUri.startsWith('file://') &&
@@ -378,29 +565,32 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         fileSize = 0;
       }
 
-      setSending(true);
-      const uploaded = await ChatService.uploadChatMedia(activeThread.id, {
+      if (!isMountedRef.current) return;
+      if (!Number.isFinite(fileSize) || fileSize <= 0) {
+        Alert.alert(
+          'Voice Note Unreadable',
+          'Could not determine the recorded audio file size. Please try recording again.',
+        );
+        return;
+      }
+
+      await uploadMediaAssetWithRetryState(activeThread.id, {
         uri,
         mimeType: 'audio/mp4',
         fileName: `voice_${Date.now()}.m4a`,
         bytes: fileSize,
         seconds: elapsedSec,
       });
-      setMessages(prev =>
-        prev.some(m => m.id === uploaded.id || m.clientId === uploaded.clientId)
-          ? prev
-          : [...prev, uploaded],
-      );
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
     } catch (err: any) {
-      Alert.alert(
-        'Voice Note Failed',
-        err?.response?.data?.message ||
-          err?.message ||
-          'Could not upload voice note.',
-      );
+      if (isMountedRef.current) {
+        Alert.alert(
+          'Voice Note Failed',
+          err?.response?.data?.message ||
+            err?.message ||
+            'Could not upload voice note.',
+        );
+      }
     } finally {
-      setSending(false);
       isStoppingVoiceRef.current = false;
     }
   };
@@ -826,6 +1016,69 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
             </ScrollView>
           )}
 
+          {failedMedia && !isClosed && thread && (
+            <View
+              style={[
+                styles.failedMediaBanner,
+                {
+                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                  borderColor: 'rgba(239, 68, 68, 0.38)',
+                },
+              ]}
+            >
+              {failedMedia.mimeType.startsWith('image/') ? (
+                <Image
+                  source={{ uri: failedMedia.uri }}
+                  style={{ width: 38, height: 38, borderRadius: 6 }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Feather name="mic" size={18} color="#EF4444" />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{ color: '#FCA5A5', fontSize: 11.5, fontWeight: '700' }}
+                  numberOfLines={1}
+                >
+                  {failedMedia.mimeType.startsWith('image/')
+                    ? 'Photo failed to send'
+                    : `Voice note failed${failedMedia.seconds ? ` (${failedMedia.seconds}s)` : ''}`}
+                </Text>
+                <Text
+                  style={{ color: colors.textMuted, fontSize: 10.5 }}
+                  numberOfLines={1}
+                >
+                  {failedMedia.error}
+                </Text>
+              </View>
+              <TouchableOpacity
+                disabled={sending}
+                onPress={() =>
+                  uploadMediaAssetWithRetryState(thread.id, failedMedia)
+                }
+                style={{
+                  backgroundColor: colors.primary,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 8,
+                  opacity: sending ? 0.5 : 1,
+                }}
+              >
+                <Text
+                  style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}
+                >
+                  Retry
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setFailedMedia(null)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Feather name="x" size={15} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+          )}
+
           {isClosed ? (
             <Text
               style={{
@@ -1028,5 +1281,15 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  failedMediaBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: 6,
   },
 });

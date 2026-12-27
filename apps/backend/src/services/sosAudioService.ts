@@ -17,6 +17,42 @@ export interface ProcessAudioChunkInput {
   sampleRate?: number;
 }
 
+const CHUNK_DEDUP_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_SEEN_CHUNKS = 2000;
+const seenAudioChunks = new Map<string, number>();
+
+function isDuplicateAudioChunk(
+  alertId: number,
+  seq: number,
+  isLast = false,
+): boolean {
+  const now = Date.now();
+  const key = `${alertId}:${seq}:${isLast ? 1 : 0}`;
+  const seenAt = seenAudioChunks.get(key);
+  if (seenAt !== undefined && now - seenAt < CHUNK_DEDUP_TTL_MS) {
+    return true;
+  }
+  if (seenAudioChunks.size >= MAX_SEEN_CHUNKS) {
+    for (const [k, ts] of seenAudioChunks) {
+      if (now - ts >= CHUNK_DEDUP_TTL_MS) {
+        seenAudioChunks.delete(k);
+      }
+    }
+    while (seenAudioChunks.size >= MAX_SEEN_CHUNKS) {
+      const oldestKey = seenAudioChunks.keys().next().value;
+      if (oldestKey === undefined) break;
+      seenAudioChunks.delete(oldestKey);
+    }
+  }
+  seenAudioChunks.delete(key);
+  seenAudioChunks.set(key, now);
+  return false;
+}
+
+export function clearSosAudioDedupCache(): void {
+  seenAudioChunks.clear();
+}
+
 export async function processSosAudioChunk(
   data: ProcessAudioChunkInput,
 ): Promise<{ success: boolean; seq: number; alertId: number }> {
@@ -48,6 +84,14 @@ export async function processSosAudioChunk(
       "Forbidden: Cannot stream audio for unowned SOS alert",
       403,
     );
+  }
+
+  if (isDuplicateAudioChunk(alertIdNum, data.seq, Boolean(data.isLast))) {
+    return {
+      success: true,
+      seq: data.seq,
+      alertId: alertIdNum,
+    };
   }
 
   console.log(

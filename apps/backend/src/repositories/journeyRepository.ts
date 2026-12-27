@@ -96,7 +96,10 @@ export class JourneyRepository {
     status: string,
   ): Promise<JourneyRow | null> {
     const result = await db.query(
-      `UPDATE journeys SET status = $1 WHERE id = $2 RETURNING *;`,
+      `UPDATE journeys
+       SET status = $1
+       WHERE id = $2 AND status IN ('active', 'deviated')
+       RETURNING *;`,
       [status, journeyId],
     );
     return result.rows[0] || null;
@@ -122,16 +125,18 @@ export class JourneyRepository {
     journeyId: number,
     lat: number,
     lng: number,
-  ): Promise<void> {
-    await db.query(
+  ): Promise<{ id: number } | null> {
+    const result = await db.query(
       `UPDATE journeys
        SET last_location = ST_SetSRID(ST_MakePoint($3, $2), 4326)::geography,
            last_seen_at = now(),
            lost_contact_warned_at = NULL,
            lost_contact_soft_notified_at = NULL
-       WHERE id = $1;`,
+       WHERE id = $1 AND status IN ('active', 'deviated')
+       RETURNING id;`,
       [journeyId, lat, lng],
     );
+    return result.rows[0] || null;
   }
 
   static async extendExpectedArrival(
@@ -154,7 +159,12 @@ export class JourneyRepository {
 
   static async setDeviatedAt(journeyId: number, date: Date): Promise<boolean> {
     const result = await db.query(
-      `UPDATE journeys SET deviated_at = $2 WHERE id = $1 AND deviated_at IS NULL RETURNING id;`,
+      `UPDATE journeys
+       SET deviated_at = $2
+       WHERE id = $1
+         AND deviated_at IS NULL
+         AND status IN ('active', 'deviated')
+       RETURNING id;`,
       [journeyId, date],
     );
     return (result.rowCount ?? 0) > 0;
@@ -348,17 +358,40 @@ export class JourneyRepository {
   static async updateStatusByStaff(
     journeyId: string | number,
     status: string,
-  ): Promise<JourneyRow | null> {
+  ): Promise<
+    | (JourneyRow & {
+        user_name?: string;
+        user_phone?: string;
+        user_email?: string;
+        last_lat?: number;
+        last_lng?: number;
+      })
+    | null
+  > {
     const isEnd = status === "completed" || status === "cancelled";
     const query = isEnd
-      ? `UPDATE journeys
-         SET status = $1, ended_at = CURRENT_TIMESTAMP
-         WHERE id = $2
-         RETURNING *;`
-      : `UPDATE journeys
-         SET status = $1
-         WHERE id = $2
-         RETURNING *;`;
+      ? `WITH updated AS (
+           UPDATE journeys
+           SET status = $1, ended_at = CURRENT_TIMESTAMP
+           WHERE id = $2
+           RETURNING *
+         )
+         SELECT j.*, u.name as user_name, u.phone as user_phone, u.email as user_email,
+                ST_Y(j.last_location::geometry) as last_lat,
+                ST_X(j.last_location::geometry) as last_lng
+         FROM updated j
+         LEFT JOIN users u ON j.user_id = u.id;`
+      : `WITH updated AS (
+           UPDATE journeys
+           SET status = $1, ended_at = NULL
+           WHERE id = $2
+           RETURNING *
+         )
+         SELECT j.*, u.name as user_name, u.phone as user_phone, u.email as user_email,
+                ST_Y(j.last_location::geometry) as last_lat,
+                ST_X(j.last_location::geometry) as last_lng
+         FROM updated j
+         LEFT JOIN users u ON j.user_id = u.id;`;
     const result = await db.query(query, [status, journeyId]);
     return result.rows[0] || null;
   }

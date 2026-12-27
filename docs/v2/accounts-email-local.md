@@ -23,13 +23,18 @@ A `ConsoleMailer` is used locally and in tests. Brevo's free plan allows 300 e-m
 
 | E-mail | Trigger | Content | Priority |
 |---|---|---|:---:|
-| **Welcome and verify** | Registration | Greeting, six-digit code (valid 10 minutes), what Safora is, "not a replacement for 112" | 1 |
-| **Verification code (resend)** | The user taps resend (60-second cool-down) | Code | 1 |
-| **Password reset** | Forgot password | Six-digit code (10 minutes), "ignore if this was not you" | 1 |
-| **Password changed** | After a change or reset | Time, device hint, "if this was not you, reset now", a note that other sessions were signed out | 2 |
-| **Guardian invitation** | The walker adds a contact with an e-mail | Who added you, what you will receive, accept link or QR, "I don't know this person" link | 2 |
-| **Account deleted** | After deletion | Confirmation and what was removed | 3 |
-| *Optional later:* Safe Walk summary, new-device sign-in | – | – | 4 |
+| **Welcome** (`welcome`) | After registration | Onboarding greeting and safety notice | 2 |
+| **Verify e-mail** (`verify-email`) | Registration / resend (60 s cool-down) | Six-digit code (valid 10 minutes), "not a replacement for 112" | 1 |
+| **Password reset** (`reset-password`) | Forgot password | Six-digit code (10 minutes), "ignore if this was not you" | 1 |
+| **Password changed** (`password-changed`) | After a change or reset | Time, device hint, "if this was not you, reset now", other sessions signed out | 2 |
+| **Guardian invitation** (`guardian-invite`) | Walker adds a contact with an e-mail | Who added you, what you will receive, accept link, "I don't know this person" link | 2 |
+| **Guardian accepted / declined** (`guardian-accepted`, `guardian-declined`) | Guardian responds to an invite | Confirms whether the guardian accepted or declined the link | 2 |
+| **Account deletion requested / cancelled** (`account-deletion-requested`, `account-deletion-cancelled`) | User requests or cancels 7-day deletion | Scheduled review date and how to cancel (or confirmation of cancellation) | 2 |
+| **Account deleted** (`account-deleted`) | After admin approves deletion | Confirmation and what was removed | 3 |
+| **Account suspended / reactivated** (`account-suspended`, `account-reactivated`) | Admin updates account status | Notice of suspension or restoration | 2 |
+| **Staff welcome** (`staff-welcome`) | Admin creates a staff account | Role overview and temporary credentials (*redacted from outbox logs*) | 2 |
+| **Role updated** (`role-updated`) | Admin changes a user's role | Previous and new role summary | 2 |
+| *Defined, currently unused:* `sos-escalation-notice`, `new-device-login` | – | Templates exist in `templates.ts` but are not wired to callers yet | – |
 
 E-mail is **never** part of SOS delivery, because it is slow and capped. SOS uses FCM push, on-device SMS and, later, the tracking link.
 
@@ -49,7 +54,7 @@ flowchart TD
     B -->|"bounce or spam web-hook"| WH["Mark address bad; stop sending"]
 ```
 
-- **Templates are repository files** (`apps/backend/src/mail/templates/*.html|.txt`; English now, Hindi later) with `{{variables}}`, so wording is reviewed in pull requests and does not live in a dashboard.
+- **Templates live in a single TypeScript file** (`apps/backend/src/mail/templates.ts`, 16 English templates total) producing both HTML and plain text; Hindi templates are planned later. Templates embed a brand logo `<img>` via `getBrandLogoUrl()` (defaulting to `https://safora-admin.onrender.com/favicon.png`, overridable via `BRAND_LOGO_URL`). `staff-welcome` vars are redacted after sending.
 - **Retries:** three attempts with exponential back-off; permanent failures (invalid address) are not retried.
 - **Daily cap:** excess transactional mail is held in a retry queue of up to 1,000 by Brevo and beyond that is not delivered [R32]. The guard stops at 280 and defers lower-priority mail; an admin warning appears at 80 %.
 - **Branding:** the free plan adds a small "Sent with Brevo" footer [R32], which is acceptable for the beta.
@@ -59,7 +64,7 @@ No domain is planned for two years, so mail cannot be authenticated with the pro
 
 - Brevo sends from a **verified single sender address** configured via `SENDER_EMAIL` (with `EMAIL_FROM` supported as fallback). If that address is on a large free-mail provider with strict authentication rules (for example Gmail), Brevo may rewrite the sender to its own domain [R32]. Mail still goes out, but it looks less personal and is more likely to land in spam.
 - **E-mail is therefore non-critical.** Codes are short and forgiving: a 10-minute life, resend after 60 seconds, and the app says "Check your spam folder".
-- Use a plain, consistent subject ("Your Safora code: 482913"), no images, a short text alternative and the same sender every time. Never send marketing.
+- Use a plain, consistent subject ("Your Safora code: 482913"), a short text alternative, and the same sender every time (HTML emails embed only the brand logo `<img>` from `getBrandLogoUrl()`, default `https://safora-admin.onrender.com/favicon.png`). Never send marketing.
 - If deliverability is poor in the beta, the cheapest fixes are a free student-pack domain [R43] or another transactional provider behind the same `Mailer` interface.
 
 ### Data model
@@ -121,20 +126,18 @@ Codes are stored **hashed** (HMAC-SHA-256 with a server secret). The `vars` of a
 ### SEC-2 – what public report responses may show
 In the original code, `reportRepository.findAll` and `nearby` joined `users`, and `ReportModel.fromRow` returned `userId` and `reporterName` on unauthenticated endpoints. **V1 removed the identity from public responses entirely** (see [`../v1/api.md`](../v1/api.md#3-hazard-reports--apireports)).
 
-**V2 product option (decision Y4).** Public reports may show the reporter's **display name only**:
+**V2 implementation (decision Y4).** Public reports optionally show the reporter's **first name only**:
 
 - Two DTOs: `PublicReportDto` and `StaffReportDto`.
-- `PublicReportDto` carries `reporterName` (a **display name**) and nothing else about the person: **no `userId`, no e-mail, no phone and no profile link.** Removing `userId` stops anyone from listing all reports of one person.
+- `PublicReportDto` carries a computed `reporterDisplay` (first name) **only when opted in** and nothing else about the person: **no `userId`, no e-mail, no phone and no profile link.** Removing `userId` stops anyone from listing all reports of one person.
 - `StaffReportDto` adds `userId` and contact details for moderation only.
-- A new profile field `display_name` (default: the first name) is what appears on reports.
+- Stored as `reports.show_reporter_name BOOLEAN NOT NULL DEFAULT false` (there is no `users.display_name` or `reports.reporter_display` column).
 
-**Two recommended safeguards (Q3):**
-1. A **per-report toggle "Show my name / Report anonymously"**, remembered as a default in Settings.
-2. **Forced anonymity for sensitive categories**: harassment, suspicious activity, isolated area at night, and anything a user marks "someone is involved". People who report a specific person can be found and targeted through their name, so in these categories the name is never shown publicly.
+**Two safeguards (Q3):**
+1. A **per-report toggle "Show my name / Report anonymously"** (defaults to `false` / anonymous).
+2. **Forced anonymity for sensitive categories:** in the current codebase, forced anonymity is enforced only for `category === 'harassment'`; extending it to other sensitive categories (`suspicious_activity`, `isolated_area`) remains a follow-up item.
 
-`reports.reporter_display` stores the name shown (or `NULL` for anonymous), so changing a profile name later does not rewrite old reports.
-
-**Test.** An automated check that no public response contains `userId`, `user_id`, `email` or `phone`, and that `reporterName` is absent whenever the report is anonymous.
+**Test.** An automated check that no public response contains `userId`, `user_id`, `email` or `phone`, and that `reporterDisplay` is absent whenever `show_reporter_name` is `false` or `category === 'harassment'`.
 
 ### SEC-3 – unique confirmations
 
@@ -165,21 +168,23 @@ V1 uses a 7-day JWT in plain AsyncStorage. V2 changes this:
 - The Socket.IO handshake uses the current access token and reconnects after a refresh.
 
 ### SEC-6 – account deletion
-`DELETE /api/auth/account` (re-enter the password) and **Profile → Delete account**.
+`DELETE /api/auth/account` (re-enter the password for local accounts, or confirm e-mail for Google-only accounts) always creates a **7-day admin-reviewed deletion request** (`deletion_status = 'pending_review'`, `deletion_requested_at`, `deletion_scheduled_for`, `deletion_reason` — migration `010_deletion_requests_and_profile_photo.sql`) and sends `account-deletion-requested`. Users can undo while pending via `POST /api/auth/account/cancel-deletion` (`account-deletion-cancelled`).
 
 ```mermaid
 flowchart LR
-    U["User"] -->|"re-enter password"| D("Delete account")
-    D --> X1["Delete: credentials, refresh tokens,<br/>trusted contacts, contacts, chat messages,<br/>medical card, journeys + breadcrumbs,<br/>tracking links, FCM token, notifications,<br/>threads, pending e-mails"]
-    D --> X2["Delete audio files<br/>in Cloudinary"]
+    U["User"] -->|"re-enter password"| REQ("DELETE /api/auth/account")
+    REQ --> PEND["7-day pending_review queue<br/>(cancel via /cancel-deletion)"]
+    PEND -->|"Admin approves"| D("Permanent deletion")
+    D --> X1["Delete: credentials, refresh tokens,<br/>trusted contacts, contacts, chat messages,<br/>medical card, journeys + breadcrumbs,<br/>FCM token, notifications, threads, pending e-mails"]
+    D --> X2["Delete audio, chat media &<br/>profile avatar from Cloudinary"]
     D --> X3["Anonymise: hazard reports (user_id = NULL);<br/>SOS records kept for statistics<br/>(name and phone removed, coordinates ~100 m)"]
-    D --> X4["Send 'Account deleted' e-mail;<br/>tell guardians the link ended"]
+    D --> X4["Send 'account-deleted' e-mail;<br/>tell guardians the link ended"]
 ```
 
-A 7-day undo period is optional.
+Profile avatars (`avatar_url`, `avatar_public_id` in migration `010`, stored under Cloudinary `safora/avatars`) are also purged when permanent deletion executes on admin approval.
 
 ### SEC-7 – duress PIN
-A per-user PIN of 4 to 6 digits, set in Settings and stored in the Keychain. Trivial values are rejected (`0000`, `1234`, `1111`, `9999`, repeated or sequential digits). The calculator triggers the silent SOS only for the exact PIN followed by `=` with no operator pressed. The V1 default `9999` is removed.
+A per-user PIN of 4 to 6 digits, set in Settings, stored in the Keychain **and** backed up encrypted to `users.duress_pin_enc` (migration `011_encrypted_safety_codes.sql`, AES-256-GCM using `MEDICAL_CARD_ENC_KEY`) via `GET/PUT /api/users/me/safety-codes` so it can sync across devices without exposing plaintext to staff or DB dumps. Trivial values are rejected (`0000`, `1234`, `1111`, `9999`, repeated or sequential digits). The calculator triggers the silent SOS only for the exact PIN followed by `=` with no operator pressed. The V1 default `9999` is removed.
 
 ### SEC-4 – copy corrections (done in V1)
 
@@ -216,13 +221,15 @@ When a teen mode is built, a parent needs more than a guardian's alert visibilit
 CREATE TABLE parent_links (
   id SERIAL PRIMARY KEY,
   parent_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  teen_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  child_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  consent_method VARCHAR(40),
   consented_at TIMESTAMPTZ,              -- NULL until the parent approves
-  can_deactivate BOOLEAN NOT NULL DEFAULT true,
-  created_at TIMESTAMPTZ DEFAULT now(),
-  UNIQUE (teen_user_id)                  -- one parent of record per teen account in the first version
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
 );
 ```
+
+*(Note: `parent_links` uses `child_user_id`, `consent_method`, and `revoked_at` — there is no `teen_user_id`, `can_deactivate`, or `UNIQUE (teen_user_id)` constraint in the current schema.)*
 
 - A teen account cannot leave the `consented_at IS NULL` state: no Safe Walk, no chat and no SOS-related features until a parent has approved.
 - The parent's account gets a **guardian link automatically**; `parent_links` sits next to `trusted_contacts` and does not replace it.
@@ -237,7 +244,7 @@ CREATE TABLE parent_links (
 
 ## 5. Language and Accessibility (LOC-1, LOC-5)
 
-- Libraries: `i18next` and `react-i18next` (or equivalent). Strings live in `locales/en.json` and `locales/hi.json`; **no hard-coded interface text.** Use keys, plurals and interpolation.
+- **Implementation:** lightweight custom `apps/mobile/src/i18n/LanguageContext.tsx` + `translations.ts` (no `i18next` dependency) covering English (`en`) and Hindi (`hi`). Full string-by-string Hindi coverage across every screen is ongoing.
 - `users.language` drives the push and e-mail templates. The backend sends **message codes and parameters**, and the app renders them.
 - The TTS voice follows the app language where an installed voice exists 🔬.
 - TalkBack: `accessibilityLabel` and role on the SOS button, the cancel countdown, map markers, hazard cards and Safe Walk controls; touch targets of at least 48 dp for emergency actions; do not rely on colour alone for severity.
@@ -275,18 +282,18 @@ Implemented with React Native's `Vibration` API and pattern arrays, behind a Set
 | Harassment or suspicious activity | Catcalling | Following | Threat or assault |
 - **Damaged bridge or river crossing** (`damaged_bridge`, 11th hazard category) | Slippery | Weak rail | Unsafe to cross |
 
-### 6.2 Sachet advisories (LOC-3) 🔬
-India's national alert system (Sachet, built on the Common Alerting Protocol) publishes location-based disaster warnings from IMD, CWC and other agencies, with public RSS and CAP feeds per state [R31].
+### 6.2 Sachet advisories (LOC-3) ✅ (keyword RSS)
+India's national alert system (Sachet, built on the Common Alerting Protocol) publishes disaster warnings from IMD, CWC and other agencies via public RSS feeds [R31].
 
-- **Job:** poll the Uttarakhand feed every 10 minutes, parse CAP (`event`, `severity`, `urgency`, `effective`, `expires`, `area` polygon or circle), store in `advisories` and de-duplicate on the CAP identifier.
-- **Delivery:** an in-app banner and a map polygon; the FCM topic `advisory-uttarakhand`; and a **manual advisory** published by an admin ("Rajpur Road waterlogged, avoid").
-- 🔬 Confirm the exact Uttarakhand feed URL and its terms of use before building. If the feed is unusable, ship manual advisories only.
+- **Implemented job:** `POST /api/internal/sachet-check` (protected by `X-Internal-Secret`) polls NDMA's `rss_india.xml`, applies Uttarakhand/disaster **keyword filtering** (no CAP geometry polygon parsing yet), stores matches in `advisories`, and publishes to FCM topic `advisory-uttarakhand`.
+- **Delivery:** an in-app banner and map circle (using `center_lat`, `center_lng`, `radius_km`); FCM topic `advisory-uttarakhand` for automated USGS/Sachet advisories; and **manual advisories** published by an admin (in-app/map only, no FCM topic broadcast).
 
 ```sql
 CREATE TABLE advisories (
   id BIGSERIAL PRIMARY KEY, source VARCHAR(20) NOT NULL, external_id TEXT, event TEXT,
   severity VARCHAR(12), urgency VARCHAR(12), headline TEXT NOT NULL, description TEXT,
-  area GEOGRAPHY(Geometry,4326), effective TIMESTAMPTZ, expires TIMESTAMPTZ,
+  center_lat DOUBLE PRECISION, center_lng DOUBLE PRECISION, radius_km REAL,
+  effective TIMESTAMPTZ, expires TIMESTAMPTZ,
   created_by INTEGER REFERENCES users(id), created_at TIMESTAMPTZ DEFAULT now(),
   UNIQUE (source, external_id)
 );
@@ -428,7 +435,7 @@ It is **not** shown on hazard reports, tracking links or chat, and it is exclude
 - Stored separately from the profile: `medical_cards(user_id PK, payload_enc TEXT, iv TEXT, tag TEXT, key_version SMALLINT, updated_at TIMESTAMPTZ)`.
 - Included in account deletion (SEC-6); the user can delete just the card at any time.
 - The privacy notice names this data and its purpose ("shown to your guardians and responders during an SOS").
-- The response is never logged. The SOS payload includes the card only if `include_medical = true` for that alert (a Settings toggle, on by default when a card exists).
+- The response is never logged. *(Note: there is no `include_medical` column on `sos_alerts`; access is governed strictly by SOS participation, non-drill status, and staff audit logging.)*
 
 ### API
 `GET`, `PUT` and `DELETE /api/medical-card` (authenticated, own data only); `GET /api/medical-card/audit-log` (admin-only); `GET /api/sos/:id/medical-card` (SOS-scoped, audit-logged for staff).

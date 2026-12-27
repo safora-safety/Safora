@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   ViewStyle,
   ActivityIndicator,
+  Linking,
 } from 'react-native';
 import WebView from 'react-native-webview';
 import { Feather } from '../common/Icon';
@@ -90,6 +91,14 @@ const generateHtml = (
   isDark: boolean,
   initialLayer: MapLayerType = 'default',
 ) => {
+  const safeLat = Number.isFinite(initialCenter?.latitude)
+    ? initialCenter.latitude
+    : 30.3165;
+  const safeLng = Number.isFinite(initialCenter?.longitude)
+    ? initialCenter.longitude
+    : 78.0322;
+  const safeZoom =
+    Number.isFinite(initialZoom) && initialZoom > 0 ? initialZoom : 15;
   const bgColor =
     initialLayer === 'satellite'
       ? '#000000'
@@ -105,7 +114,6 @@ const generateHtml = (
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; margin: 0; padding: 0; background: ${bgColor}; overflow: hidden; }
@@ -222,8 +230,6 @@ const generateHtml = (
     }
   </style>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
   <script>
     if (typeof L === 'undefined') {
       document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\\/script>');
@@ -411,8 +417,8 @@ const generateHtml = (
       map = L.map('map', {
         zoomControl: false,
         attributionControl: true,
-        center: [${initialCenter.latitude}, ${initialCenter.longitude}],
-        zoom: ${initialZoom},
+        center: [${safeLat}, ${safeLng}],
+        zoom: ${safeZoom},
         minZoom: 3,
         maxBounds: [[-85, -180], [85, 180]],
         maxBoundsViscosity: 1.0,
@@ -532,7 +538,7 @@ const generateHtml = (
 
       setTimeout(function() {
         if (window.cacheSurrounding10km) {
-          window.cacheSurrounding10km(${initialCenter.latitude}, ${initialCenter.longitude});
+          window.cacheSurrounding10km(${safeLat}, ${safeLng});
         }
       }, 1000);
 
@@ -1036,6 +1042,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
             if (window.setRemoteStyleUrls && ${JSON.stringify(Boolean(remoteStyleRef.current))}) { window.setRemoteStyleUrls(${JSON.stringify(remoteStyleRef.current?.light || '')}, ${JSON.stringify(remoteStyleRef.current?.dark || '')}); }
             if (window.renderPolyline) { window.renderPolyline(${JSON.stringify(polyline || [])}, ${JSON.stringify(polylineColor)}, ${JSON.stringify(Boolean(polylineDash))}, ${JSON.stringify(Boolean(showCorridorHalo))}, ${JSON.stringify(corridorHaloColor)}); }
             if (window.set3DTilt) { window.set3DTilt(${JSON.stringify(Boolean(tilt3D))}); }
+            if (window.updateMapTheme) { window.updateMapTheme(${JSON.stringify(Boolean(isDark))}); }
             if (window.setMapLayer) { window.setMapLayer(${JSON.stringify(activeLayer)}); }
             true;
           `;
@@ -1068,6 +1075,19 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
           key={webViewKey}
           ref={webViewRef}
           originWhitelist={['*']}
+          onShouldStartLoadWithRequest={req => {
+            const url = (req?.url || '').trim();
+            if (!url || url === 'about:blank' || /^data:/i.test(url)) {
+              return true;
+            }
+            if (
+              /^(https?:\/\/|tel:|mailto:|sms:|smsto:|geo:|intent:)/i.test(url)
+            ) {
+              Linking.openURL(url).catch(() => {});
+              return false;
+            }
+            return false;
+          }}
           source={{
             html: initialHtmlRef.current,
           }}
@@ -1075,9 +1095,9 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
           javaScriptEnabled={true}
           domStorageEnabled={true}
           cacheEnabled={true}
-          mixedContentMode="always"
-          allowFileAccess={true}
-          allowUniversalAccessFromFileURLs={true}
+          mixedContentMode="never"
+          allowFileAccess={false}
+          allowUniversalAccessFromFileURLs={false}
           androidLayerType="hardware"
           scalesPageToFit={false}
           scrollEnabled={false}

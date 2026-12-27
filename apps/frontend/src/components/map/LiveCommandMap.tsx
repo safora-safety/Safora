@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, useMap } from 'react-leaflet';
 import { HazardReport } from '@safora/shared-types';
 import { HazardMarker } from './HazardMarker';
 import { SosBeacon } from './SosBeacon';
+import { isValidCoord } from '../../utils/coord';
 import { Layers } from 'lucide-react';
 
 interface LiveCommandMapProps {
@@ -18,7 +19,7 @@ interface LiveCommandMapProps {
 function MapCenterController({ lat, lng }: { lat: number; lng: number }) {
   const map = useMap();
   React.useEffect(() => {
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    if (isValidCoord(lat, lng)) {
       map.setView([lat, lng], map.getZoom());
     }
   }, [lat, lng, map]);
@@ -78,7 +79,7 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
 
   const tileConfigs: Record<
     'matrix' | 'tactical' | 'satellite' | 'osm',
-    { url: string; attribution: string; className?: string; label: string; maxZoom?: number; subdomains?: string }
+    { url: string; attribution: string; className?: string; label: string; maxZoom?: number; maxNativeZoom?: number; subdomains?: string }
   > = {
     matrix: {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
@@ -92,7 +93,8 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
       attribution: '&copy; Esri, DeLorme, NAVTEQ | SAFORA Operations',
       className: '',
       label: 'Tactical Gray',
-      maxZoom: 16,
+      maxNativeZoom: 16,
+      maxZoom: 18,
     },
     satellite: {
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -110,15 +112,11 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
     },
   };
 
-  const validHazards = hazards.filter(
-    (hazard) =>
-      Number.isFinite(Number(hazard.latitude)) &&
-      Number.isFinite(Number(hazard.longitude))
+  const validHazards = hazards.filter((hazard) =>
+    isValidCoord(hazard.latitude, hazard.longitude)
   );
-  const validSosAlerts = sosAlerts.filter(
-    (sos) =>
-      Number.isFinite(Number(sos.latitude)) &&
-      Number.isFinite(Number(sos.longitude))
+  const validSosAlerts = sosAlerts.filter((sos) =>
+    isValidCoord(sos.latitude, sos.longitude)
   );
   const waterloggingCount = validHazards.filter((h) =>
     (h.category || '').toLowerCase().includes('water')
@@ -145,6 +143,7 @@ export const LiveCommandMap: React.FC<LiveCommandMapProps> = ({
           url={tileConfigs[tileMode].url}
           className={tileConfigs[tileMode].className}
           maxZoom={tileConfigs[tileMode].maxZoom}
+          maxNativeZoom={tileConfigs[tileMode].maxNativeZoom}
           subdomains={tileConfigs[tileMode].subdomains || 'abc'}
           minZoom={3}
           noWrap={true}

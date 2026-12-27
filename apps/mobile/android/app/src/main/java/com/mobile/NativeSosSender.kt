@@ -1,6 +1,7 @@
 package com.mobile
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -30,6 +31,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -41,7 +43,7 @@ import java.util.concurrent.atomic.AtomicReference
 object NativeSosSender {
     private const val TAG = "NativeSosSender"
     private const val DEBOUNCE_MS = 3000L
-    private const val WAKELOCK_TIMEOUT_MS = 30_000L
+    private const val WAKELOCK_TIMEOUT_MS = 60_000L
     private const val MAX_STALE_LOCATION_AGE_MS = 15L * 60L * 1000L
     private const val FAILURE_CHANNEL_ID = "emergency_sos"
     private const val FAILURE_NOTIFICATION_ID = 9003
@@ -56,7 +58,21 @@ object NativeSosSender {
     private const val MAX_QUEUED_SMS_BATCHES = 20
     private const val MAX_RETRY_AGE_MS = 24L * 60L * 60L * 1000L
 
+    private sealed class RefreshResult {
+        data class Success(val token: String) : RefreshResult()
+        object Rejected : RefreshResult()
+        object TransientFailure : RefreshResult()
+    }
+
     private val lastTriggerElapsedMs = AtomicLong(0L)
+    private val lastTriggerInFlight = AtomicBoolean(false)
+    private val callbackLock = Any()
+    private val inFlightCallbacks = ArrayList<(Boolean, String) -> Unit>()
+    private val refreshLock = Any()
+    @Volatile
+    private var lastTriggerOk = false
+    @Volatile
+    private var lastTriggerLabel = "Sending..."
     private val lastAlertId = AtomicReference<String?>(null)
     private val retryQueueLock = Any()
     private val executor = Executors.newSingleThreadExecutor()
@@ -73,15 +89,55 @@ object NativeSosSender {
         onComplete: ((ok: Boolean, statusLabel: String) -> Unit)? = null,
     ) {
         val now = SystemClock.elapsedRealtime()
-        val prev = lastTriggerElapsedMs.get()
-        if (prev > 0L && now - prev < DEBOUNCE_MS) {
+        val isDebounced: Boolean
+        var debouncedOk = false
+        var debouncedLabel = ""
+        synchronized(callbackLock) {
+            val prev = lastTriggerElapsedMs.get()
+            if (prev > 0L && now - prev < DEBOUNCE_MS) {
+                isDebounced = true
+                if (lastTriggerInFlight.get()) {
+                    if (onComplete != null) {
+                        inFlightCallbacks.add(onComplete)
+                    }
+                    Log.d(TAG, "Coalescing debounced trigger ($triggerSource) onto in-flight request")
+                    return
+                }
+                debouncedOk = lastTriggerOk
+                debouncedLabel = lastTriggerLabel
+            } else {
+                lastTriggerElapsedMs.set(now)
+                lastTriggerInFlight.set(true)
+                lastTriggerOk = false
+                lastTriggerLabel = "Sending..."
+                if (onComplete != null) {
+                    inFlightCallbacks.add(onComplete)
+                }
+                isDebounced = false
+            }
+        }
+        if (isDebounced) {
             Log.d(TAG, "Ignoring debounced trigger ($triggerSource)")
-            onComplete?.invoke(true, "SOS Sent")
+            onComplete?.invoke(debouncedOk, debouncedLabel)
             return
         }
-        if (!lastTriggerElapsedMs.compareAndSet(prev, now)) {
-            onComplete?.invoke(true, "SOS Sent")
-            return
+
+        val notifyDone: (Boolean, String) -> Unit = { ok, label ->
+            val callbacksToInvoke: List<(Boolean, String) -> Unit>
+            synchronized(callbackLock) {
+                lastTriggerOk = ok
+                lastTriggerLabel = label
+                lastTriggerInFlight.set(false)
+                callbacksToInvoke = ArrayList(inFlightCallbacks)
+                inFlightCallbacks.clear()
+            }
+            for (cb in callbacksToInvoke) {
+                try {
+                    cb(ok, label)
+                } catch (e: Exception) {
+                    Log.w(TAG, "SOS completion callback error: ${e.message}")
+                }
+            }
         }
 
         val appCtx = context.applicationContext
@@ -110,7 +166,7 @@ object NativeSosSender {
                         "SOS Not Configured",
                         "Sign in to Safora and add guardians to enable lock-screen SOS.",
                     )
-                    onComplete?.invoke(false, "Sign In")
+                    notifyDone(false, "Sign In")
                     return@execute
                 }
 
@@ -153,7 +209,7 @@ object NativeSosSender {
                             "Please open Safora to sign in and send an SOS alert.",
                         )
                     }
-                    onComplete?.invoke(anySmsQueued, if (anySmsQueued) "SMS Sent" else "Open App")
+                    notifyDone(anySmsQueued, if (anySmsQueued) "SMS Sent" else "Open App")
                     return@execute
                 }
 
@@ -166,7 +222,34 @@ object NativeSosSender {
                     put("source", effectiveSource)
                 }
 
-                val (httpCode, bodyStr) = postSosWithSingleRetry(apiBase, token, payload.toString())
+                var activeToken = token
+                var (httpCode, bodyStr) = postSosWithSingleRetry(apiBase, activeToken, payload.toString())
+                if (httpCode == 401) {
+                    when (val refreshed = refreshAccessTokenSync(appCtx, apiBase, activeToken)) {
+                        is RefreshResult.Success -> {
+                            activeToken = refreshed.token
+                            val retryRes = postSosWithSingleRetry(apiBase, activeToken, payload.toString())
+                            httpCode = retryRes.first
+                            bodyStr = retryRes.second
+                        }
+                        RefreshResult.TransientFailure -> {
+                            Log.w(TAG, "Token refresh transiently failed during native SOS POST; queueing for retry")
+                            enqueuePendingSos(appCtx, payload, smsResults)
+                            if (!anySmsQueued) {
+                                showFailureNotification(
+                                    appCtx,
+                                    "SOS Alert Failed",
+                                    "Could not reach Safora servers. Saved for retry — tap to open the app or call 112.",
+                                )
+                            }
+                            notifyDone(anySmsQueued, if (anySmsQueued) "SMS Sent" else "Open App")
+                            return@execute
+                        }
+                        RefreshResult.Rejected -> {
+                            // Refresh token missing/expired/revoked; tokens cleared by refreshAccessTokenSync
+                        }
+                    }
+                }
                 if (httpCode !in 200..299) {
                     Log.w(TAG, "Native SOS POST failed HTTP $httpCode (source=$effectiveSource)")
                     val retryable = isRetryableStatus(httpCode)
@@ -174,7 +257,10 @@ object NativeSosSender {
                         enqueuePendingSos(appCtx, payload, smsResults)
                     }
                     if (httpCode == 401) {
-                        SecureTokenStore.clearTokenIfMatches(appCtx, token)
+                        SecureTokenStore.clearTokenIfMatches(appCtx, activeToken)
+                        if (SafeWalkService.latestAuthToken == activeToken) {
+                            SafeWalkService.latestAuthToken = ""
+                        }
                         showFailureNotification(
                             appCtx,
                             "SOS Could Not Reach Server",
@@ -195,7 +281,7 @@ object NativeSosSender {
                             },
                         )
                     }
-                    onComplete?.invoke(anySmsQueued, if (anySmsQueued) "SMS Sent" else "Open App")
+                    notifyDone(anySmsQueued, if (anySmsQueued) "SMS Sent" else "Open App")
                     return@execute
                 }
 
@@ -211,44 +297,80 @@ object NativeSosSender {
                 if (!alertId.isNullOrBlank()) {
                     setLastAlertId(appCtx, alertId)
                     // 3. Report queued SMS delivery rows + flush any carrier callbacks that beat the HTTP response
+                    var skipPendingSmsFlush = false
                     if (smsResults != null && smsResults.length() > 0) {
-                        val smsCode = postSmsStatusSync(apiBase, token, alertId, smsResults)
+                        var smsCode = postSmsStatusSync(apiBase, activeToken, alertId, smsResults)
+                        if (smsCode == 401) {
+                            when (val refreshed = refreshAccessTokenSync(appCtx, apiBase, activeToken)) {
+                                is RefreshResult.Success -> {
+                                    activeToken = refreshed.token
+                                    smsCode = postSmsStatusSync(apiBase, activeToken, alertId, smsResults)
+                                    if (smsCode == 401) {
+                                        skipPendingSmsFlush = true
+                                    }
+                                }
+                                RefreshResult.TransientFailure -> {
+                                    smsCode = -1
+                                    skipPendingSmsFlush = true
+                                }
+                                RefreshResult.Rejected -> {
+                                    skipPendingSmsFlush = true
+                                }
+                            }
+                        }
                         if (isRetryableStatus(smsCode)) {
                             enqueuePendingSms(appCtx, alertId, smsResults)
                         }
                     }
-                    flushPendingSmsOutcomes(appCtx, apiBase, token, alertId)
+                    if (!skipPendingSmsFlush) {
+                        activeToken = flushPendingSmsOutcomes(appCtx, apiBase, activeToken, alertId)
+                    }
 
-                    // 4. TRG-6 Approach A: attempt audio start if SafeWalkService is already alive
-                    if (SafeWalkService.isServiceAlive) {
-                        try {
-                            val audioIntent = Intent(appCtx, SafeWalkService::class.java).apply {
-                                action = SafeWalkService.ACTION_RECORD_AUDIO
-                                putExtra(SafeWalkService.EXTRA_ALERT_ID, alertId)
-                                putExtra(SafeWalkService.EXTRA_AUTH_TOKEN, token)
-                            }
-                            appCtx.startService(audioIntent)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Audio start skipped from background trigger: ${e.message}")
+                    // 4. TRG-6: Try to start ambient audio capture automatically only when exempt from
+                    // Android 12+ background FGS restrictions (pre-S, app foreground, or SafeWalkService alive).
+                    // Otherwise post the tap-to-record notification directly to avoid ForegroundServiceDidNotStartInTimeException.
+                    val hasMicPermission = ContextCompat.checkSelfPermission(
+                        appCtx,
+                        Manifest.permission.RECORD_AUDIO,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMicPermission) {
+                        val audioIntent = Intent(appCtx, SafeWalkService::class.java).apply {
+                            action = SafeWalkService.ACTION_RECORD_AUDIO
+                            putExtra(SafeWalkService.EXTRA_ALERT_ID, alertId)
+                            putExtra(SafeWalkService.EXTRA_AUTH_TOKEN, activeToken)
+                            putExtra(SafeWalkService.EXTRA_FALLBACK_PROMPT_ON_FAIL, true)
                         }
-                    } else if (
-                        ContextCompat.checkSelfPermission(
-                            appCtx,
-                            Manifest.permission.RECORD_AUDIO,
-                        ) == PackageManager.PERMISSION_GRANTED
-                    ) {
-                        // M6 Approach C: Android 11+ restricts starting a microphone FGS silently
-                        // from the background without user interaction or a visible activity.
-                        showTapToRecordAudioNotification(appCtx, alertId)
+                        val canStartMicFgs = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                            isAppProcessForeground() ||
+                            SafeWalkService.isServiceAlive
+                        if (!canStartMicFgs) {
+                            Log.i(TAG, "Skipping background mic FGS start on API ${Build.VERSION.SDK_INT}; posting tap-to-record notification")
+                            showTapToRecordAudioNotification(appCtx, alertId)
+                        } else {
+                            try {
+                                if (SafeWalkService.isServiceAlive) {
+                                    appCtx.startService(audioIntent)
+                                } else {
+                                    ContextCompat.startForegroundService(appCtx, audioIntent)
+                                }
+                                Log.i(TAG, "Requested automatic audio capture for alertId=$alertId (serviceAlive=${SafeWalkService.isServiceAlive})")
+                            } catch (e: IllegalStateException) {
+                                Log.w(TAG, "Auto audio start blocked by OS (${e.message}); falling back to tap notification")
+                                showTapToRecordAudioNotification(appCtx, alertId)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Auto audio start failed (${e.message}); falling back to tap notification")
+                                showTapToRecordAudioNotification(appCtx, alertId)
+                            }
+                        }
                     }
                 } else {
-                    flushPendingSmsOutcomes(appCtx, apiBase, token, null)
+                    activeToken = flushPendingSmsOutcomes(appCtx, apiBase, activeToken, null)
                 }
 
                 // 5. Best-effort flush of previously failed SOS requests now that server is reachable
-                flushPendingSosQueue(appCtx, apiBase, token)
+                flushPendingSosQueue(appCtx, apiBase, activeToken)
 
-                onComplete?.invoke(true, "SOS Sent")
+                notifyDone(true, "SOS Sent")
             } catch (e: Exception) {
                 Log.w(TAG, "NativeSosSender error: ${e.message}")
                 showFailureNotification(
@@ -256,7 +378,7 @@ object NativeSosSender {
                     "SOS Alert Failed",
                     "Unexpected error dispatching SOS. Tap to open Safora or call 112.",
                 )
-                onComplete?.invoke(false, "Open App")
+                notifyDone(false, "Open App")
             } finally {
                 releaseWakeLock(wakeLock)
             }
@@ -277,23 +399,135 @@ object NativeSosSender {
         executor.execute {
             try {
                 val alertId = getLastAlertId(appCtx)
-                val token = SecureTokenStore.getToken(appCtx)
+                var activeToken = SecureTokenStore.getToken(appCtx)
                 val apiBase = SecureTokenStore.getApiBaseUrl(appCtx)
-                if (alertId.isNullOrBlank() || token.isBlank()) {
+                if (alertId.isNullOrBlank() || activeToken.isBlank()) {
                     enqueuePendingSms(appCtx, alertId, results)
                     return@execute
                 }
-                val code = postSmsStatusSync(apiBase, token, alertId, results)
+                var code = postSmsStatusSync(apiBase, activeToken, alertId, results)
+                if (code == 401) {
+                    when (val refreshed = refreshAccessTokenSync(appCtx, apiBase, activeToken)) {
+                        is RefreshResult.Success -> {
+                            activeToken = refreshed.token
+                            code = postSmsStatusSync(apiBase, activeToken, alertId, results)
+                        }
+                        RefreshResult.TransientFailure -> code = -1
+                        RefreshResult.Rejected -> {
+                            // Refresh token missing/rejected; tokens cleared
+                        }
+                    }
+                }
                 if (isRetryableStatus(code)) {
                     enqueuePendingSms(appCtx, alertId, results)
                 } else if (code in 200..299) {
-                    flushPendingSmsOutcomes(appCtx, apiBase, token, alertId)
-                    flushPendingSosQueue(appCtx, apiBase, token)
+                    activeToken = flushPendingSmsOutcomes(appCtx, apiBase, activeToken, alertId)
+                    flushPendingSosQueue(appCtx, apiBase, activeToken)
                 }
             } finally {
                 releaseWakeLock(wakeLock)
                 onDone?.invoke()
             }
+        }
+    }
+
+    private fun refreshAccessTokenSync(
+        appCtx: Context,
+        apiBase: String,
+        failedAccessToken: String,
+    ): RefreshResult {
+        synchronized(refreshLock) {
+            val currentStored = SecureTokenStore.getToken(appCtx)
+            if (currentStored.isNotBlank() && currentStored != failedAccessToken) {
+                return RefreshResult.Success(currentStored)
+            }
+            val refreshToken = SecureTokenStore.getRefreshToken(appCtx)
+            if (refreshToken.isBlank()) {
+                SecureTokenStore.clearTokenIfMatches(appCtx, failedAccessToken)
+                if (SafeWalkService.latestAuthToken == failedAccessToken) {
+                    SafeWalkService.latestAuthToken = ""
+                }
+                return RefreshResult.Rejected
+            }
+            val bodyJson = JSONObject().apply {
+                put("refreshToken", refreshToken)
+            }.toString()
+            val req = Request.Builder()
+                .url("$apiBase/auth/refresh")
+                .addHeader("Content-Type", "application/json")
+                .post(bodyJson.toRequestBody("application/json".toMediaType()))
+                .build()
+            return try {
+                httpClient.newCall(req).execute().use { resp ->
+                    val respBody = resp.body?.string().orEmpty()
+                    when {
+                        resp.code in 200..299 -> {
+                            val json = try { JSONObject(respBody) } catch (_: Exception) { JSONObject() }
+                            val newAccess = if (!json.isNull("token")) json.optString("token", "").trim() else ""
+                            val newRefresh = if (!json.isNull("refreshToken")) json.optString("refreshToken", "").trim() else ""
+                            if (newAccess.isBlank()) {
+                                Log.w(TAG, "Auth refresh succeeded without access token")
+                                RefreshResult.Rejected
+                            } else {
+                                SecureTokenStore.saveTokenOnly(appCtx, newAccess)
+                                SafeWalkService.latestAuthToken = newAccess
+                                SafeWalkService.activeInstance?.get()?.setAuthToken(newAccess)
+                                if (newRefresh.isNotBlank()) {
+                                    SecureTokenStore.saveRefreshToken(appCtx, newRefresh)
+                                }
+                                Log.i(TAG, "Refreshed native access token successfully")
+                                RefreshResult.Success(newAccess)
+                            }
+                        }
+                        resp.code == 401 || resp.code == 403 -> {
+                            val errCode = if (resp.code == 401) {
+                                val errJson = try { JSONObject(respBody) } catch (_: Exception) { null }
+                                if (errJson != null && !errJson.isNull("code")) {
+                                    errJson.optString("code", "").trim()
+                                } else {
+                                    ""
+                                }
+                            } else {
+                                ""
+                            }
+                            if (errCode == "TOKEN_ALREADY_ROTATED") {
+                                Log.w(TAG, "Auth refresh returned TOKEN_ALREADY_ROTATED; keeping stored credentials")
+                                RefreshResult.TransientFailure
+                            } else {
+                                Log.w(TAG, "Auth refresh rejected (HTTP ${resp.code}); clearing stored credentials")
+                                if (SecureTokenStore.getRefreshToken(appCtx) == refreshToken) {
+                                    SecureTokenStore.clearRefreshToken(appCtx)
+                                    SecureTokenStore.clearTokenIfMatches(appCtx, failedAccessToken)
+                                    if (SafeWalkService.latestAuthToken == failedAccessToken) {
+                                        SafeWalkService.latestAuthToken = ""
+                                    }
+                                }
+                                RefreshResult.Rejected
+                            }
+                        }
+                        else -> {
+                            Log.w(TAG, "Auth refresh returned transient HTTP ${resp.code}")
+                            RefreshResult.TransientFailure
+                        }
+                    }
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "Network error refreshing auth token: ${e.message}")
+                RefreshResult.TransientFailure
+            } catch (e: Exception) {
+                Log.w(TAG, "Unexpected error refreshing auth token: ${e.message}")
+                RefreshResult.TransientFailure
+            }
+        }
+    }
+
+    private fun isAppProcessForeground(): Boolean {
+        return try {
+            val state = ActivityManager.RunningAppProcessInfo()
+            ActivityManager.getMyMemoryState(state)
+            state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -391,17 +625,19 @@ object NativeSosSender {
         }
     }
 
-    private fun flushPendingSosQueue(context: Context, apiBase: String, token: String) {
-        if (token.isBlank()) return
+    private fun flushPendingSosQueue(context: Context, apiBase: String, initialToken: String): String {
+        var currentToken = initialToken
+        if (currentToken.isBlank()) return currentToken
         val snapshot = synchronized(retryQueueLock) {
             val raw = pruneAndCap(readQueue(context, KEY_PENDING_SOS_QUEUE), MAX_QUEUED_SOS)
             writeQueue(context, KEY_PENDING_SOS_QUEUE, raw)
             raw
         }
-        if (snapshot.length() == 0) return
+        if (snapshot.length() == 0) return currentToken
 
         val remaining = JSONArray()
         var stopSending = false
+        var refreshedOnce = false
         for (i in 0 until snapshot.length()) {
             val entry = snapshot.optJSONObject(i) ?: continue
             if (stopSending) {
@@ -409,7 +645,28 @@ object NativeSosSender {
                 continue
             }
             val payload = entry.optJSONObject("payload") ?: continue
-            val (code, bodyStr) = postSosSingleAttempt(apiBase, token, payload.toString())
+            var (code, bodyStr) = postSosSingleAttempt(apiBase, currentToken, payload.toString())
+            if (code == 401 && !refreshedOnce) {
+                refreshedOnce = true
+                when (val refreshed = refreshAccessTokenSync(context, apiBase, currentToken)) {
+                    is RefreshResult.Success -> {
+                        currentToken = refreshed.token
+                        val retryRes = postSosSingleAttempt(apiBase, currentToken, payload.toString())
+                        code = retryRes.first
+                        bodyStr = retryRes.second
+                    }
+                    RefreshResult.TransientFailure -> {
+                        remaining.put(entry)
+                        stopSending = true
+                        continue
+                    }
+                    RefreshResult.Rejected -> {
+                        remaining.put(entry)
+                        stopSending = true
+                        continue
+                    }
+                }
+            }
             when {
                 code in 200..299 -> {
                     val json = try { JSONObject(bodyStr) } catch (_: Exception) { JSONObject() }
@@ -422,7 +679,18 @@ object NativeSosSender {
                     Log.i(TAG, "Flushed queued native SOS (alertId=$retryAlertId)")
                     val smsResults = entry.optJSONArray("smsResults")
                     if (!retryAlertId.isNullOrBlank() && smsResults != null && smsResults.length() > 0) {
-                        val smsCode = postSmsStatusSync(apiBase, token, retryAlertId, smsResults)
+                        var smsCode = postSmsStatusSync(apiBase, currentToken, retryAlertId, smsResults)
+                        if (smsCode == 401 && !refreshedOnce) {
+                            refreshedOnce = true
+                            when (val refreshed = refreshAccessTokenSync(context, apiBase, currentToken)) {
+                                is RefreshResult.Success -> {
+                                    currentToken = refreshed.token
+                                    smsCode = postSmsStatusSync(apiBase, currentToken, retryAlertId, smsResults)
+                                }
+                                RefreshResult.TransientFailure -> smsCode = -1
+                                RefreshResult.Rejected -> {}
+                            }
+                        }
                         if (isRetryableStatus(smsCode)) {
                             enqueuePendingSms(context, retryAlertId, smsResults)
                         }
@@ -444,24 +712,27 @@ object NativeSosSender {
         synchronized(retryQueueLock) {
             writeQueue(context, KEY_PENDING_SOS_QUEUE, pruneAndCap(remaining, MAX_QUEUED_SOS))
         }
+        return currentToken
     }
 
     private fun flushPendingSmsOutcomes(
         context: Context,
         apiBase: String,
-        token: String,
+        initialToken: String,
         fallbackAlertId: String?,
-    ) {
-        if (token.isBlank()) return
+    ): String {
+        var currentToken = initialToken
+        if (currentToken.isBlank()) return currentToken
         val snapshot = synchronized(retryQueueLock) {
             val raw = pruneAndCap(readQueue(context, KEY_PENDING_SMS_QUEUE), MAX_QUEUED_SMS_BATCHES)
             writeQueue(context, KEY_PENDING_SMS_QUEUE, raw)
             raw
         }
-        if (snapshot.length() == 0) return
+        if (snapshot.length() == 0) return currentToken
 
         val remaining = JSONArray()
         var stopSending = false
+        var refreshedOnce = false
         for (i in 0 until snapshot.length()) {
             val entry = snapshot.optJSONObject(i) ?: continue
             if (stopSending) {
@@ -475,7 +746,22 @@ object NativeSosSender {
                 remaining.put(entry)
                 continue
             }
-            val code = postSmsStatusSync(apiBase, token, targetAlertId, results)
+            var code = postSmsStatusSync(apiBase, currentToken, targetAlertId, results)
+            if (code == 401 && !refreshedOnce) {
+                refreshedOnce = true
+                when (val refreshed = refreshAccessTokenSync(context, apiBase, currentToken)) {
+                    is RefreshResult.Success -> {
+                        currentToken = refreshed.token
+                        code = postSmsStatusSync(apiBase, currentToken, targetAlertId, results)
+                    }
+                    RefreshResult.TransientFailure, RefreshResult.Rejected -> {
+                        entry.put("alertId", targetAlertId)
+                        remaining.put(entry)
+                        stopSending = true
+                        continue
+                    }
+                }
+            }
             when {
                 code in 200..299 -> {
                     Log.i(TAG, "Flushed queued SMS status callback (alertId=$targetAlertId)")
@@ -498,6 +784,7 @@ object NativeSosSender {
         synchronized(retryQueueLock) {
             writeQueue(context, KEY_PENDING_SMS_QUEUE, pruneAndCap(remaining, MAX_QUEUED_SMS_BATCHES))
         }
+        return currentToken
     }
 
     private fun postSosSingleAttempt(
@@ -641,7 +928,14 @@ object NativeSosSender {
         } catch (_: Exception) {}
     }
 
-    private fun showTapToRecordAudioNotification(context: Context, alertId: String) {
+    internal fun cancelTapToRecordAudioNotification(context: Context) {
+        try {
+            context.getSystemService(NotificationManager::class.java)
+                ?.cancel(AUDIO_PROMPT_NOTIFICATION_ID)
+        } catch (_: Exception) {}
+    }
+
+    internal fun showTapToRecordAudioNotification(context: Context, alertId: String) {
         try {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -306,7 +306,7 @@ export const ProfileScreen: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [user, isGuest]);
+  }, [user?.id, isGuest]);
 
   const saveCustomContacts = async (updated: Contact[]) => {
     setCustomContacts(updated);

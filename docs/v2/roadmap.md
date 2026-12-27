@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | V2 – **Implemented** (Phases 0–8, version 2.0.0; deferred: `TRK-6`, `ADM-5`, `MAP-2`, dormant `AGE-2`, `PUB-1..5`) |
+| **Version** | V2 – **Implemented** (Phases 0–8, version 2.0.0; deferred / intentionally left out: `TRK-6`, `ADM-5`, `MAP-2`, dormant `AGE-2`, `PUB-1..5`) |
 | **Scope** | Everything beyond the V1 college release (see [`../v1/tasks.md`](../v1/tasks.md)) and short of the research items in [`../v3/`](../v3/README.md) |
 | **Status labels** | 🗓 planned · ✅ done · 📄 documented only · 🔬 needs a test or check |
 | **Sizes** | **S** about 1.5 focused days · **M** about 5 · **L** about 12 · **XL** about 25 |
@@ -109,10 +109,10 @@ gantt
 | SEC-2 | Public report responses: remove `userId`, e-mail and phone; show a display name only; per-report "show my name" toggle; forced anonymity for sensitive categories (recommended) | S | – |
 | SEC-3 | `report_confirmations` (unique per report and user), block self-confirmation, per-user limit | S | – |
 | SEC-4 | Correct overclaiming copy; add the "not a replacement for 112" notice | S | – |
-| SEC-7 | Per-user duress PIN in secure storage; reject trivial PINs | S | – |
+| SEC-7 | Per-user duress PIN & codeword encrypted on server (`011_encrypted_safety_codes.sql`, `users.duress_pin_enc` / `users.duress_codeword_enc`, AES-256-GCM using `MEDICAL_CARD_ENC_KEY`) with mobile Keychain auto-backfill + eye reveal toggle in Settings; reject trivial PINs | S | – |
 | SEC-8 | Settings: persist the toggles and wire them to behaviour, or remove those that do nothing | S | – |
 | SEC-9 | Remove or clearly label sample data in the admin console | S | – |
-| SEC-10 | Use the moderator role (permission split, abuse-flag queue) – added 22 Sep 2026 | M | – |
+| SEC-10 | Moderator role (`GET /api/users` PII-masked + name-only search, `GET /api/users/stats`, `GET /api/abuse-flags/mine`; admin-only `POST /api/users` with `staff-welcome` email, `PATCH /api/users/:id/role` with `role-updated` email, `PATCH /api/users/:id/status`, abuse-flag queue) – added 22 Sep 2026 | M | – |
 
 ### Phase 1 – Real escalation (M3)
 
@@ -123,8 +123,8 @@ gantt
 | ACC-5-lite | Guardian handshake in the app: `pending → verified → revoked`; the guardian must be a Safora user with a verified e-mail | M | ACC-2 |
 | TRK-9-lite | Fan-out: FCM push, in-app inbox, delivery log, guardian "I'm on it" and all-clear | M | TRK-4 |
 | TRK-2 | Mobile Socket.IO client with JWT, rooms and reconnection | M | TRK-1 |
-| TRK-3 | Admin live radar on real data | M | TRK-2, SEC-9 |
-| TRK-8 | On-device SMS from the user's SIM (APK flavour) with delivery status | M | – |
+| TRK-3 | Admin live radar on real data (live evidence audio auto-play disabled in `SocketContext.tsx`, buffered for on-demand playback; `AudioPlayer.tsx` resumes suspended `AudioContext`, falls back to `audio.seekable`, resets `isPlaying` on error, keyed by URL/id) | M | TRK-2, SEC-9 |
+| TRK-8 | `SEND_SMS` / `SmsSentReceiver` intentionally removed from `apk` flavor (`SMS_SUPPORTED = false`); manual `sms:` composer retained in `HomeScreen.tsx`; backend `POST /api/sos/:id/sms-status` kept only for backward compatibility | M | – |
 | TRK-5 | Check-in timer ("Safety Check") | M | TRK-4 |
 | TRK-11 | Escalation ladder with priority-tier delivery, replacing simultaneous broadcast – added 22 Sep 2026 | M | TRK-9-lite |
 | TRK-10 | Battery dead-man's switch: 30-second cancel, repeats every 5 per cent drop – added 22 Sep 2026 | M | TRK-9-lite |
@@ -135,20 +135,20 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 
 | ID | Item | Size | Depends |
 |---|---|:---:|---|
-| MAP-1 | English and India basemap with OpenFreeMap (a MapLibre layer inside the existing Leaflet map), visible attribution, remove OpenStreetMap prefetch | M | – |
+| MAP-1 | Active client default/street basemap is key-free Esri `World_Street_Map` (`.dark-canvas-tiles` CSS inversion in dark mode, full color in light/street mode); no CARTO URLs in `src` (`geoController.ts` retains OpenFreeMap defaults and `OpenMapView.tsx` retains unused MapLibre fallback code) | M | – |
 | MAP-3 | Search v2: backend proxy, bounding-box tiers, `lang=en`, bias tuning, curated local places, cache | M | SEC-1 |
 | MAP-4 | Routing service with providers; real profiles for walk, scooter, car and bike; driving mode in the radar | L | SEC-1 |
 | MAP-5 | Turn-by-turn navigation with voice, earphone-only and haptic options, re-routing | L | MAP-4 |
 | MAP-6 | Safest route: hazard ranking, lit streets for walking | M | MAP-4, MAP-9 |
 | MAP-9 | Category-specific decay and "still there / cleared" confirmations | M | SEC-3 |
-| MAP-2 | Offline region packs (PMTiles), also the fallback if the tile host disappears | M | – |
-| MAP-7 | Safe places overlay | M | MAP-1 |
+| MAP-2 | Offline region packs (PMTiles) — **deferred / intentionally left out** | M | – |
+| MAP-7 | Safe places overlay (`GET /api/safe-places/nearby`, default 5000 m radius, supplements with 30-min cached Overpass API when DB rows < 10) | M | MAP-1 |
 | MAP-8 | Hazard proximity alerts (geohash FCM topics) | M | SEC-8 |
 | MAP-7b | "Safe stop" verified local spots – added 22 Sep 2026 | M | MAP-7 |
 | MAP-9c | Reporter trust score – added 22 Sep 2026 | S | MAP-9 |
 | MAP-9d | Duplicate and near-duplicate report detection – added 22 Sep 2026 | S | MAP-9 |
 | MAP-9e | Photo EXIF sanity check (weak signal only) – added 22 Sep 2026 | S | SYN-3 (V1) |
-| WX-1 | Weather overlay (Open-Meteo), see [`environmental-hazards.md`](./environmental-hazards.md) – added 22 Sep 2026 | M | MAP-9 |
+| WX-1 | Weather overlay (Open-Meteo) — animated `WeatherGreetingCard` on Home (no location/score inside card, no weather/advisory banner on `MapScreen`), direct Open-Meteo fallback in `environmentService.ts` – added 22 Sep 2026 | M | MAP-9 |
 | WX-2 | Earthquake advisories (USGS) – added 22 Sep 2026 | M | LOC-3 |
 | WX-3 | Static seismic-zone weighting – added 22 Sep 2026 | S | MAP-9 |
 
@@ -161,10 +161,10 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 | ACC-3 | Forgot and reset password (code); sign out of all sessions | M | ACC-1, SEC-5 |
 | ACC-4 | "Password changed" and "Account deleted" notices | S | ACC-1 |
 | SEC-5 | Session hardening: short access token, rotating refresh token, secure storage, `token_version` | M | – |
-| SEC-6 | Account deletion (API and in-app) with data removed per `security-privacy-compliance.md` §2 | M | SEC-5 |
-| AGE-1 | Age policy screen and sign-up gate (18+ at launch; designed for a later teen mode) | S | – |
+| SEC-6 | Account deletion (7-day admin-reviewed flow, `010_deletion_requests_and_profile_photo.sql`) & profile photo upload/removal (`POST/DELETE /api/users/me/avatar`) | M | SEC-5 |
+| AGE-1 | Age policy screen and sign-up gate (18+ at launch; `age_confirmed_18_plus`, `age_confirmed_at`, `consents`) | S | – |
 | MED-1 | Optional emergency medical card, encrypted, visible only during an SOS | M | – |
-| AGE-2 | `parent-of` relationship (data model only; teen mode stays gated on PUB-4) – added 22 Sep 2026 | S | AGE-1 |
+| AGE-2 | `parent-of` relationship (dormant `parent_links` table only; **deferred**, teen mode stays gated on `PUB-4`) – added 22 Sep 2026 | S | AGE-1 |
 
 ### Phase 4 – No-unlock triggers (M6)
 
@@ -173,18 +173,18 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 | TRG-1 | Native Kotlin module: secure token store and a native SOS sender (HTTPS and SMS) | L | SEC-5, TRK-8 | |
 | TRG-2 | "Guard" standalone foreground service with a battery and auto-start checklist | M | TRG-1 | The Safe Walk foreground service already exists in V1 (`SafeWalkService.kt`) |
 | TRG-3 | Quick Settings tile, notification action and widget | M | TRG-1 | Standalone trigger outside active walks |
-| TRG-6 | Cold locked-screen audio evidence for standalone triggers | S | TRG-2 | Dual-pipe audio already works in V1 for Safe Walks |
-| TRG-4 | Volume-pattern trigger through an AccessibilityService (opt-in) | L | TRG-2 | |
+| TRG-6 | Locked-screen / hardware volume SOS audio (`NativeSosSender.kt` / `SafeWalkService.kt` try `startService` / `ContextCompat.startForegroundService` with `ACTION_RECORD_AUDIO` immediately when `RECORD_AUDIO` is granted, falling back to tap-to-record notification only if Android blocks background mic FGS) | S | TRG-2 | Dual-pipe audio already works in V1 for Safe Walks |
+| TRG-4 | Volume-pattern trigger via `VolumePanicAccessibilityService` (opt-in; only remaining privileged service in `apk` flavor) | L | TRG-2 | |
 | TRG-5 | Shake trigger (opt-in) | S | TRG-2 | |
 
 ### Phase 5 – Chat (M7, staged)
 
 | ID | Item | Size | Depends |
 |---|---|:---:|---|
-| CHT-1 | Thread attached to a Safe Walk or SOS: quick replies and text; delivered and read ticks; Socket.IO and FCM | L | TRK-2, ACC-5 |
+| CHT-1 | Thread attached to a Safe Walk or SOS (room `chat:{threadId}`); 5th bottom tab `Chat` (`ChatScreen.tsx`); `SafeWalkScreen.tsx` kept minimal (SOS, Hold to Complete, Cancel) | L | TRK-2, ACC-5 |
 | CHT-2 | One-to-one text chat between mutually accepted contacts; block, mute, report; rate limits | L | CHT-1 |
 | CHT-3 | Voice notes and images between accepted contacts; size and duration caps; signed URLs; auto-expiry | XL | CHT-2 |
-| CHT-4 | Codeword or duress phrase in chat that silently triggers an SOS – added 22 Sep 2026 | S | CHT-1 |
+| CHT-4 | Codeword or duress phrase in chat that silently triggers an SOS (synced with encrypted `users.duress_codeword_enc` in `011`) – added 22 Sep 2026 | S | CHT-1 |
 
 *Not planned:* groups, public chat, chat with strangers, files of any type.
 
@@ -199,31 +199,31 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 | LOC-2 | Uttarakhand hazard categories and severity guidance | S |
 | LOC-3 | Sachet advisory ingestion and admin broadcast | M |
 | LOC-4 | Audit-style rating fields | M |
-| TRK-6 | Guardian web tracking link for guardians without the app – deferred | L |
+| TRK-6 | Guardian web tracking link for guardians without the app — **deferred / intentionally left out** | L |
 | ADM-1 | Dispatch workflow: assign responder, notes, call-back log, audit trail | M |
 | ADM-3 | Analytics: time-of-day heat map and response-time metrics | M |
 | ADM-4 | PDF evidence packet (forensic incident dossier) | M |
-| ADM-5 | Municipal 112 ERSS and campus CAD connector (CAP protocol and web-hooks) | M |
-| PUB-1 | Terms of use, privacy policy and grievance contact, drafted from a template and checked by a qualified person | M |
-| PUB-2 | Hosting upgrade to an always-on instance and a paid database before real users | S |
-| PUB-3 | Moderation tools: report queue for hazards and chat reports, block lists | M |
-| PUB-4 | Legal review: DPDP, minors, chat and media, audio recording | M |
-| PUB-5 | Support contact and an in-app "report a problem" | S |
+| ADM-5 | Municipal 112 ERSS and campus CAD connector (CAP protocol and web-hooks) — **deferred / intentionally left out** | M |
+| PUB-1 | Terms of use, privacy policy and grievance contact — **deferred / external ops** | M |
+| PUB-2 | Hosting upgrade to an always-on instance and a paid database — **deferred / external ops** | S |
+| PUB-3 | Moderation tools: report queue for hazards and chat reports, block lists — **deferred / external ops** | M |
+| PUB-4 | Legal review: DPDP, minors, chat and media, audio recording — **deferred / external ops** | M |
+| PUB-5 | Support contact and an in-app "report a problem" — **deferred / external ops** | S |
 
 ### Engineering (continuous)
 
 | ID | Item | Size |
 |---|---|:---:|
-| ENG-1 | Custom `apps/backend/scripts/migrate.ts` SQL runner (`001`–`009`), indexes, removed `typeorm`, seed in `scripts/` | M |
+| ENG-1 | Custom `apps/backend/scripts/migrate.ts` SQL runner (`001`–`011`, 32 unique app/migration tables, 35 total in Neon incl. 3 PostGIS built-ins), indexes, removed `typeorm`, seed in `scripts/` | M |
 | ENG-3 | PostGIS integration tests and Maestro flows for SOS and Safe Walk | L |
-| ENG-4 | CI: lint, gitleaks, CodeQL, Dependabot, Android build, coverage gate | M |
+| ENG-4 | CI (`ci.yml`): shared-types build, backend/frontend/mobile builds+typecheck+tests, informational `npm audit`, working-tree `gitleaks` (Dependabot removed; no CodeQL, lint, Android build, or coverage gate jobs) | M |
 | ENG-5 | Structured logs, a database-checking health endpoint, optional Sentry | M |
 | ENG-7 | In-app update check through GitHub Releases; release-signing procedure | M |
 | ENG-8 | Scheduled database dump and restore drill | S |
 
 ENG-2 (screen refactoring) and ENG-6 (OpenAPI) follow after public v1.
 
-**Dropped.** TRK-7 Telegram bot (decision Y3); the `volunteer_responder` role and all institution-scoped features (aggregate organisation data, `org_admin`), because both depend on external adoption. **Deferred.** TRK-6 tracking link, ADM-2 campus console and the campus pilot (replaced by the closed beta).
+**Dropped.** TRK-7 Telegram bot (decision Y3); the `volunteer_responder` role and all institution-scoped features (aggregate organisation data, `org_admin`), because both depend on external adoption. **Deferred / intentionally left out.** `ADM-5` (112/CAD connector), `TRK-6` (tracking link), `MAP-2` (PMTiles packs), dormant `AGE-2` (`parent_links` awaiting legal review), `PUB-1..5` (external ops), ADM-2 campus console and the campus pilot (replaced by the closed beta).
 
 ## 5. How the Support Member Can Help (no coding)
 

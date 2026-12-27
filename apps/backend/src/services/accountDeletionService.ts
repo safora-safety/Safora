@@ -300,7 +300,7 @@ export class AccountDeletionService {
         [userId],
       ),
       db.query(
-        `SELECT audio_url FROM notifications WHERE (user_id = $1 OR sender_id = $1) AND audio_url IS NOT NULL;`,
+        `SELECT audio_url FROM notifications WHERE sender_id = $1 AND audio_url IS NOT NULL;`,
         [userId],
       ),
       db.query(

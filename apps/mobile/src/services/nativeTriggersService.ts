@@ -16,6 +16,8 @@ export interface NativeSosContact {
 
 interface SaforaTriggersNative {
   getFlavorInfo(): Promise<NativeFlavorInfo>;
+  getNativeTokens?(): Promise<{ token?: string; refreshToken?: string }>;
+  syncNativeRefreshToken?(refreshToken: string): Promise<boolean>;
   syncNativeSosConfig(
     token: string,
     apiBaseUrl: string | null,
@@ -82,6 +84,24 @@ export function mapEligibleSmsContacts(
           : 1) as 1 | 2 | 3,
     }))
     .filter(c => Number.isFinite(c.id) && c.id > 0);
+}
+
+export async function getNativeTokens(): Promise<{
+  token: string;
+  refreshToken: string;
+} | null> {
+  const mod = getNativeModule();
+  if (!mod?.getNativeTokens) return null;
+  try {
+    const res = await mod.getNativeTokens();
+    return {
+      token: typeof res?.token === 'string' ? res.token : '',
+      refreshToken:
+        typeof res?.refreshToken === 'string' ? res.refreshToken : '',
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function getFlavorInfo(): Promise<NativeFlavorInfo> {

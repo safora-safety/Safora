@@ -153,13 +153,20 @@ export const fetchSmartRoutes = async (params: {
   prefer?: 'fastest' | 'safest';
   language?: 'en' | 'hi';
 }): Promise<RouteResponse> => {
+  let lang: 'en' | 'hi' = params.language ?? 'en';
+  if (!params.language) {
+    try {
+      const saved = await AsyncStorage.getItem('@safora_pref_language');
+      if (saved === 'hi') lang = 'hi';
+    } catch {}
+  }
   const res = await apiClient.post<RouteResponse>('/route', {
     from: { lat: params.start.latitude, lng: params.start.longitude },
     to: { lat: params.end.latitude, lng: params.end.longitude },
     mode: params.mode,
     alternatives: params.alternatives ?? true,
     prefer: params.prefer ?? 'fastest',
-    language: params.language ?? 'en',
+    language: lang,
   });
   return res.data;
 };
@@ -250,7 +257,7 @@ export const fetchFootRoute = async (
     console.warn('[RoutingService] Backend /api/route walk failed:', err);
   }
 
-  const multiModal = await fetchMultiModalRoute(start, end);
+  const multiModal = await fetchMultiModalRoute(start, end, 'walk');
   return {
     coordinates: multiModal.coordinates,
     distanceMeters: multiModal.distanceMeters,

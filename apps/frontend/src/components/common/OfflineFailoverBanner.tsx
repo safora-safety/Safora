@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { WifiOff, RefreshCw } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
+import { socketService } from '../../services/socketService';
 
 interface OfflineFailoverBannerProps {
   onManualReconnect?: () => void;
@@ -13,7 +14,27 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
 }) => {
   const { isConnected } = useSocket();
   const [isReconnecting, setIsReconnecting] = React.useState(false);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const effectiveConnected = isOfflineOverride !== undefined ? !isOfflineOverride : isConnected;
+
+  useEffect(() => {
+    if (effectiveConnected) {
+      setIsReconnecting(false);
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    }
+  }, [effectiveConnected]);
+
+  useEffect(() => {
+    return () => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   if (effectiveConnected) return null;
 
@@ -22,8 +43,13 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
     if (onManualReconnect) {
       onManualReconnect();
     } else {
-      window.location.reload();
+      socketService.connect();
     }
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = setTimeout(() => {
+      setIsReconnecting(false);
+      reconnectTimerRef.current = null;
+    }, 5000);
   };
 
   return (

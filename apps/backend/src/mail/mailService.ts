@@ -215,7 +215,7 @@ export class MailService {
           [email],
         );
         if (bounceRes.rows[0]?.email_bounced_at) {
-          const safeVars = OTP_TEMPLATES.has(template) ? {} : vars;
+          const safeVars = REDACT_VARS_TEMPLATES.has(template) ? {} : vars;
           const skipRes = await db.query(
             `INSERT INTO email_outbox (to_email, template, vars, priority, status, last_error)
              VALUES ($1, $2, $3::jsonb, $4, 'skipped', 'Skipped: recipient marked bounced/complained')

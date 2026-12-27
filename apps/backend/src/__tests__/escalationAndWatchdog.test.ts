@@ -725,7 +725,7 @@ describe("V2 Phase 3 — Full Escalation Engine", () => {
         .mockResolvedValueOnce();
       jest
         .spyOn(JourneyRepository, "updateLastLocation")
-        .mockResolvedValueOnce();
+        .mockResolvedValueOnce({ id: 6001 });
       jest
         .spyOn(UserRepository, "findById")
         .mockResolvedValueOnce({ id: 1, name: "Asha" } as any);

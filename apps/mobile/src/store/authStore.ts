@@ -18,6 +18,7 @@ import {
   getAccessToken,
   getJwtExpiryMs,
   getRefreshToken,
+  reconcileTokensWithNative,
   setAuthTokens,
 } from '../services/tokenService';
 import { useJourneyStore } from './journeyStore';
@@ -26,6 +27,13 @@ import { AudioRecorderService } from '../services/audioRecorderService';
 import { guardianSosService } from '../services/guardianSosService';
 import { clearDuressPin } from '../services/duressPinService';
 import { clearDuressCodeword } from '../services/duressCodewordService';
+import {
+  clearSafetyCodesDirty,
+  clearSafetyCodesOwnerAndData,
+  getSafetyCodesOwnerId,
+  SAFETY_CODES_DIRTY_KEY,
+  SAFETY_CODES_OWNER_KEY,
+} from '../services/safetyCodesSyncService';
 import { ChatService } from '../services/chatService';
 import {
   clearNativeSosConfig,
@@ -136,12 +144,35 @@ function scheduleProactiveRefresh(accessToken: string | null): void {
   }, delayMs);
 }
 
-function pushTokenToNativeService(token: string, userName?: string | null): void {
+function pushTokenToNativeService(
+  token: string,
+  userName?: string | null,
+  refreshToken?: string | null,
+): void {
   if (Platform.OS === 'android' && token && token !== 'guest-session-token') {
     try {
       NativeModules.SafeWalkService?.updateAuthToken?.(token)?.catch?.(
         () => {},
       );
+    } catch {}
+    try {
+      if (typeof NativeModules.SaforaTriggers?.syncNativeRefreshToken === 'function') {
+        if (refreshToken) {
+          NativeModules.SaforaTriggers.syncNativeRefreshToken(refreshToken)?.catch?.(
+            () => {},
+          );
+        } else {
+          getRefreshToken()
+            .then(rt => {
+              if (rt) {
+                NativeModules.SaforaTriggers?.syncNativeRefreshToken?.(rt)?.catch?.(
+                  () => {},
+                );
+              }
+            })
+            .catch(() => {});
+        }
+      }
     } catch {}
     const resolvedName = userName ?? useAuthStore.getState().user?.name ?? null;
     syncNativeSosConfig({ token, userName: resolvedName }).catch(() => {});
@@ -221,15 +252,64 @@ function normalizeUser(u: UserProfile): UserProfile {
   };
 }
 
+const PENDING_REPORTS_OWNER_KEY = '@safora_pending_reports_owner_id';
+const CHAT_QUEUE_OWNER_KEY = '@safora_chat_queue_owner_id';
+
 const SESSION_DATA_KEYS = [
   '@safora_active_journey_session',
   '@safora_offline_pending_reports',
   '@safora_cached_nearby_hazards',
   '@safora_last_known_location',
   '@safora_custom_emergency_contacts',
+  '@safora_recent_places',
   '@safora_pref_guard_mode',
   '@safora_pref_shake_trigger',
 ];
+
+async function reconcileAccountOwnersOnSignIn(
+  incomingUserId: string | number,
+  prevUserId?: string | number | null,
+): Promise<void> {
+  const nextId = String(incomingUserId);
+  if (prevUserId && String(prevUserId) !== nextId) {
+    await clearUserSessionData({ unregisterFcm: true, revokeRefresh: true });
+  }
+
+  const [safetyOwner, reportsOwner, chatOwner] = await Promise.all([
+    getSafetyCodesOwnerId(),
+    AsyncStorage.getItem(PENDING_REPORTS_OWNER_KEY).catch(() => null),
+    AsyncStorage.getItem(CHAT_QUEUE_OWNER_KEY).catch(() => null),
+  ]);
+
+  const tasks: Promise<unknown>[] = [];
+  if (safetyOwner && safetyOwner !== nextId) {
+    tasks.push(clearSafetyCodesOwnerAndData());
+  } else if (prevUserId && String(prevUserId) !== nextId) {
+    tasks.push(clearSafetyCodesOwnerAndData());
+  }
+
+  if (reportsOwner && reportsOwner !== nextId) {
+    tasks.push(
+      AsyncStorage.removeItem('@safora_offline_pending_reports').catch(() => {}),
+      AsyncStorage.removeItem('@safora_cached_nearby_hazards').catch(() => {}),
+    );
+  }
+
+  if (chatOwner && chatOwner !== nextId) {
+    tasks.push(ChatService.clearOfflineQueue().catch(() => {}));
+  }
+
+  if (tasks.length > 0) {
+    await Promise.allSettled(tasks);
+  }
+
+  // Stamp ownership for the newly authenticated user
+  await Promise.allSettled([
+    AsyncStorage.setItem(SAFETY_CODES_OWNER_KEY, nextId),
+    AsyncStorage.setItem(PENDING_REPORTS_OWNER_KEY, nextId),
+    AsyncStorage.setItem(CHAT_QUEUE_OWNER_KEY, nextId),
+  ]);
+}
 
 async function clearUserSessionData(options?: {
   unregisterFcm?: boolean;
@@ -301,11 +381,14 @@ async function clearUserSessionData(options?: {
     try {
       await clearDuressPin();
       await clearDuressCodeword();
+      await clearSafetyCodesDirty();
+      await AsyncStorage.removeItem(SAFETY_CODES_OWNER_KEY);
     } catch {}
   }
   if (!options?.preserveChatQueue) {
     try {
       await ChatService.clearOfflineQueue();
+      await AsyncStorage.removeItem(CHAT_QUEUE_OWNER_KEY);
     } catch {}
   }
   try {
@@ -313,7 +396,7 @@ async function clearUserSessionData(options?: {
       ? SESSION_DATA_KEYS.filter(
           key => key !== '@safora_offline_pending_reports',
         )
-      : SESSION_DATA_KEYS;
+      : [...SESSION_DATA_KEYS, PENDING_REPORTS_OWNER_KEY];
     await Promise.all(keysToRemove.map(key => AsyncStorage.removeItem(key)));
   } catch {
     // Cleanup fallback
@@ -336,7 +419,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
     await setAuthTokens(newToken, newRefreshToken);
     set({ token: newToken, sessionExpired: false });
     if (!_get().isGuest && newToken && newToken !== 'guest-session-token') {
-      pushTokenToNativeService(newToken);
+      pushTokenToNativeService(newToken, undefined, newRefreshToken);
       scheduleProactiveRefresh(newToken);
       connectSocket(newToken);
     }
@@ -361,6 +444,8 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
 
   hydrateAuth: async () => {
     try {
+      // Adopt any tokens rotated by native Android background SOS before hydrating
+      await reconcileTokensWithNative().catch(() => null);
       const [
         storedUser,
         storedToken,
@@ -423,6 +508,27 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         });
 
         if (!isGuest && storedToken && storedToken !== 'guest-session-token') {
+          if (parsedUser.id != null) {
+            const ownerId = String(parsedUser.id);
+            const [sOwner, rOwner, cOwner] = await Promise.all([
+              AsyncStorage.getItem(SAFETY_CODES_OWNER_KEY).catch(() => null),
+              AsyncStorage.getItem(PENDING_REPORTS_OWNER_KEY).catch(() => null),
+              AsyncStorage.getItem(CHAT_QUEUE_OWNER_KEY).catch(() => null),
+            ]);
+            const stamps: Promise<unknown>[] = [];
+            if (!sOwner) {
+              stamps.push(AsyncStorage.setItem(SAFETY_CODES_OWNER_KEY, ownerId));
+            }
+            if (!rOwner) {
+              stamps.push(AsyncStorage.setItem(PENDING_REPORTS_OWNER_KEY, ownerId));
+            }
+            if (!cOwner) {
+              stamps.push(AsyncStorage.setItem(CHAT_QUEUE_OWNER_KEY, ownerId));
+            }
+            if (stamps.length > 0) {
+              await Promise.allSettled(stamps);
+            }
+          }
           pushTokenToNativeService(storedToken);
           scheduleProactiveRefresh(storedToken);
           connectSocket(storedToken);
@@ -491,9 +597,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       bumpAuthSessionGeneration();
 
       const prevUserId = _get().user?.id;
-      if (prevUserId && String(prevUserId) !== String(user.id)) {
-        await clearUserSessionData({ unregisterFcm: true, revokeRefresh: true });
-      }
+      await reconcileAccountOwnersOnSignIn(user.id, prevUserId);
 
       await setAuthTokens(token, refreshToken);
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
@@ -528,7 +632,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         savedProfiles: updatedProfiles,
       });
 
-      pushTokenToNativeService(token);
+      pushTokenToNativeService(token, user.name, refreshToken);
       scheduleProactiveRefresh(token);
       connectSocket(token);
       return true;
@@ -543,6 +647,10 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
     set({ isLoading: true, error: null });
     try {
       const idToken = await GoogleSignInService.promptGoogleSignIn();
+      if (!idToken) {
+        set({ isLoading: false, error: null });
+        return false;
+      }
       const rawUser = await AuthService.loginWithGoogle(idToken);
       const user = normalizeUser(rawUser.user);
       const token = rawUser.token;
@@ -550,9 +658,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       bumpAuthSessionGeneration();
 
       const prevUserId = _get().user?.id;
-      if (prevUserId && String(prevUserId) !== String(user.id)) {
-        await clearUserSessionData({ unregisterFcm: true, revokeRefresh: true });
-      }
+      await reconcileAccountOwnersOnSignIn(user.id, prevUserId);
 
       await setAuthTokens(token, refreshToken);
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
@@ -587,7 +693,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         savedProfiles: updatedProfiles,
       });
 
-      pushTokenToNativeService(token);
+      pushTokenToNativeService(token, user.name, refreshToken);
       scheduleProactiveRefresh(token);
       connectSocket(token);
       return true;
@@ -614,9 +720,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
       bumpAuthSessionGeneration();
 
       const prevUserId = _get().user?.id;
-      if (prevUserId && String(prevUserId) !== String(user.id)) {
-        await clearUserSessionData({ unregisterFcm: true, revokeRefresh: true });
-      }
+      await reconcileAccountOwnersOnSignIn(user.id, prevUserId);
 
       await setAuthTokens(token, refreshToken);
       await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(user));
@@ -651,7 +755,7 @@ export const useAuthStore = create<AuthState>((set, _get) => ({
         savedProfiles: updatedProfiles,
       });
 
-      pushTokenToNativeService(token);
+      pushTokenToNativeService(token, user.name, refreshToken);
       scheduleProactiveRefresh(token);
       connectSocket(token);
       return true;
@@ -899,11 +1003,11 @@ guardianSosService.setCurrentUserIdProvider(
   () => useAuthStore.getState().user?.id ?? null,
 );
 
-setTokenRefreshedHandler((newToken: string) => {
+setTokenRefreshedHandler((newToken: string, newRefreshToken?: string) => {
   const state = useAuthStore.getState();
   if (!state.isAuthenticated || state.isGuest) return;
   useAuthStore.setState({ token: newToken, sessionExpired: false });
-  pushTokenToNativeService(newToken);
+  pushTokenToNativeService(newToken, undefined, newRefreshToken);
   scheduleProactiveRefresh(newToken);
   connectSocket(newToken);
 });

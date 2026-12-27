@@ -36,7 +36,10 @@ English labels everywhere, good India detail, no keys in the APK, no request lim
 
 A map key inside the APK can be copied and used up by anyone, and then **the map stops for every user until the next month**. That is unacceptable for a safety application. OpenFreeMap has no key and no quota. Its weakness is that it is donation-funded with no service guarantee, so a fallback ladder is needed.
 
-### Design
+### Active Implementation vs Target Design
+> **Current codebase note:** The active online basemap in `OpenMapView` is key-free **Esri `World_Street_Map`** raster tiles — full color in light/street mode and CSS-inverted (`.dark-canvas-tiles`) in dark mode — with zero `tile.openstreetmap.org` requests. `cacheSurrounding10km` is a **no-op stub**. The OpenFreeMap vector-tile design below remains the long-term target if switching away from Esri raster tiles.
+
+### Design (target)
 - **Basemap:** OpenFreeMap vector tiles, styles at `tiles.openfreemap.org/styles/{liberty|positron|bright}` [R52]. Offer **Light** (positron), **Dark** (an own dark variant of the same style) and the optional online-only **Satellite** (Esri imagery, attribution shown, **no prefetch**).
 - **Rendering:** MapLibre GL JS inside the existing Leaflet map through the `maplibre-gl-leaflet` bridge, so markers, clusters, polylines and layers already written in Leaflet keep working 🔬 (check WebView performance; the bridge is community-maintained).
 - **English labels:** OpenMapTiles-schema tiles carry several name fields (local, English, Latin transliteration). Keep **an own copy** of the style JSON in the repository and change the label expression to prefer the English name, then the Latin name, then the local name 🔬 (confirm the field names in the tiles first).
@@ -206,8 +209,8 @@ flowchart LR
 
 1. Request up to 3 alternatives where the provider allows.
 2. Sample each route every about 50 m and sum `severity × recency × confirmation` of active hazards within 40 m, using the decay code with MAP-9's half-lives. That sum is the route's **risk**.
-3. For **walking**, if the provider supports it, request Valhalla's `use_lit` pedestrian option (0 to 1; higher avoids unlit streets; not a guarantee) [R27].
-4. Optionally **exclude** the surroundings of severe, confirmed hazard clusters with `exclude_polygons` (works but is costly, so use a few small polygons) [R21].
+3. For **walking**, if the provider supports it, request Valhalla's `use_lit: 0.7` pedestrian option (implemented; higher avoids unlit streets, not a guarantee) [R27].
+4. *Not implemented:* `exclude_polygons` for severe hazard clusters [R21] is currently omitted due to provider limits/cost.
 5. Choose the lowest-risk route whose duration is at most **1.3 ×** the fastest; otherwise show the fastest with a warning.
 
 ### Data-quality note
@@ -223,7 +226,7 @@ Information on lit streets depends on OSM tagging, which may be sparse in Dehrad
 
 - **Layers:** police stations, hospitals and clinics, pharmacies and 24-hour shops.
 - **Source:** OpenStreetMap through a one-off import, not live queries. Stored in `safe_places(id, osm_id, type, name, phone, opening_hours, location geography)` and refreshed monthly by a script (use Overpass sparingly or a regional extract).
-- **Query** via `GET /api/safe-places/nearby?lat=&lng=&radius=` with `ST_DWithin` (default 2 km, max 10 km); returns both OSM `places` and verified `safeStops`. Admin manages verified stops via `POST /api/safe-places/stops` and `PATCH /api/safe-places/stops/:id`.
+- **Query** via `GET /api/safe-places/nearby?lat=&lng=&radius=` with `ST_DWithin` (default **5000 m**, max 10 km); returns both OSM `places` and verified `safeStops`. When DB rows are **fewer than 10**, the endpoint supplements results with a **30-minute cached live Overpass API** query (including `fire_station`, `fuel`, `transit`, police, hospitals, and pharmacies). Admin manages verified stops via `POST /api/safe-places/stops` and `PATCH /api/safe-places/stops/:id`.
 - **Place safety audits:** users submit and read SafetiPin-style 9-factor audits via `/api/place-audits`.
 - **Verify by hand** the roughly 30 places nearest the university and central Dehradun (OSM completeness there is unknown 🔬) and add missing ones through the curated list (section 3).
 
@@ -251,8 +254,8 @@ CREATE TABLE safe_stops (
 ## 8. Hazard Proximity Alerts (MAP-8)
 
 - Wires up the currently non-functional "Hazard alerts" Settings toggle ✅.
-- **Privacy-preserving:** the phone subscribes to FCM **topics per geohash cell** (precision 6, about 1.2 km × 0.6 km) for its own cell and its neighbours. The server never stores continuous locations for this.
-- When a report with severity of at least 4 (or with at least 2 confirmations) is created, the server publishes to that cell's topic; the phone checks the distance (below 500 m) and shows a notification.
+- **Privacy-preserving:** the phone subscribes to FCM **topics per geohash cell** (precision **5**, `hazard_<geohash5>`, about 4.9 km × 4.9 km) for its own cell and its neighbours. The server never stores continuous locations for this.
+- When a report with `severity >= 4` is created (non-duplicate), the server publishes to that cell's `hazard_<geohash5>` topic; the phone checks the distance and shows a notification.
 - A night-only option (for example 8 pm to 6 am) and per-category mute.
 - 🔬 Check the FCM limit on topic subscriptions per app instance and the topic-message delivery delay.
 
