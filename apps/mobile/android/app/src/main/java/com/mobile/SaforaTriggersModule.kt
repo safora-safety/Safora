@@ -37,6 +37,25 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun syncNativeRefreshToken(refreshToken: String, promise: Promise) {
+        val saved = SecureTokenStore.saveRefreshToken(reactContext, refreshToken)
+        promise.resolve(saved)
+    }
+
+    @ReactMethod
+    fun getNativeTokens(promise: Promise) {
+        try {
+            val map = Arguments.createMap().apply {
+                putString("token", SecureTokenStore.getToken(reactContext))
+                putString("refreshToken", SecureTokenStore.getRefreshToken(reactContext))
+            }
+            promise.resolve(map)
+        } catch (e: Exception) {
+            promise.reject("NATIVE_TOKEN_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
     fun clearNativeSosConfig(promise: Promise) {
         SafeWalkService.latestAuthToken = ""
         SafeWalkService.clearLegacyPlaintextToken(reactContext)

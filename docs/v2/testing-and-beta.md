@@ -1,6 +1,6 @@
 # Testing and Beta Plan – Version 2
 
-> **Status: Active (V2 Phases 0–8 implemented, version `2.0.0`).** Automated coverage stands at 30+ suites / 251+ passing tests (prior to the final completion sprint). CI runs without `--passWithNoTests`, executes `gitleaks`, runs an informational `npm audit --omit=dev --audit-level=high` check, and `.github/dependabot.yml` tracks weekly `npm` and `github-actions` updates. This document defines the remaining real-device matrix, scenario drills, and closed-beta plan.
+> **Status: Active (V2 Phases 0–8 implemented, version `2.0.0`).** Automated coverage stands at **35 suites / 300 tests** (backend: 21 suites / 220 tests, frontend: 3 suites / 15 tests, mobile: 11 suites / 65 tests) across migrations **`001`–`011`**. CI runs without `--passWithNoTests`, executes `gitleaks`, and runs an informational `npm audit --omit=dev --audit-level=high` check. *(Dependabot `.github/dependabot.yml` and CodeQL are not configured.)* This document defines the remaining real-device matrix, scenario drills, and closed-beta plan.
 >
 > Tests are designed around **failure**: a dead phone, no signal, a killed app, the wrong guardian, a leaked link. Targets marked *(proposed)* are starting points to confirm in the beta. 🔬 marks items that need confirmation.
 
@@ -18,7 +18,7 @@
 | Brand and OS skin | Samsung (One UI), Xiaomi, Redmi or POCO (MIUI, HyperOS), Realme, Oppo or Vivo (ColorOS, Funtouch), plus one near-stock phone (Motorola or Pixel) | Battery managers and auto-start rules differ [R17] |
 | Android version | 10, 12, 13, 14 or newer | Foreground-service limits [R11][R12]; the "restricted settings" step for sideloaded apps 🔬; the notification permission (13+) |
 | RAM | One phone with 3 GB or less | Low-memory kills; WebView map performance |
-| SIM | One dual-SIM phone | SIM choice for on-device SMS |
+| SIM | One dual-SIM phone | Network/call behavior (note: auto-SIM SMS `TRK-8` is **removed**; manual `sms:` composer only) |
 | Network | Wi-Fi, 4G, weak 3G or 2G, airplane mode, data off with the SIM on | SMS fallback, offline queue |
 
 ### Per-device checklist (record pass or fail in a shared sheet)
@@ -31,7 +31,7 @@
 | D4 | Notification-action SOS with the app swiped away | TRG-3 |
 | D5 | Quick Settings tile SOS from the lock screen (note whether unlock is requested) | TRG-3 |
 | D6 | Volume-pattern trigger (enable the accessibility service; note the exact taps this vendor needs) | TRG-4 |
-| D7 | On-device SMS with data off and the SIM on; delivery status appears later | TRK-8 |
+| D7 | Manual `sms:` composer with data off and SIM on *(auto-SIM `TRK-8` **removed**)* | TRK-8 (removed) |
 | D8 | Locked-screen audio: which approach (A, B or C) worked | TRG-6 |
 | D9 | Map: pan and zoom smoothness, English labels, the offline pack works in airplane mode | MAP-1, MAP-2 |
 | D10 | Voice guidance with and without earphones; re-route after a wrong turn | MAP-5 |
@@ -44,8 +44,8 @@
 
 | # | Scenario | Expected |
 |---|---|---|
-| S1 | SOS with one app guardian and one SMS-only contact | One message per channel per guardian; the staff console shows all deliveries |
-| S2 | SOS with data off | SMS sent from the phone; the server alert appears after reconnection |
+| S1 | SOS with one app guardian and one SMS-only contact | One push per app guardian; manual `sms:` composer available (*auto-SIM `TRK-8` removed*); staff console shows deliveries |
+| S2 | SOS with data off | Manual `sms:` composer fallback; server alert appears after reconnection |
 | S3 | Guardian is `pending` or `revoked` | Receives nothing |
 | S4 | Two accounts registered for the same guardian e-mail, one unverified | Only the verified, accepted account receives alerts |
 | S5 | Cancel during the 3 to 5 second countdown | Nothing is sent |
@@ -67,14 +67,14 @@
 | W7 | Check-in timer of 15 min, phone off | Escalation at 16 min |
 | W8 | Walk through a known dead zone with a longer lost-contact threshold | No false escalation |
 
-### 3.3 Tracking link and privacy
+### 3.3 Tracking link *(deferred: `TRK-6`)* and privacy
 
 | # | Scenario | Expected |
 |---|---|---|
-| P1 | Open the link on a laptop during a walk | The marker moves with less than 3 s lag; only first name, position, status and last update |
-| P2 | Revoke the link | The viewer stops within 5 s |
-| P3 | Use an expired, unknown or revoked token | An identical 404 response and timing |
-| P4 | Call `/api/reports` and `/api/reports/nearby` unauthenticated | No `userId`, reporter name, e-mail or phone anywhere |
+| P1 | *(Deferred — `TRK-6`)* Open the tracking link on a laptop during a walk | Not implemented in V2; target: < 3 s lag, minimal fields |
+| P2 | *(Deferred — `TRK-6`)* Revoke the link | Not implemented in V2; target: stops within 5 s |
+| P3 | *(Deferred — `TRK-6`)* Use an expired, unknown or revoked token | Not implemented in V2; target: identical 404 response |
+| P4 | Call `/api/reports` and `/api/reports/nearby` unauthenticated | No `userId`, e-mail or phone anywhere; `reporterDisplay` (first name) appears **only** when `showReporterName = true` and `category !== 'harassment'` |
 | P5 | Confirm a report twice, and confirm your own report | The second confirmation is ignored; self-confirmation is rejected |
 | P6 | Delete an account | Data removed per `security-privacy-compliance.md` §2; guardians told; audio deleted from Cloudinary |
 | P7 | An old JWT after a password reset | Rejected |
@@ -103,7 +103,7 @@
 
 ## 4. Automated Tests and CI Gates (ENG-3, ENG-4)
 
-V2 currently ships **30+ automated suites and 251+ passing tests** (prior to the final completion sprint), plus the following CI gates (`.github/workflows/ci.yml`):
+V2 currently ships **35 automated suites and 300 passing tests** (backend: 21/220, frontend: 3/15, mobile: 11/65), plus the following CI gates (`.github/workflows/ci.yml`):
 
 | Layer | Add | Gate |
 |---|---|---|
@@ -111,9 +111,9 @@ V2 currently ships **30+ automated suites and 251+ passing tests** (prior to the
 | Integration | PostGIS in a container: `ST_DWithin`, clusters, corridor, confirmation uniqueness, breadcrumb inserts; run against the migrations | Must pass |
 | API contract | Response-shape snapshots (no identity fields; fixed tracking JSON fields) | Must pass |
 | Mobile | Component tests for the SOS countdown and offline queue; Maestro flows for "SOS from home" and "Safe Walk start and complete" on an emulator | Nightly, not per push |
-| Security | gitleaks (blocking), `npm audit --omit=dev --audit-level=high` (informational), Dependabot (weekly) | Active |
+| Security | gitleaks (blocking), `npm audit --omit=dev --audit-level=high` (informational) | Active |
 | Build | Typecheck & bundle builds for shared-types, backend, frontend, mobile; signed `apk`/`play` Gradle flavors | Active |
-| Migrations | Apply `scripts/migrate.ts` (`001`–`009`) on an empty database and on a snapshot | Must pass |
+| Migrations | Apply `scripts/migrate.ts` (`001`–`011`) on an empty database and on a snapshot | Must pass |
 
 A **simulation harness** (backend) starts a fake journey, feeds GPS points from a file, then stops sending or goes off route, and asserts which alerts were created and when. It is the automated form of W1 to W8.
 
@@ -183,7 +183,7 @@ Do not open the APK to the public until M4 and PUB-1, PUB-2 and PUB-4 are comple
 
 ## 6. Release Checklist (every APK)
 
-- [ ] CI is green (build, tests, gitleaks, CodeQL).
+- [ ] CI is green (build, tests, gitleaks).
 - [ ] D1 to D5 and S1, S2, W2 re-run on two phones.
 - [ ] Version bumped, changelog written, the "critical update" flag set only for safety fixes.
 - [ ] APK signed with the release key; SHA-256 published in the release notes.

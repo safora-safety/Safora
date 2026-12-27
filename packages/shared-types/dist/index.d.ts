@@ -60,6 +60,7 @@ export interface HazardReport {
     id: string | number;
     userId?: string | number | null;
     reporterName?: string;
+    reporterEmail?: string;
     category: HazardCategory;
     title: string;
     description?: string;
@@ -229,6 +230,11 @@ export interface SosAlert {
     audioUrl?: string;
     isTest?: boolean;
     source?: string;
+    escalationReason?: string | null;
+    resolvedAt?: string | null;
+    assignedResponderName?: string | null;
+    assignedResponderPhone?: string | null;
+    isFalseAlarm?: boolean;
     createdAt?: string;
 }
 export interface SosNotification {

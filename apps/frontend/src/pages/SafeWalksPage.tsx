@@ -4,6 +4,7 @@ import { useSocket } from '../context/SocketContext';
 import { Badge } from '../components/common/Badge';
 import { StatCard } from '../components/common/StatCard';
 import { Modal } from '../components/common/Modal';
+import { isValidCoord } from '../utils/coord';
 import {
   Footprints,
   Clock,
@@ -44,6 +45,8 @@ export const SafeWalksPage: React.FC = () => {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hashHandledRef = useRef(false);
+  const journeysReqSeqRef = useRef(0);
+  const pingAudioCtxRef = useRef<AudioContext | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -60,15 +63,16 @@ export const SafeWalksPage: React.FC = () => {
         clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
       }
+      if (pingAudioCtxRef.current) {
+        pingAudioCtxRef.current.close().catch(() => {});
+        pingAudioCtxRef.current = null;
+      }
     };
   }, []);
 
   const formatCoords = (loc?: { latitude?: number | null; longitude?: number | null } | null, digits = 4): string => {
-    if (!loc) return 'N/A';
-    const lat = Number(loc.latitude);
-    const lng = Number(loc.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return 'N/A';
-    return `${lat.toFixed(digits)}, ${lng.toFixed(digits)}`;
+    if (!loc || !isValidCoord(loc.latitude, loc.longitude)) return 'N/A';
+    return `${Number(loc.latitude).toFixed(digits)}, ${Number(loc.longitude).toFixed(digits)}`;
   };
 
   useEffect(() => {
@@ -85,11 +89,13 @@ export const SafeWalksPage: React.FC = () => {
   }, []);
 
   const loadJourneys = async (silent = false) => {
+    const seq = ++journeysReqSeqRef.current;
     if (!silent) setIsLoading(true);
     setLoadError(null);
     try {
       // Fetch all walks from backend with full details
       const result = await journeyService.getAllJourneys();
+      if (seq !== journeysReqSeqRef.current) return;
       setJourneys(result);
       setLastRefreshed(new Date().toLocaleTimeString());
       if (!hashHandledRef.current && window.location.hash.startsWith('#journey-')) {
@@ -101,10 +107,11 @@ export const SafeWalksPage: React.FC = () => {
         }
       }
     } catch (err) {
+      if (seq !== journeysReqSeqRef.current) return;
       console.error('Failed to load journeys:', err);
       if (!silent) setLoadError("Couldn't load Safe Walks from backend. Please verify your connection.");
     } finally {
-      if (!silent) setIsLoading(false);
+      if (seq === journeysReqSeqRef.current) setIsLoading(false);
     }
   };
 
@@ -126,37 +133,45 @@ export const SafeWalksPage: React.FC = () => {
     if (!socket) return;
 
     const handleLocation = (data: any) => {
-      // If newly deviated, trigger operator audio ping
+      const hasValidLoc = isValidCoord(data?.latitude, data?.longitude);
+
+      // If newly deviated, trigger operator audio ping using shared AudioContext
       if (data.deviated) {
         const soundEnabled = localStorage.getItem('safora_sound_alerts') !== 'false';
         if (soundEnabled) {
           try {
-            const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-            const closeTimer = setTimeout(() => {
-              if (audioCtx.state !== 'closed') {
-                audioCtx.close().catch(() => {});
+            const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+            if (AudioCtxClass) {
+              if (!pingAudioCtxRef.current || pingAudioCtxRef.current.state === 'closed') {
+                pingAudioCtxRef.current = new AudioCtxClass();
               }
-            }, 3000);
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.type = 'sawtooth';
-            osc.frequency.setValueAtTime(784, audioCtx.currentTime); // G5
-            osc.frequency.setValueAtTime(587, audioCtx.currentTime + 0.15); // D5
-            gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.onended = () => {
-              clearTimeout(closeTimer);
-              try {
-                osc.disconnect();
-                gain.disconnect();
-              } catch {}
-              audioCtx.close().catch(() => {});
-            };
-            osc.start();
-            osc.stop(audioCtx.currentTime + 0.4);
-          } catch { }
+              const audioCtx = pingAudioCtxRef.current;
+              const playPing = () => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(784, audioCtx.currentTime); // G5
+                osc.frequency.setValueAtTime(587, audioCtx.currentTime + 0.15); // D5
+                gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.onended = () => {
+                  try {
+                    osc.disconnect();
+                    gain.disconnect();
+                  } catch {}
+                };
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.4);
+              };
+              if (audioCtx.state === 'suspended') {
+                audioCtx.resume().then(playPing).catch(() => {});
+              } else {
+                playPing();
+              }
+            }
+          } catch {}
         }
       }
 
@@ -164,8 +179,12 @@ export const SafeWalksPage: React.FC = () => {
         if (String(j.id) !== String(data.journeyId)) return j;
         return {
           ...j,
-          currentLocation: { latitude: Number(data.latitude), longitude: Number(data.longitude) },
-          lastLocation: { latitude: Number(data.latitude), longitude: Number(data.longitude) },
+          ...(hasValidLoc
+            ? {
+                currentLocation: { latitude: Number(data.latitude), longitude: Number(data.longitude) },
+                lastLocation: { latitude: Number(data.latitude), longitude: Number(data.longitude) },
+              }
+            : {}),
           status: data.deviated ? 'deviated' : j.status === 'deviated' ? 'active' : j.status,
           battery: data.battery ?? j.battery,
           speed: data.speed ?? j.speed,
@@ -280,8 +299,9 @@ export const SafeWalksPage: React.FC = () => {
     }
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
+  const getStatusBadge = (status?: string | null) => {
+    const safeStatus = (status || 'unknown').toString();
+    switch (safeStatus) {
       case 'active':
         return (
           <Badge variant="success" size="sm" pulse>
@@ -309,7 +329,7 @@ export const SafeWalksPage: React.FC = () => {
       default:
         return (
           <Badge variant="neutral" size="sm">
-            {status.toUpperCase()}
+            {safeStatus.toUpperCase()}
           </Badge>
         );
     }
@@ -790,27 +810,34 @@ export const SafeWalksPage: React.FC = () => {
               <span className="text-xs font-mono text-gray-400 block font-semibold">
                 Direct External Map Dispatch:
               </span>
-              <div className="flex flex-wrap gap-2.5">
-                <a
-                  href={`https://www.google.com/maps/dir/?api=1&origin=${selectedJourney.origin?.latitude},${selectedJourney.origin?.longitude}&destination=${selectedJourney.destination?.latitude},${selectedJourney.destination?.longitude}&travelmode=walking`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shadow-lg shadow-indigo-950"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open Walking Route on Google Maps</span>
-                </a>
+              {isValidCoord(selectedJourney.origin?.latitude, selectedJourney.origin?.longitude) &&
+              isValidCoord(selectedJourney.destination?.latitude, selectedJourney.destination?.longitude) ? (
+                <div className="flex flex-wrap gap-2.5">
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(`${Number(selectedJourney.origin!.latitude)},${Number(selectedJourney.origin!.longitude)}`)}&destination=${encodeURIComponent(`${Number(selectedJourney.destination!.latitude)},${Number(selectedJourney.destination!.longitude)}`)}&travelmode=walking`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shadow-lg shadow-indigo-950"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Walking Route on Google Maps</span>
+                  </a>
 
-                <a
-                  href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&route=${selectedJourney.origin?.latitude}%2C${selectedJourney.origin?.longitude}%3B${selectedJourney.destination?.latitude}%2C${selectedJourney.destination?.longitude}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors border border-white/10"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open on OpenStreetMap</span>
-                </a>
-              </div>
+                  <a
+                    href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&route=${encodeURIComponent(`${Number(selectedJourney.origin!.latitude)},${Number(selectedJourney.origin!.longitude)};${Number(selectedJourney.destination!.latitude)},${Number(selectedJourney.destination!.longitude)}`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors border border-white/10"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open on OpenStreetMap</span>
+                  </a>
+                </div>
+              ) : (
+                <span className="text-xs font-mono text-gray-500">
+                  Valid origin and destination coordinates are required for external map routing.
+                </span>
+              )}
             </div>
 
             {/* Staff Status Intervention Action Bar */}

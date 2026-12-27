@@ -34,8 +34,8 @@ flowchart LR
 ## 2. WX-1 – Live Weather Overlay
 
 ### Design
-- The backend proxies Open-Meteo. The mobile app never calls it directly, which keeps attribution and rate-limit handling in one place, the same pattern as the proxying of geocoding and routing.
-- Endpoint: `GET /api/weather?lat=&lng=`, a thin proxy cached for 15 minutes per cell of about 1 km, because weather does not change fast enough to justify a call per request.
+- **Proxy with direct fallback:** the mobile app calls `GET /api/weather?lat=&lng=` first (cached 15 minutes per ~1 km cell in `weather_cache`), then falls back directly to `https://api.open-meteo.com/v1/forecast` (used to drive the animated `WeatherGreetingCard` on Home).
+- **Attribution note:** Open-Meteo CC BY 4.0 attribution text is **not yet rendered visibly** in `WeatherGreetingCard.tsx` or `MapScreen.tsx` (follow-up UI polish required before wide public launch).
 - **Score integration.** When precipitation above a threshold (moderate or heavy rain, from Open-Meteo's intensity codes) is active in an area, the severity weight *S* of **waterlogging** reports in that area is multiplied by 1.3 to 1.5, and it decays back to normal once the condition clears. This reuses the existing formula ([`../v1/safety-algorithms.md`](../v1/safety-algorithms.md)) instead of building a parallel scoring system.
 - **Interface.** A small current-conditions chip on the Home and Map screens, and a caution banner at the start of a Safe Walk if heavy rain, fog or thunderstorm is detected along the route ("Heavy rain expected – waterlogging risk is elevated right now").
 
@@ -55,10 +55,10 @@ The row expires and is refreshed on the first request after 15 minutes. This is 
 
 ### Design
 - Poll the USGS GeoJSON feed every **10 minutes** via `POST /api/internal/quake-check` (protected by `X-Internal-Secret: <INTERNAL_TICK_SECRET>`).
-- Filter to earthquakes within `USGS_RADIUS_KM` (default `200` km) above `USGS_MIN_MAG` (default `3.5`).
+- Filter to earthquakes within `USGS_RADIUS_KM` (default `200` km) with `mag >= 4.0` (configured default in code; overrideable via `USGS_MIN_MAG`).
 - On a match, create a row in the same `advisories` table that holds Sachet advisories, with `source = 'usgs'` and `event = 'earthquake'`, and a plain-language headline ("M4.2 earthquake detected 40 km from Dehradun, 2 hours ago – check for road damage before walking near hill cuttings or unstable slopes").
 - **Time-limited.** The advisory expires automatically after a configurable window (48 to 72 hours). Aftershock and landslide risk is real but must not linger as a stale warning.
-- Delivery uses the same channel as Sachet advisories. No separate notification system is needed.
+- **Delivery:** automated **USGS (`mag >= 4.0`)** and **Sachet keyword RSS (`POST /api/internal/sachet-check`)** advisories publish to FCM topic `advisory-uttarakhand`. **Manual advisories** published by admins display in-app/on the map and do **not** publish to FCM.
 
 ### What it does not do
 It does **not** feed live route recalculation ("avoid this road because of the earthquake"). A live feed says that an event happened, not which streets are now structurally unsound. That is the job of local authorities and on-the-ground reporting, which the hazard-report system already covers with the new landslide and damaged-bridge categories. The advisory only raises awareness and prompts caution.

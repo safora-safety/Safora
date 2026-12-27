@@ -15,24 +15,27 @@
 4. **Honest claims.** The interface never promises what the system does not do (SEC-4).
 5. **Defence in depth.** No single control (rate limit, JWT, signed URL) is treated as sufficient.
 
-## 2. Data Inventory and Retention (proposal)
+## 2. Data Inventory and Retention
 
-| Data | Where | Sensitivity | Purpose | Proposed retention |
+> **Implementation note (`POST /api/internal/retention`, defaults to `dryRun: true`):** Automated retention purges are **implemented only** for `journey_breadcrumbs` (30 days) and `messages` (30 days). The remaining rows below are **planned/unimplemented** policies (`otp_codes`, `refresh_tokens`, `email_outbox`, `sos_alerts` 90-day anonymization, Cloudinary SOS audio 30-day purge, 24-month inactive accounts, and deferred `tracking_links`).
+
+| Data | Where | Sensitivity | Purpose | Retention & Status |
 |---|---|:---:|---|---|
-| Name, e-mail, phone, password hash | `users` | Medium | Account | Until deletion; warn, then delete after 24 months of inactivity |
+| Name, e-mail, phone, password hash | `users` | Medium | Account | Until deletion *(24-month inactivity purge planned/unimplemented)* |
 | Emergency medical card (blood group, allergies, conditions, medications, note) | `medical_cards` (encrypted) | **High – health data** | Shown to guardians and responders **only during an SOS** | Until the user deletes it or the account |
-| Display name | `users.display_name`, `reports.reporter_display` | Low to medium | Shown on public reports (if enabled) | Until deletion; anonymous reports store none |
+| Encrypted safety codes (duress PIN, duress codeword) | `users.duress_pin_enc`, `users.duress_codeword_enc` (`011`, AES-256-GCM) | **High** | Cross-device backup of silent duress triggers | Until cleared or the account is deleted |
+| Report name visibility flag | `reports.show_reporter_name` | Low to medium | Optional first-name display (`reporterDisplay`) on public reports | Until deletion; forced `false` for `harassment` |
 | Guardian names, phones, e-mails | `trusted_contacts` | Medium – **third-party data** | Alerts | Until removed or revoked, or the account is deleted |
 | Hazard reports (location, text, photo) | `reports` | Low to medium | Community map | Kept; identity never public; `user_id` cleared on deletion |
-| Safe Walk route and breadcrumbs | `journeys`, `journey_breadcrumbs` | **High** | Corridor check, escalation | **30 days** (review; consider 7) |
-| SOS event (location, battery) | `sos_alerts` | **High** | Response | Full detail for 90 days, then anonymised for statistics |
-| SOS audio | Cloudinary (signed URL) | **High** | Evidence | **30 days**, then the asset is deleted |
-| Tracking links | `tracking_links` | High | Guardian viewing | Expire automatically; rows purged after 30 days |
-| Chat messages and contacts list | `messages`, `contacts` | Medium to high | Coordination between accepted contacts | 30 days after the last activity; deleted with the account |
-| Chat media (voice, images) | Cloudinary (signed, expiring URLs) | High | CHT-3 | Deleted with the message; hard cap 30 days |
+| Safe Walk route and breadcrumbs | `journeys`, `journey_breadcrumbs` | **High** | Corridor check, escalation | **30 days — implemented** (`POST /api/internal/retention`, default `dryRun: true`) |
+| SOS event (location, battery) | `sos_alerts` | **High** | Response | 90-day anonymization *(planned/unimplemented)* |
+| SOS audio | Cloudinary (signed URL) | **High** | Evidence | 30-day asset purge *(planned/unimplemented)* |
+| Tracking links | `tracking_links` | High | Guardian viewing | **Deferred (`TRK-6`)** |
+| Chat messages and contacts list | `messages`, `contacts` | Medium to high | Coordination between accepted contacts | **30 days — implemented** (`messages` via retention job); deleted with account |
+| Chat media (voice, images) | Cloudinary (signed, expiring URLs) | High | CHT-3 | Deleted with the message *(30-day hard-cap job planned/unimplemented)* |
 | FCM token | `users` | Medium | Delivery | Until logout, revocation or deletion |
-| E-mail codes | `otp_codes` | High (short-lived) | Verification | Hashed; purged 24 hours after use or expiry |
-| Outgoing e-mail queue | `email_outbox` | Medium | Delivery | 30 days; the code payload is cleared once sent |
+| E-mail codes | `otp_codes` | High (short-lived) | Verification | Hashed; 24 h purge *(planned/unimplemented)* |
+| Outgoing e-mail queue | `email_outbox` | Medium | Delivery | 30-day purge *(planned/unimplemented)*; `staff-welcome`/code vars cleared once sent |
 | Server logs | Render | Medium | Debugging | 14 days; **no** coordinates, tokens or codes in logs |
 
 **Processors.** Neon (database), Render (hosting), Cloudinary (audio and photos), Firebase (push), Brevo (e-mail), and the tile, routing and search providers, which receive queries and coordinates. The latter are proxied through the backend so that end users' IP addresses are not exposed.
@@ -79,7 +82,7 @@ flowchart LR
 | T2 | Confirmation stuffing | One script fakes "community verified" ✅ | Unique confirmations, self-confirm block, limiter | SEC-3 |
 | T3 | Guardian hijack | A stranger registers a guardian's e-mail first and receives alerts ✅ | Verified e-mail and accepted handshake | ACC-2, ACC-5 |
 | T4 | Stolen token | Phone or backup theft gives 7-day access ✅ | 15-minute access token, rotating refresh token, Keychain, `token_version` | SEC-5 |
-| T5 | Tracking-link leak | A link is forwarded or posted | Short life, revocable, minimal fields, `no-store`, rate limit, no history | TRK-6 |
+| T5 | Tracking-link leak | A link is forwarded or posted | **Deferred (`TRK-6`)**; design keeps short life, revocable, minimal fields, `no-store`, rate limit | TRK-6 |
 | T6 | IDOR | User A reads User B's journey, contact or audio | Ownership checks exist ✅ (tested in V1); add tests for new tables | ENG-3 |
 | T7 | Fake SOS and spam | Repeated false alarms exhaust guardians and staff | Per-user limits ✅; drills labelled; staff can mark a false alarm; repeated false alarms flagged | ADM-1 |
 | T8 | Alert fatigue | Too many false deviations or dead-zone alerts | Tiered watchdog rules; tune in the beta | TRK-4 |
@@ -94,9 +97,9 @@ flowchart LR
 | T17 | Coercive guardian use | Someone forces a person to add them and watches them | Section 5 rules | ACC-5, TRK-6 |
 | T18 | Chat abuse and grooming | A stranger contacts a young or vulnerable user | Contacts-only chat (mutual acceptance), block and report, moderation queue, no chat for minors | CHT-2, PUB-3 |
 | T19 | Illegal or abusive media | Images or voice notes used to share harmful content | Size and type caps, only accepted contacts, report button, signed expiring URLs, deletion on report | CHT-3, PUB-3 |
-| T20 | Reporter exposed by name | Someone who reports a stalker is identified and targeted | Display name only, per-report anonymity, forced anonymity for sensitive categories | SEC-2 |
+| T20 | Reporter exposed by name | Someone who reports a stalker is identified and targeted | `reports.show_reporter_name` (default `false`); forced anonymity for `harassment` | SEC-2 |
 | T21 | Minors on a location app | A child uses Safe Walk without parental consent | 18+ policy at launch; teen mode only after legal advice | AGE-1 |
-| T22 | Medical data leak | A database dump exposes health information | Application-level AES-GCM encryption; separate table; audit log on staff views | MED-1 |
+| T22 | Medical data / duress-code leak | A database dump exposes health data or duress codes | Application-level AES-256-GCM encryption (`medical_cards`, `users.duress_pin_enc`, `users.duress_codeword_enc` via `011`); audit log on staff medical views | MED-1, SEC-7, CHT-4 |
 
 ## 4. India – DPDP Act 2023 and Rules 2025 (engineering view)
 
@@ -147,7 +150,7 @@ Location-sharing apps can become tools of digital coercive control, and research
 - `.env` files are git-ignored ✅. `.env.example` lists every variable without values.
 - **Never ship a secret inside the APK.** Anything in the APK is public. Map, routing, geocoding, e-mail and bot keys live only on the backend, and the phone calls the backend.
 - **Server-side keys:** `JWT_SECRET`, `OTP_HMAC_SECRET`, `MEDICAL_CARD_ENC_KEY`, `BREVO_SMTP_USER`, `BREVO_SMTP_PASS`, `BREVO_API_KEY`, `BREVO_WEBHOOK_SECRET`, `SENDER_EMAIL` (fallback `EMAIL_FROM`), Cloudinary, Firebase service account, `STADIA_API_KEY`, `ORS_API_KEY`, `MAPTILER_API_KEY`, and `INTERNAL_TICK_SECRET`.
-- **History & CI:** `gitleaks` runs in CI on every push/PR; `.github/dependabot.yml` updates `npm` and `github-actions` weekly; CI runs an informational `npm audit --omit=dev --audit-level=high` check and no longer passes `--passWithNoTests` for backend tests.
+- **History & CI:** `gitleaks` runs in CI on every push/PR; CI runs an informational `npm audit --omit=dev --audit-level=high` check and no longer passes `--passWithNoTests` for backend tests. *(Dependabot config `.github/dependabot.yml` was removed.)*
 - Rotate every key when a team member leaves.
 
 ## 7. APK Distribution Security

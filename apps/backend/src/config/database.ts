@@ -39,6 +39,10 @@ function resolveHost(host: string): string {
     return host;
   }
 
+  if (process.env.NODE_ENV === "test" || Boolean(process.env.JEST_WORKER_ID)) {
+    return host;
+  }
+
   // Attempt resolving IPv4 via public DNS (Google 8.8.8.8) to bypass ISP DNS restrictions
   try {
     const output = execFileSync("nslookup", ["-type=A", host, "8.8.8.8"], {

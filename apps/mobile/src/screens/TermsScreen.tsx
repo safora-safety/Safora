@@ -102,7 +102,10 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
           navigation.goBack();
         }
       } else {
-        setErrorMsg('Unable to save settings. Please check your connection.');
+        setErrorMsg(
+          useAuthStore.getState().error ||
+            'Unable to save settings. Please check your connection.',
+        );
       }
     } catch {
       setErrorMsg('Network error. Please try again.');

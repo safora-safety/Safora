@@ -13,9 +13,11 @@ import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { notificationService } from './src/services/notificationService';
 import { requestLocationPermission } from './src/services/locationService';
 import { syncSafetyCodesFromServer } from './src/services/safetyCodesSyncService';
+import { reconcileTokensWithNative } from './src/services/tokenService';
 import { ensureSocketConnected } from './src/services/socketService';
 import { GuardianSosLiveModal } from './src/components/guardian/GuardianSosLiveModal';
 import { useAuthStore } from './src/store/authStore';
+import { userNeedsTerms } from './src/utils/authHelpers';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -76,17 +78,7 @@ function AppContent(): React.JSX.Element {
   const isHydrated = useAuthStore(state => state.isHydrated);
   const canReceiveAlerts = isAuthenticated && !isGuest;
   const user = useAuthStore(state => state.user);
-  const hasAcceptedTerms = Boolean(
-    user?.terms_accepted_at || (user as any)?.termsAcceptedAt,
-  );
-  const hasConfirmed18Plus = Boolean(
-    user?.ageConfirmed18Plus ||
-      user?.age_confirmed_18_plus ||
-      user?.age_notice_ack ||
-      (user as any)?.ageNoticeAck,
-  );
-  const needsTerms =
-    isAuthenticated && !isGuest && user && (!hasAcceptedTerms || !hasConfirmed18Plus);
+  const needsTerms = isAuthenticated && !isGuest && userNeedsTerms(user);
 
   useEffect(() => {
     if (!isHydrated || !isAuthenticated || needsTerms) {
@@ -151,6 +143,7 @@ function AppContent(): React.JSX.Element {
           runStartupPermissions();
         }
         if (canReceiveAlerts) {
+          reconcileTokensWithNative().catch(() => null);
           ensureSocketConnected().catch(() => {});
         }
       }

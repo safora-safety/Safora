@@ -37,6 +37,24 @@ interface GuardianLiveScreenProps {
   navigation: any;
 }
 
+function parseStrictCoord(
+  value: unknown,
+  min: number,
+  max: number,
+): number | null {
+  if (typeof value === 'boolean' || value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim() === '') {
+    return null;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    return null;
+  }
+  return num;
+}
+
 export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   route,
   navigation,
@@ -53,10 +71,21 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
 
   const initialJourneyId = route?.params?.journeyId;
   const initialName = route?.params?.walkerName || 'Companion Walker';
-  const initialCoords = route?.params?.initialLocation || {
-    latitude: 30.3165,
-    longitude: 78.0322,
-  };
+  const rawInitLoc = route?.params?.initialLocation;
+  const initLat = parseStrictCoord(rawInitLoc?.latitude, -90, 90);
+  const initLng = parseStrictCoord(rawInitLoc?.longitude, -180, 180);
+  const initialCoords =
+    initLat !== null && initLng !== null
+      ? {
+          latitude: initLat,
+          longitude: initLng,
+        }
+      : {
+          latitude: 30.3165,
+          longitude: 78.0322,
+        };
+  const endedHandledRef = useRef(false);
+  const sawActiveEscortRef = useRef(false);
 
   const [walkerName, setWalkerName] = useState(initialName);
   const walkerNameRef = useRef(initialName);
@@ -132,25 +161,56 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   }, [initialJourneyId]);
 
   useEffect(() => {
+    let mounted = true;
     // 1. Ensure socket connection is active and join the journey room
     ensureSocketConnected(4000)
       .then(() => {
-        if (initialJourneyId) {
+        if (mounted && initialJourneyId) {
           joinJourneyRoom(initialJourneyId);
         }
       })
       .catch(() => {});
 
+    const handleEscortEndedOnce = (status?: string) => {
+      if (!mounted || endedHandledRef.current) return;
+      endedHandledRef.current = true;
+      const isCompleted = status === 'completed';
+      const currentWalker = walkerNameRef.current;
+      Alert.alert(
+        isCompleted ? 'Safe Arrival!' : 'Safe Walk Ended',
+        isCompleted
+          ? `${currentWalker} has reached their destination safely! Safe Walk escort session is complete.`
+          : `${currentWalker} has ended their Safe Walk escort session.`,
+        [{ text: 'Exit Live View', onPress: () => navigation.goBack() }],
+      );
+    };
+
     // 2. Heartbeat polling fallback to keep live tracking synced even on spotty networks
     const syncEscortLocation = () => {
       JourneyService.getActiveEscort()
         .then(escort => {
-          if (!escort) return;
+          if (!mounted) return;
+          if (!escort) {
+            if (sawActiveEscortRef.current) {
+              handleEscortEndedOnce('ended');
+            }
+            return;
+          }
           const escortMatches =
             !initialJourneyId ||
             !escort.id ||
             String(escort.id) === String(initialJourneyId);
-          if (!escortMatches) return;
+          if (!escortMatches) {
+            if (sawActiveEscortRef.current) {
+              handleEscortEndedOnce('ended');
+            }
+            return;
+          }
+          if (escort.status === 'completed' || escort.status === 'cancelled') {
+            handleEscortEndedOnce(escort.status);
+            return;
+          }
+          sawActiveEscortRef.current = true;
           const loc = escort.currentLocation || escort.lastLocation;
           if (loc && loc.latitude != null && loc.longitude != null) {
             const lat = Number(loc.latitude);
@@ -171,7 +231,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
     const pollInterval = setInterval(syncEscortLocation, 3500);
 
     const unsub = onJourneyLocation((payload: any) => {
-      if (!payload) return;
+      if (!mounted || !payload) return;
       if (
         initialJourneyId &&
         payload.journeyId &&
@@ -179,6 +239,8 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
       ) {
         return;
       }
+
+      sawActiveEscortRef.current = true;
 
       if (payload.walkerName) {
         setWalkerName(payload.walkerName);
@@ -206,32 +268,31 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
         setIsDeviated(Boolean(payload.deviated));
       }
       if (payload.speed !== undefined) {
-        setSpeed(payload.speed);
+        const spd = Number(payload.speed);
+        if (Number.isFinite(spd) && spd >= 0) {
+          setSpeed(spd);
+        }
       }
       if (payload.battery !== undefined) {
-        setBattery(payload.battery);
+        const bat = Number(payload.battery);
+        if (Number.isFinite(bat) && bat >= 0 && bat <= 100) {
+          setBattery(Math.round(bat));
+        }
       }
     });
 
     const unsubEnded = onJourneyEnded((payload: any) => {
-      if (!payload) return;
+      if (!mounted || !payload) return;
       if (
         !initialJourneyId ||
         String(payload.journeyId) === String(initialJourneyId)
       ) {
-        const isCompleted = payload.status === 'completed';
-        const currentWalker = walkerNameRef.current;
-        Alert.alert(
-          isCompleted ? 'Safe Arrival!' : 'Safe Walk Ended',
-          isCompleted
-            ? `${currentWalker} has reached their destination safely! Safe Walk escort session is complete.`
-            : `${currentWalker} has cancelled / ended their Safe Walk escort session.`,
-          [{ text: 'Exit Live View', onPress: () => navigation.goBack() }],
-        );
+        handleEscortEndedOnce(payload.status);
       }
     });
 
     return () => {
+      mounted = false;
       clearInterval(pollInterval);
       if (initialJourneyId) {
         leaveJourneyRoom(initialJourneyId);
@@ -394,7 +455,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           <Feather
             name="alert-triangle"
             size={14}
-            color="#EF4444"
+            color="#FFFFFF"
             style={{ marginRight: 6 }}
           />
           <Text style={[styles.deviationBannerText, { flex: 1 }]}>

@@ -3,6 +3,7 @@ import { Modal } from '../common/Modal';
 import { Badge } from '../common/Badge';
 import { HazardReport } from '@safora/shared-types';
 import { MapPin } from 'lucide-react';
+import { isValidCoord, formatSafeDate } from '../../utils/coord';
 
 interface HazardAuditModalProps {
   target: HazardReport | null;
@@ -56,7 +57,7 @@ export const HazardAuditModal: React.FC<HazardAuditModalProps> = ({
           <div className="p-2.5 rounded-lg bg-white/5 border border-white/5">
             <span className="text-[10px] text-gray-500 block">COORDINATES</span>
             <span className="text-white">
-              {Number.isFinite(Number(target.latitude)) && Number.isFinite(Number(target.longitude))
+              {isValidCoord(target.latitude, target.longitude)
                 ? `${Number(target.latitude).toFixed(4)}, ${Number(target.longitude).toFixed(4)}`
                 : 'N/A'}
             </span>
@@ -64,13 +65,13 @@ export const HazardAuditModal: React.FC<HazardAuditModalProps> = ({
           <div className="p-2.5 rounded-lg bg-white/5 border border-white/5">
             <span className="text-[10px] text-gray-500 block">REPORTED TIMESTAMP</span>
             <span className="text-white">
-              {new Date(target.createdAt || Date.now()).toLocaleString('en-IN')}
+              {formatSafeDate(target.createdAt)}
             </span>
           </div>
         </div>
 
         <div className="flex justify-between items-center pt-2 border-t border-white/10">
-          {Number.isFinite(Number(target.latitude)) && Number.isFinite(Number(target.longitude)) ? (
+          {isValidCoord(target.latitude, target.longitude) ? (
             <a
               href={`https://maps.google.com/?q=${encodeURIComponent(`${Number(target.latitude)},${Number(target.longitude)}`)}`}
               target="_blank"

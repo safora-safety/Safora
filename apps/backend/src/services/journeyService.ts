@@ -262,7 +262,17 @@ export class JourneyService {
 
     const jId = Number(journeyId);
 
-    // Persist live breadcrumb record with optional telemetry
+    // Update last known location & timestamp (guard against concurrent journey completion/cancellation)
+    const locationUpdated = await JourneyRepository.updateLastLocation(
+      jId,
+      coords.latitude,
+      coords.longitude,
+    );
+    if (!locationUpdated) {
+      throw new AppError("Active journey not found", 404);
+    }
+
+    // Persist live breadcrumb record with optional telemetry after confirming journey is still active
     // Future optimization: order breadcrumbs by recorded_at timestamp
     await JourneyRepository.insertBreadcrumb(
       jId,
@@ -270,13 +280,6 @@ export class JourneyService {
       coords.longitude,
       options?.speed,
       options?.battery,
-    );
-
-    // Update last known location & timestamp
-    await JourneyRepository.updateLastLocation(
-      jId,
-      coords.latitude,
-      coords.longitude,
     );
     WatchdogService.updateLocation(jId, coords.latitude, coords.longitude);
 
@@ -402,30 +405,28 @@ export class JourneyService {
       if (!row.deviated_at) {
         const now = new Date();
         const didSetDeviated = await JourneyRepository.setDeviatedAt(jId, now);
-        WatchdogService.setDeviated(jId, now);
 
-        // Dispatch background FCM push only if this update atomically transitioned deviated_at NULL -> timestamp
-        if (
-          didSetDeviated &&
-          process.env.NODE_ENV !== "test" &&
-          !process.env.JEST_WORKER_ID
-        ) {
-          JourneyService.resolveGuardianFcmTokens(
-            row.user_id,
-            row.trusted_contact_ids,
-          )
-            .then((tokens) => {
-              if (tokens.length > 0) {
-                FirebaseService.sendSafeWalkDeviationAlert(tokens, {
-                  journeyId: jId,
-                  userName: walker?.name || "Companion Walker",
-                  deviationMeters,
-                  latitude: coords.latitude,
-                  longitude: coords.longitude,
-                }).catch(() => {});
-              }
-            })
-            .catch(() => {});
+        // Only mutate Watchdog & dispatch FCM push if DB atomically transitioned deviated_at on an active row
+        if (didSetDeviated) {
+          WatchdogService.setDeviated(jId, now);
+          if (process.env.NODE_ENV !== "test" && !process.env.JEST_WORKER_ID) {
+            JourneyService.resolveGuardianFcmTokens(
+              row.user_id,
+              row.trusted_contact_ids,
+            )
+              .then((tokens) => {
+                if (tokens.length > 0) {
+                  FirebaseService.sendSafeWalkDeviationAlert(tokens, {
+                    journeyId: jId,
+                    userName: walker?.name || "Companion Walker",
+                    deviationMeters,
+                    latitude: coords.latitude,
+                    longitude: coords.longitude,
+                  }).catch(() => {});
+                }
+              })
+              .catch(() => {});
+          }
         }
       }
     } else {

@@ -25,7 +25,9 @@ export const HazardMarker: React.FC<HazardMarkerProps> = ({ report, onInspectPho
     other: '#9CA3AF',         // Gray
   };
 
-  const color = categoryColor[report.category] || '#F59E0B';
+  const color = Object.prototype.hasOwnProperty.call(categoryColor, report.category)
+    ? categoryColor[report.category]
+    : '#F59E0B';
 
   // Custom SVG Leaflet Icon (memoized to prevent marker flicker on re-render)
   const customIcon = useMemo(

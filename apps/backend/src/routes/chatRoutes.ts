@@ -58,6 +58,7 @@ contactsRouter.get(
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user) throw new AppError("Unauthorized", 401);
+      await ChatService.syncAcceptedGuardiansForUser(req.user.id).catch(() => {});
       const contacts = await ChatService.listContacts(req.user.id);
       res.status(200).json({ success: true, contacts });
     } catch (err) {

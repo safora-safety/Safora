@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ShieldAlert,
   MapPin,
@@ -26,6 +26,7 @@ import {
 } from '../services/environmentService';
 import { sosService, MedicalCardAuditLogItem } from '../services/sosService';
 import { userService, DeletionRequestItem } from '../services/userService';
+import { isValidCoord } from '../utils/coord';
 
 type OpsTab = 'advisories' | 'safe-stops' | 'audit-log' | 'deletion-requests';
 
@@ -86,50 +87,76 @@ export const SafetyOpsPage: React.FC = () => {
   const [deletionActionUserId, setDeletionActionUserId] = useState<string | number | null>(null);
   const [confirmApproveReq, setConfirmApproveReq] = useState<DeletionRequestItem | null>(null);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const advisoriesReqSeqRef = useRef(0);
+  const stopsReqSeqRef = useRef(0);
+  const auditReqSeqRef = useRef(0);
+  const deletionsReqSeqRef = useRef(0);
+  const lastStopsSearchKeyRef = useRef<string | null>(null);
+
   const showToast = (type: 'success' | 'error', message: string) => {
     setFeedback({ type, message });
-    setTimeout(() => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
       setFeedback((curr) => (curr?.message === message ? null : curr));
+      toastTimerRef.current = null;
     }, 4500);
   };
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const loadAdvisories = useCallback(async () => {
+    const seq = ++advisoriesReqSeqRef.current;
     setLoadingAdvisories(true);
     setAdvisoryError(null);
     try {
       const list = await environmentService.getAdvisories();
+      if (seq !== advisoriesReqSeqRef.current) return;
       setAdvisories(list);
     } catch (err: any) {
+      if (seq !== advisoriesReqSeqRef.current) return;
       setAdvisoryError(
         err?.response?.data?.message || 'Unable to load active advisories.',
       );
     } finally {
-      setLoadingAdvisories(false);
+      if (seq === advisoriesReqSeqRef.current) {
+        setLoadingAdvisories(false);
+      }
     }
   }, []);
 
   const loadSafeStops = useCallback(async () => {
-    const lat = Number(searchLat);
-    const lng = Number(searchLng);
-    const radius = Number(searchRadius);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    if (!isValidCoord(searchLat, searchLng)) {
       setStopsError('Enter valid search coordinates (Lat -90..90, Lng -180..180).');
       return;
     }
+    const lat = Number(searchLat);
+    const lng = Number(searchLng);
+    const radius = Number(searchRadius);
+    const safeRadius = Number.isFinite(radius) && radius > 0 ? radius : 5000;
+    const searchKey = `${lat},${lng},${safeRadius}`;
+    const isSameSearch = lastStopsSearchKeyRef.current === searchKey;
+    lastStopsSearchKeyRef.current = searchKey;
+
+    const seq = ++stopsReqSeqRef.current;
     setLoadingStops(true);
     setStopsError(null);
     try {
       const [nearby, summary] = await Promise.all([
-        environmentService.getNearbySafePlaces(
-          lat,
-          lng,
-          Number.isFinite(radius) && radius > 0 ? radius : 5000,
-          true,
-        ),
+        environmentService.getNearbySafePlaces(lat, lng, safeRadius, true),
         environmentService.getPlaceAuditsSummary(lat, lng),
       ]);
-      // Keep any stops that were deactivated during this session visible so admin can reactivate them
+      if (seq !== stopsReqSeqRef.current) return;
+      // Keep deactivated stops visible only when refreshing the exact same search area
       setSafeStops((prev) => {
+        if (!isSameSearch) return nearby.safeStops;
         const incomingIds = new Set(nearby.safeStops.map((s) => s.id));
         const inactiveKept = prev.filter((s) => !s.isActive && !incomingIds.has(s.id));
         return [...nearby.safeStops, ...inactiveKept];
@@ -137,41 +164,54 @@ export const SafetyOpsPage: React.FC = () => {
       setNearbyPlaces(nearby.places);
       setAuditSummary(summary);
     } catch (err: any) {
+      if (seq !== stopsReqSeqRef.current) return;
       setStopsError(
         err?.response?.data?.message || 'Unable to load nearby safe stops.',
       );
     } finally {
-      setLoadingStops(false);
+      if (seq === stopsReqSeqRef.current) {
+        setLoadingStops(false);
+      }
     }
   }, [searchLat, searchLng, searchRadius]);
 
   const loadAuditLog = useCallback(async () => {
+    const seq = ++auditReqSeqRef.current;
     setLoadingAudit(true);
     setAuditError(null);
     try {
       const entries = await sosService.getMedicalCardAuditLog(100);
+      if (seq !== auditReqSeqRef.current) return;
       setAuditEntries(entries);
     } catch (err: any) {
+      if (seq !== auditReqSeqRef.current) return;
       setAuditError(
         err?.response?.data?.message || 'Unable to load medical & evidence audit log.',
       );
     } finally {
-      setLoadingAudit(false);
+      if (seq === auditReqSeqRef.current) {
+        setLoadingAudit(false);
+      }
     }
   }, []);
 
   const loadDeletionRequests = useCallback(async () => {
+    const seq = ++deletionsReqSeqRef.current;
     setLoadingDeletions(true);
     setDeletionError(null);
     try {
       const requests = await userService.getDeletionRequests();
+      if (seq !== deletionsReqSeqRef.current) return;
       setDeletionRequests(requests);
     } catch (err: any) {
+      if (seq !== deletionsReqSeqRef.current) return;
       setDeletionError(
         err?.response?.data?.message || 'Unable to load pending account deletion requests.',
       );
     } finally {
-      setLoadingDeletions(false);
+      if (seq === deletionsReqSeqRef.current) {
+        setLoadingDeletions(false);
+      }
     }
   }, []);
 
@@ -279,9 +319,23 @@ export const SafetyOpsPage: React.FC = () => {
       showToast('error', 'Provide both Latitude and Longitude together, or leave both empty.');
       return;
     }
+    if (hasLat && !isValidCoord(advLat, advLng)) {
+      showToast('error', 'Enter valid coordinates (Lat -90..90, Lng -180..180).');
+      return;
+    }
     const hasRadius = advRadiusKm.trim().length > 0;
     if (hasRadius && (!hasLat || !hasLng)) {
       showToast('error', 'Coordinates are required when specifying a radius.');
+      return;
+    }
+    const parsedRadius = hasRadius ? Number(advRadiusKm) : null;
+    if (hasRadius && (parsedRadius === null || !Number.isFinite(parsedRadius) || parsedRadius < 0.1 || parsedRadius > 200)) {
+      showToast('error', 'Radius must be between 0.1 and 200 km.');
+      return;
+    }
+    const parsedDuration = Number(advDurationHours);
+    if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > 168) {
+      showToast('error', 'Duration must be a positive number between 1 and 168 hours.');
       return;
     }
 
@@ -295,8 +349,8 @@ export const SafetyOpsPage: React.FC = () => {
         urgency: advUrgency,
         centerLat: hasLat ? Number(advLat) : null,
         centerLng: hasLng ? Number(advLng) : null,
-        radiusKm: hasRadius ? Number(advRadiusKm) : null,
-        durationHours: Number(advDurationHours) || 24,
+        radiusKm: parsedRadius,
+        durationHours: parsedDuration,
       });
       setAdvisories((prev) => [created, ...prev]);
       setAdvHeadline('');
@@ -724,10 +778,10 @@ export const SafetyOpsPage: React.FC = () => {
                         <Clock className="w-3 h-3" />
                         Expires: {new Date(adv.expiresAt).toLocaleString()}
                       </span>
-                      {adv.centerLat != null && adv.centerLng != null && (
+                      {adv.centerLat != null && adv.centerLng != null && isValidCoord(adv.centerLat, adv.centerLng) && (
                         <span className="flex items-center gap-1 text-indigo-300">
                           <MapPin className="w-3 h-3" />
-                          {adv.centerLat.toFixed(4)}, {adv.centerLng.toFixed(4)}
+                          {Number(adv.centerLat).toFixed(4)}, {Number(adv.centerLng).toFixed(4)}
                           {adv.radiusKm != null ? ` (${adv.radiusKm} km)` : ''}
                         </span>
                       )}
@@ -875,8 +929,8 @@ export const SafetyOpsPage: React.FC = () => {
                   {nearbyPlaces.length} public OSM safe place(s) in radius
                   {auditSummary?.available
                     ? ` • ${auditSummary.auditCount} audit(s)${
-                        auditSummary.overallScore != null
-                          ? ` (avg ${auditSummary.overallScore.toFixed(1)}/5)`
+                        auditSummary.overallScore != null && Number.isFinite(Number(auditSummary.overallScore))
+                          ? ` (avg ${Number(auditSummary.overallScore).toFixed(1)}/5)`
                           : ''
                       }`
                     : ''}
@@ -992,7 +1046,9 @@ export const SafetyOpsPage: React.FC = () => {
 
                     <div className="flex flex-wrap items-center gap-4 text-[10px] font-mono text-gray-400 pt-1 border-t border-white/5">
                       <span>
-                        {stop.latitude.toFixed(5)}, {stop.longitude.toFixed(5)}
+                        {isValidCoord(stop.latitude, stop.longitude)
+                          ? `${Number(stop.latitude).toFixed(5)}, ${Number(stop.longitude).toFixed(5)}`
+                          : 'N/A'}
                       </span>
                       {stop.openingHours && <span>Hours: {stop.openingHours}</span>}
                       {stop.phone && <span className="text-indigo-300">{stop.phone}</span>}

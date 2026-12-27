@@ -501,6 +501,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           longitude: updatedCoords.longitude,
         })
           .then(res => {
+            if (journeyIdRef.current !== activeJourneyId) return;
             if (
               res &&
               res.isDeviated &&
@@ -688,7 +689,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     return () => clearTimeout(t);
   }, [batteryWarningPrompt]);
 
-  // Active Countdown Timer — re-checks expiry every second so snooze/grace-period end always escalates
+  // Active Countdown Timer — driven by wall-clock endsAtMs deadline so backgrounding never drifts
   useEffect(() => {
     if (!isActive) return;
 
@@ -696,9 +697,17 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       const state = useJourneyStore.getState();
       if (!state.isActive) return;
 
-      if (state.secondsRemaining > 0) {
-        state.updateSecondsRemaining(prev => prev - 1);
-      } else if (
+      const remaining =
+        state.endsAtMs != null
+          ? Math.max(0, Math.ceil((state.endsAtMs - Date.now()) / 1000))
+          : Math.max(0, state.secondsRemaining - 1);
+
+      if (remaining !== state.secondsRemaining) {
+        state.updateSecondsRemaining(remaining);
+      }
+
+      if (
+        remaining <= 0 &&
         !state.isDeviated &&
         Date.now() > deviationSnoozedUntilRef.current
       ) {
@@ -712,7 +721,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     return () => clearInterval(timer);
   }, [isActive]);
 
-  // 60-second Auto-Escalation Timer on Corridor Deviation (uses refs so live GPS doesn't freeze interval)
+  // 60-second Auto-Escalation Timer on Corridor Deviation (uses wall-clock deadline)
   useEffect(() => {
     if (!isDeviated) {
       deviationEscalatingRef.current = false;
@@ -728,47 +737,60 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         return;
       }
 
-      if (currentState.deviationCountdown > 1) {
-        currentState.setDeviation(true, currentState.deviationCountdown - 1);
+      const deadline = currentState.deviationDeadlineMs;
+      const secsLeft =
+        deadline != null
+          ? Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+          : Math.max(0, currentState.deviationCountdown - 1);
+
+      if (secsLeft > 0) {
+        if (secsLeft !== currentState.deviationCountdown) {
+          currentState.setDeviation(
+            true,
+            secsLeft,
+            deadline ?? Date.now() + secsLeft * 1000,
+          );
+        }
         return;
       }
 
       // Countdown reached 0: guard against double-escalation
       if (deviationEscalatingRef.current) return;
       deviationEscalatingRef.current = true;
-      currentState.setDeviation(false, null);
+      currentState.setDeviation(false, null, null);
       Vibration.vibrate([0, 1000, 500, 1000]);
-
-      AsyncStorage.getItem('@safora_pref_loud_siren')
-        .then(pref => {
-          if (pref === 'true') {
-            SirenService.startSiren().catch(() => {});
-          }
-        })
-        .catch(() => {});
 
       const latestPos = userPosRef.current;
       const latestJourneyId = journeyIdRef.current;
 
-      // Start dual-pipeline audio recording
-      AudioRecorderService.startRecording().catch(() => {});
-
-      SosService.triggerSOS({
-        latitude: latestPos.latitude,
-        longitude: latestPos.longitude,
-        accuracy: latestPos.accuracy || 5,
-        journey_id: latestJourneyId,
-        journeyId: latestJourneyId,
-      })
-        .then(res => {
-          Alert.alert(
-            'Auto-Escalation: Emergency SOS Dispatched',
-            `No response received within 60 seconds of route deviation. Emergency alerts transmitted to ${res.contactsNotified} emergency contacts with live GPS coordinates (${latestPos.latitude.toFixed(4)}, ${latestPos.longitude.toFixed(4)}).\n\n30s ambient audio evidence is recording.`,
-          );
-
-          if (res?.alert?.id) {
-            AudioRecorderService.setAlertId(res.alert.id);
+      AsyncStorage.getItem('@safora_pref_loud_siren')
+        .catch(() => null)
+        .then(pref => {
+          const isLoudSiren = pref === 'true';
+          useJourneyStore.getState().setGuardianAlertDispatched(true);
+          if (isLoudSiren) {
+            SirenService.startSiren().catch(() => {});
+          } else {
+            // Skip mic recording while loud siren is active (matches HomeScreen)
+            AudioRecorderService.startRecording().catch(() => {});
           }
+
+          return SosService.triggerSOS({
+            latitude: latestPos.latitude,
+            longitude: latestPos.longitude,
+            accuracy: latestPos.accuracy || 5,
+            journey_id: latestJourneyId,
+            journeyId: latestJourneyId,
+          }).then(res => {
+            Alert.alert(
+              'Auto-Escalation: Emergency SOS Dispatched',
+              `No response received within 60 seconds of route deviation. Emergency alerts transmitted to ${res.contactsNotified} emergency contacts with live GPS coordinates (${latestPos.latitude.toFixed(4)}, ${latestPos.longitude.toFixed(4)}).\n\n${isLoudSiren ? 'Loud emergency siren active.' : '30s ambient audio evidence is recording.'}`,
+            );
+
+            if (!isLoudSiren && res?.alert?.id) {
+              AudioRecorderService.setAlertId(res.alert.id);
+            }
+          });
         })
         .catch(() => {
           Alert.alert(
@@ -1065,6 +1087,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
   const handleCompleteWalk = async () => {
     stopSpeaking().catch(() => {});
+    if (!useJourneyStore.getState().guardianAlertDispatched) {
+      AudioRecorderService.stopSilent().catch(() => {});
+      SirenService.stopSiren().catch(() => {});
+    }
     setVoiceNavTip(null);
     let serverSyncFailed = false;
     if (journeyId) {
@@ -1116,6 +1142,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           style: 'destructive',
           onPress: async () => {
             stopSpeaking().catch(() => {});
+            if (!useJourneyStore.getState().guardianAlertDispatched) {
+              AudioRecorderService.stopSilent().catch(() => {});
+              SirenService.stopSiren().catch(() => {});
+            }
             setVoiceNavTip(null);
             const jId = journeyId;
             let serverSyncFailed = false;
@@ -1191,17 +1221,22 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   };
 
   const handleEscalateDeviation = async () => {
-    setDeviation(false, null);
+    setDeviation(false, null, null);
     Vibration.vibrate([0, 800, 300, 800]);
 
-    AsyncStorage.getItem('@safora_pref_loud_siren').then(pref => {
-      if (pref === 'true') {
-        SirenService.startSiren().catch(() => {});
-      }
-    });
+    let isLoudSiren = false;
+    try {
+      isLoudSiren =
+        (await AsyncStorage.getItem('@safora_pref_loud_siren')) === 'true';
+    } catch {}
 
-    // Start dual-pipeline audio recording
-    AudioRecorderService.startRecording().catch(() => {});
+    useJourneyStore.getState().setGuardianAlertDispatched(true);
+    if (isLoudSiren) {
+      SirenService.startSiren().catch(() => {});
+    } else {
+      // Skip mic recording while loud siren is active (matches HomeScreen)
+      AudioRecorderService.startRecording().catch(() => {});
+    }
 
     try {
       const res = await SosService.triggerSOS({
@@ -1213,10 +1248,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       });
       Alert.alert(
         'Emergency SOS Dispatched',
-        `Alert transmitted to ${res.contactsNotified} emergency contacts with live GPS coordinates (${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}).\n\n30s ambient audio evidence is recording.`,
+        `Alert transmitted to ${res.contactsNotified} emergency contacts with live GPS coordinates (${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}).\n\n${isLoudSiren ? 'Loud emergency siren active.' : '30s ambient audio evidence is recording.'}`,
       );
 
-      if (res?.alert?.id) {
+      if (!isLoudSiren && res?.alert?.id) {
         AudioRecorderService.setAlertId(res.alert.id);
       }
     } catch {
@@ -1245,8 +1280,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     }
   };
 
-  const triggerDeviationPrompt = (title: string, msg: string) => {
-    setDeviation(true, 60);
+  const triggerDeviationPrompt = (_title: string, _msg: string) => {
+    setDeviation(true, 60, Date.now() + 60_000);
     // Distinct deviation haptic pattern (LOC-5)
     triggerHapticPattern('deviation');
   };
@@ -1263,14 +1298,20 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           onPress: async () => {
             Vibration.vibrate([0, 1000, 400, 1000]);
 
-            AsyncStorage.getItem('@safora_pref_loud_siren').then(pref => {
-              if (pref === 'true') {
-                SirenService.startSiren().catch(() => {});
-              }
-            });
+            let isLoudSiren = false;
+            try {
+              isLoudSiren =
+                (await AsyncStorage.getItem('@safora_pref_loud_siren')) ===
+                'true';
+            } catch {}
 
-            // Start dual-pipeline audio recording (native + web)
-            AudioRecorderService.startRecording().catch(() => {});
+            useJourneyStore.getState().setGuardianAlertDispatched(true);
+            if (isLoudSiren) {
+              SirenService.startSiren().catch(() => {});
+            } else {
+              // Skip mic recording while loud siren is active (matches HomeScreen)
+              AudioRecorderService.startRecording().catch(() => {});
+            }
 
             try {
               const res = await SosService.triggerSOS({
@@ -1283,10 +1324,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
               Alert.alert(
                 'Emergency SOS Dispatched',
-                `Distress beacon dispatched to ${res.contactsNotified} emergency contacts with live GPS coordinates (${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}).\n\nJourney ID #${journeyId || 'Active'}\n30s live ambient audio is streaming.`,
+                `Distress beacon dispatched to ${res.contactsNotified} emergency contacts with live GPS coordinates (${userPos.latitude.toFixed(4)}, ${userPos.longitude.toFixed(4)}).\n\nJourney ID #${journeyId || 'Active'}\n${isLoudSiren ? 'Loud emergency siren active.' : '30s live ambient audio is streaming.'}`,
               );
 
-              if (res?.alert?.id) {
+              if (!isLoudSiren && res?.alert?.id) {
                 AudioRecorderService.setAlertId(res.alert.id);
               }
             } catch {
@@ -1870,7 +1911,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             },
           ]}
         >
-          {/* Active Cockpit Controls: Emergency SOS + Hold-To-Confirm + Chat + Cancel */}
+          {/* Active Cockpit Controls: Emergency SOS + Hold-To-Confirm + Cancel */}
           <View style={styles.activeCockpitBottomRow}>
             <TouchableOpacity
               style={styles.activeSosTriggerBtn}

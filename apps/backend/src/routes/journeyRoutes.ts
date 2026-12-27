@@ -16,7 +16,7 @@ import {
   recordBatteryWarning,
   getJourneyStatus,
 } from "../controllers/journeyController";
-import { authMiddleware, requireStaff } from "../middleware/auth";
+import { authMiddleware, requireStaff, requireAdmin } from "../middleware/auth";
 import { validateBody } from "../middleware/validate";
 import {
   startJourneySchema,
@@ -35,7 +35,7 @@ const router = Router();
 router.use(authMiddleware as any);
 
 router.get("/config/corridor", getCorridorConfig);
-router.patch("/config/corridor", requireStaff as any, updateCorridorConfig);
+router.patch("/config/corridor", requireAdmin as any, updateCorridorConfig);
 router.get("/escorting", getActiveEscort);
 router.get("/active", requireStaff as any, getActiveJourneys);
 router.get("/", requireStaff as any, getAllJourneys);

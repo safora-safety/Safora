@@ -2,6 +2,7 @@ import React from 'react';
 import { useSocket } from '../../context/SocketContext';
 import { AlertOctagon, X, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { isValidCoord } from '../../utils/coord';
 
 export const SosBannerAlert: React.FC = () => {
   const { activeEmergency, dismissEmergency, latestLiveAudioChunk } = useSocket();
@@ -44,8 +45,7 @@ export const SosBannerAlert: React.FC = () => {
           <p className="text-xs text-red-300">
             User <span className="font-semibold text-white">{activeEmergency.userName || (activeEmergency.userId != null ? `#${activeEmergency.userId}` : 'Deleted User')}</span> triggered an emergency alert at GPS [
             <span className="font-mono">
-              {Number.isFinite(Number(activeEmergency.latitude)) &&
-              Number.isFinite(Number(activeEmergency.longitude))
+              {isValidCoord(activeEmergency.latitude, activeEmergency.longitude)
                 ? `${Number(activeEmergency.latitude).toFixed(4)}, ${Number(activeEmergency.longitude).toFixed(4)}`
                 : 'N/A'}
             </span>

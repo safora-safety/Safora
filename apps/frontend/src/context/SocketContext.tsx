@@ -629,6 +629,40 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   useEffect(() => {
+    const syncVoiceClarity = (e: Event) => {
+      if (e.type === 'storage') {
+        const storageEvent = e as StorageEvent;
+        if (storageEvent.key !== 'safora_voice_clarity' && storageEvent.key !== null) {
+          return;
+        }
+      }
+      const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
+      const enabled =
+        typeof detail?.enabled === 'boolean'
+          ? detail.enabled
+          : (() => {
+              try {
+                return localStorage.getItem('safora_voice_clarity') !== 'false';
+              } catch {
+                return true;
+              }
+            })();
+      isVoiceClarityGlobalEnabled = enabled;
+      setIsVoiceClarityEnabled(enabled);
+      if (webAudioContext && webAudioContext.state === 'running') {
+        getVoiceClarityDspChain(webAudioContext);
+      }
+    };
+
+    window.addEventListener('safora:voice-clarity-toggle', syncVoiceClarity);
+    window.addEventListener('storage', syncVoiceClarity);
+    return () => {
+      window.removeEventListener('safora:voice-clarity-toggle', syncVoiceClarity);
+      window.removeEventListener('storage', syncVoiceClarity);
+    };
+  }, []);
+
+  useEffect(() => {
     audioBlockedCallback = () => setIsAudioUnlocked(false);
     let attachedCtx: AudioContext | null = null;
     const syncAudioState = () => {
@@ -690,11 +724,13 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const isAuthenticated = Boolean(token);
   const latestTokenRef = React.useRef<string | null>(token);
+  const lastConnectedTokenRef = React.useRef<string | null>(null);
   latestTokenRef.current = token;
 
   // Update auth token in-place on silent 15-min refresh WITHOUT stopping live SOS audio or wiping state/rooms
   useEffect(() => {
-    if (isAuthenticated && token && socket) {
+    if (isAuthenticated && token && socket && lastConnectedTokenRef.current !== token) {
+      lastConnectedTokenRef.current = token;
       socketService.connect(token);
     }
   }, [token, isAuthenticated, socket]);
@@ -703,15 +739,18 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!isAuthenticated) {
       stopLiveAudioPlayback();
       joinedAlertRoomsRef.current.clear();
+      lastConnectedTokenRef.current = null;
       setActiveEmergency(null);
       setLatestLiveAudioChunk(null);
       setLiveAudioChunksByAlert({});
       setLastSosStatusUpdate(null);
+      setLastSosAcked(null);
       setIsConnected(false);
       setSocket(null);
       return;
     }
 
+    lastConnectedTokenRef.current = latestTokenRef.current;
     const s = socketService.connect(latestTokenRef.current);
     if (!s) {
       return;
@@ -806,7 +845,8 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         return next;
       });
-      enqueueAndPlayChunk(chunk);
+      // Evidence voice auto-play is intentionally disabled; operators play live slices on demand.
+      // Incoming slices remain buffered in liveAudioChunksByAlert above.
     });
 
     // Listen for final stitched / master audio evidence attachment
@@ -858,9 +898,11 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       s.off('sos:acked');
       stopLiveAudioPlayback();
       joinedAlertRoomsRef.current.clear();
+      lastConnectedTokenRef.current = null;
       setActiveEmergency(null);
       setLatestLiveAudioChunk(null);
       setLiveAudioChunksByAlert({});
+      setLastSosAcked(null);
       socketService.disconnect();
     };
   }, [isAuthenticated]);

@@ -55,6 +55,7 @@ export const NotificationScreen: React.FC = () => {
   } | null>(null);
   const playbackTimerRef = useRef<any>(null);
   const playSeqRef = useRef<number>(0);
+  const notifSeqRef = useRef<number>(0);
   const waveAnim = useRef(new Animated.Value(0.4)).current;
 
   useEffect(() => {
@@ -111,14 +112,19 @@ export const NotificationScreen: React.FC = () => {
   }, [playingId, waveAnim]);
 
   const loadNotifications = async () => {
+    const seq = ++notifSeqRef.current;
     try {
       const data = await SosService.getNotifications();
-      setNotifications(data);
+      if (seq === notifSeqRef.current) {
+        setNotifications(data);
+      }
     } catch {
       // Fallback
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (seq === notifSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
@@ -206,12 +212,17 @@ export const NotificationScreen: React.FC = () => {
   // Toggle 30s audio evidence playback
   const togglePlayAudio = async (id: string | number, audioUrl?: string) => {
     const mySeq = ++playSeqRef.current;
+    const stopPlayerIfNotMaster = async () => {
+      if (!guardianSosService.getState().isMasterPlaying) {
+        try {
+          await Sound.stopPlayer();
+        } catch {}
+      }
+    };
     if (playingId === id) {
       clearInterval(playbackTimerRef.current);
       playbackTimerRef.current = null;
-      try {
-        await Sound.stopPlayer();
-      } catch {}
+      await stopPlayerIfNotMaster();
       if (mySeq === playSeqRef.current) {
         setPlayingId(null);
         setPlaybackSeconds(0);
@@ -221,9 +232,7 @@ export const NotificationScreen: React.FC = () => {
 
     clearInterval(playbackTimerRef.current);
     playbackTimerRef.current = null;
-    try {
-      await Sound.stopPlayer();
-    } catch {}
+    await stopPlayerIfNotMaster();
     if (mySeq !== playSeqRef.current) return;
 
     setPlayingId(id);
@@ -234,7 +243,9 @@ export const NotificationScreen: React.FC = () => {
       try {
         await Sound.startPlayer(audioUrl);
         if (mySeq !== playSeqRef.current) {
-          Sound.stopPlayer().catch(() => {});
+          if (!guardianSosService.getState().isMasterPlaying) {
+            Sound.stopPlayer().catch(() => {});
+          }
           return;
         }
         startedInApp = true;
@@ -265,7 +276,9 @@ export const NotificationScreen: React.FC = () => {
         if (prev >= 30) {
           clearInterval(playbackTimerRef.current);
           playbackTimerRef.current = null;
-          Sound.stopPlayer().catch(() => {});
+          if (!guardianSosService.getState().isMasterPlaying) {
+            Sound.stopPlayer().catch(() => {});
+          }
           if (mySeq === playSeqRef.current) {
             setPlayingId(null);
           }

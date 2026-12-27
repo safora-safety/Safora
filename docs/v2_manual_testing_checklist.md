@@ -1,12 +1,12 @@
-# Safora V2 — Field Verification Checklist (137 cases)
+# Safora V2 — Field Verification Checklist (141 cases)
 
-> **Scope:** Full Safora V2.0.0 Release Architecture (Mobile App `apk` & `play` Flavors + Guardian Mode + Web Admin Operations Portal + Backend API / Neon PostGIS + Brevo Mail + OpenFreeMap/Routing)  
+> **Scope:** Full Safora V2.0.0 Release Architecture (Mobile App `apk` & `play` Flavors + Guardian Mode + Web Admin Operations Portal + Backend API / Neon PostGIS + Brevo Mail + Esri/Routing)  
 > **Target Devices:** Physical Android Devices (Device A: Walker, Device B: Guardian — include Android 13–16 for FGS & Restricted Settings tests) + Desktop Browser (`http://localhost:5173` / `http://localhost:3000` or production Web Admin)  
 > **Backend Service:** Render Live API (`https://safora-backend.onrender.com`) or local (`http://localhost:5000`) + Neon PostgreSQL (PostGIS `v3.6+`)  
 > **How to Use:**  
 > - Tick `[x]` as you test and confirm each V2 feature or edge case.  
 > - Record real-time observations, device quirks, or screenshots under `> ✎ **Test Notes / Comment:**`.  
-> - Status: **0 / 137 verified — ready for V2 field testing.** *(Automated baseline: 31/31 suites, 258/258 tests passing.)*  
+> - Status: **0 / 141 verified — ready for V2 field testing.** *(Automated baseline: 35/35 suites, 300/300 tests passing — backend 21/216, frontend 3/15, mobile 11/62.)*  
 > - Companion record: [v1_manual_testing_checklist.md](./v1_manual_testing_checklist.md) (143/143 V1 baseline verified).
 
 ---
@@ -17,35 +17,35 @@
 ========================================================================================
 SECTION                                             PROGRESS       PASSED / TOTAL  STATUS
 ========================================================================================
-0.  Infra, Migrations (001–009), Env & Render       [          ]   0 / 8   (0.0%)  ⏳ PENDING
+0.  Infra, Migrations (001–011), Env & Render       [          ]   0 / 8   (0.0%)  ⏳ PENDING
 1.  Auth Hardening, Keychain & Refresh Rotation     [          ]   0 / 7   (0.0%)  ⏳ PENDING
 2.  Brevo E-mail, OTP, Reset & Bounce Webhook       [          ]   0 / 8   (0.0%)  ⏳ PENDING
-3.  Account Deletion (SEC-6) & Privacy              [          ]   0 / 6   (0.0%)  ⏳ PENDING
+3.  Account Deletion (SEC-6), Avatar & Privacy      [          ]   0 / 8   (0.0%)  ⏳ PENDING
 4.  Verified Guardian Handshake (ACC-5) & Tiers     [          ]   0 / 7   (0.0%)  ⏳ PENDING
 5.  Escalation, Watchdog, Check-ins & Walks         [          ]   0 / 10  (0.0%)  ⏳ PENDING
-6.  OpenFreeMap English, Search v2 & Routing        [          ]   0 / 10  (0.0%)  ⏳ PENDING
+6.  Basemap, English Search v2 & Routing            [          ]   0 / 10  (0.0%)  ⏳ PENDING
 7.  Hazards (11), Decay, Trust, EXIF & Geohash      [          ]   0 / 9   (0.0%)  ⏳ PENDING
-8.  Weather, Quakes, Safe Places & Place Audits     [          ]   0 / 8   (0.0%)  ⏳ PENDING
+8.  Weather, Quakes, Sachet, Safe Places & Audits   [          ]   0 / 9   (0.0%)  ⏳ PENDING
 9.  Android Flavors, R8/ProGuard & Signing          [          ]   0 / 7   (0.0%)  ⏳ PENDING
-10. Native No-Unlock Triggers & Auto SIM SMS        [          ]   0 / 10  (0.0%)  ⏳ PENDING
+10. Native No-Unlock Triggers & Manual SMS          [          ]   0 / 10  (0.0%)  ⏳ PENDING
 11. Encrypted Medical Card & 18+ Consents           [          ]   0 / 8   (0.0%)  ⏳ PENDING
-12. Staged Chat, Media & Duress Codeword            [          ]   0 / 10  (0.0%)  ⏳ PENDING
+12. Staged Chat, Media & Duress Safety Codes        [          ]   0 / 11  (0.0%)  ⏳ PENDING
 13. Anti-Coercion, Hindi, Haptics & Update Check    [          ]   0 / 7   (0.0%)  ⏳ PENDING
 14. Admin: SOS Dispatch Ops, PDF & Analytics        [          ]   0 / 9   (0.0%)  ⏳ PENDING
 15. Admin: Safety Ops, EXIF & Email Quota           [          ]   0 / 7   (0.0%)  ⏳ PENDING
 16. CI, Security Hygiene & Stress Checks            [          ]   0 / 6   (0.0%)  ⏳ PENDING
 ========================================================================================
-OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%)  ⏳ PENDING
+OVERALL V2 TESTING COMPLETION                       [          ]   0 / 141 (0.0%)  ⏳ PENDING
 ========================================================================================
 ```
 
 ---
 
-## 0. Infra, Migrations (001–009), Env & Render (0 / 8) ⏳
+## 0. Infra, Migrations (001–011), Env & Render (0 / 8) ⏳
 
-- [ ] **0.1 All 9 Descriptive SQL Migrations Applied Cleanly**  
+- [ ] **0.1 All 11 Descriptive SQL Migrations Applied Cleanly**  
   *Verification Steps:* Run `npm run migrate` in `apps/backend` against Neon (and verify startup logs from `npm run dev`).  
-  *Expected Result:* `001_report_confirmations_and_abuse_flags.sql` through `009_place_audits_exif_and_damaged_bridge.sql` apply idempotently with zero errors; 32 tables exist including `place_audits`, `medical_cards`, `sos_events`, `safe_places`, `safe_stops`.  
+  *Expected Result:* `001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql` (including `010_deletion_requests_and_profile_photo.sql`) apply idempotently with zero errors; all expected tables and columns exist (`avatar_url`, `deletion_status`, `duress_pin_enc`, `duress_codeword_enc`, `place_audits`, `medical_cards`, `sos_events`, `safe_places`, `safe_stops`).  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **0.2 Render Pooler DNS & PostGIS Connection Health**  
@@ -168,16 +168,16 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
 
 ---
 
-## 3. Account Deletion (SEC-6) & Privacy (0 / 6) ⏳
+## 3. Account Deletion (SEC-6), Avatar & Privacy (0 / 8) ⏳
 
-- [ ] **3.1 Local Account Deletion Requires Current Password**  
-  *Verification Steps:* Open `SettingsScreen` → **Delete Account** → try wrong password, then correct password.  
-  *Expected Result:* Wrong password returns `401`; correct password permanently deletes the account and logs out immediately.  
+- [ ] **3.1 Local Account Deletion Request (7-Day Admin Review)**  
+  *Verification Steps:* Open `SettingsScreen` → **Delete Account** → try wrong password, then correct password → optionally test `POST /api/auth/account/cancel-deletion`.  
+  *Expected Result:* Wrong password returns `401`; correct password creates a 7-day `pending_review` deletion request (`deletion_status = 'pending_review'`), sends `account-deletion-requested`, and can be undone via `cancel-deletion` (`account-deletion-cancelled`). Permanent deletion executes on admin approval.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **3.2 Google-Only Account Deletion Requires Email Confirmation**  
-  *Verification Steps:* Delete a Google Sign-In test account with mismatched email, then matching email.  
-  *Expected Result:* Mismatch blocked (`400`); exact match completes deletion and clears Keychain.  
+- [ ] **3.2 Google-Only Account Deletion Request Requires Email Confirmation**  
+  *Verification Steps:* Submit a deletion request for a Google Sign-In test account with mismatched email, then matching email.  
+  *Expected Result:* Mismatch blocked (`400`); exact match creates the 7-day `pending_review` request (cancellable via `cancel-deletion`); permanent deletion & Keychain cleanup occur after admin approval.  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **3.3 Last Active Admin Cannot Self-Delete**  
@@ -190,14 +190,24 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   *Expected Result:* Notifications show `"Deleted User"` with rounded coords (~100m), `audio_url` removed, `sos_events` notes redacted, `email_outbox` redacted, and Cloudinary audio/chat media purged.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **3.5 Public Hazard Reports Strip Reporter Identity**  
-  *Verification Steps:* Call `GET /api/reports` / `GET /api/reports/nearby` unauthenticated or as another citizen.  
-  *Expected Result:* `userId`, `reporterName`, and `reporterEmail` are completely absent from public JSON responses.  
+- [ ] **3.5 Public Hazard Reports Strip Reporter Identity (`reporterDisplay` Exception)**  
+  *Verification Steps:* Call `GET /api/reports` / `GET /api/reports/nearby` unauthenticated or as another citizen (for both anonymous and opted-in reports, plus `harassment`).  
+  *Expected Result:* `userId`, `reporterEmail`, and `phone` are always absent. `reporterDisplay` (first name only) appears **only** when `show_reporter_name = true` and `category !== 'harassment'`.  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **3.6 Confirmation Email Sent on Deletion**  
-  *Verification Steps:* Check inbox of the deleted non-bounced test account.  
-  *Expected Result:* Receives `account-deleted` confirmation email.  
+  *Verification Steps:* Check inbox of the deleted non-bounced test account after admin approves deletion.  
+  *Expected Result:* Receives `account-deleted` confirmation email (and `account-deletion-requested` / `account-deletion-cancelled` during the 7-day window).  
+  > ✎ **Test Notes / Comment:**
+
+- [ ] **3.7 Profile Avatar Upload & Delete (`010` Cloudinary `safora/avatars`)**  
+  *Verification Steps:* Upload a profile avatar, verify it renders across restarts, delete it (and verify permanent account deletion purges it).  
+  *Expected Result:* `avatar_url` and `avatar_public_id` update in `users`; Cloudinary asset under `safora/avatars` is removed on avatar delete or approved account deletion.  
+  > ✎ **Test Notes / Comment:**
+
+- [ ] **3.8 Admin 7-Day Deletion Request Queue (`010`)**  
+  *Verification Steps:* Submit a deletion request from a test account → open Admin review queue → inspect `pending_review` entry → approve (or reject).  
+  *Expected Result:* Approving triggers permanent deletion, Cloudinary purge (audio/chat media/avatar), anonymization, and `account-deleted` email; rejecting leaves the account active.  
   > ✎ **Test Notes / Comment:**
 
 ---
@@ -295,11 +305,11 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
 
 ---
 
-## 6. OpenFreeMap English, Search v2 & Routing (0 / 10) ⏳
+## 6. Basemap, English Search v2 & Routing (0 / 10) ⏳
 
-- [ ] **6.1 OpenFreeMap Vector Map Loads With Zero `tile.openstreetmap.org` Requests**  
+- [ ] **6.1 Esri `World_Street_Map` Basemap Loads With Zero `tile.openstreetmap.org` Requests**  
   *Verification Steps:* Open `MapScreen` in light mode and dark mode (switch theme).  
-  *Expected Result:* Crisp OpenFreeMap `positron` (light) and `dark` styles load with visible attribution and Esri raster fallback if WebGL fails.  
+  *Expected Result:* Key-free Esri `World_Street_Map` tiles load in full color (light/street mode) and CSS-inverted `.dark-canvas-tiles` (dark mode) with zero `tile.openstreetmap.org` requests (`cacheSurrounding10km` is a no-op stub).  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **6.2 All Country & City Labels Render in English**  
@@ -398,11 +408,11 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
 
 ---
 
-## 8. Weather, Quakes, Safe Places & Place Audits (0 / 8) ⏳
+## 8. Weather, Quakes, Sachet, Safe Places & Audits (0 / 9) ⏳
 
 - [ ] **8.1 Open-Meteo Weather Chip & 15-Min Cache (`WX-1`)**  
   *Verification Steps:* Open `MapScreen` in Dehradun; call `GET /api/weather?lat=30.3165&lng=78.0322` twice.  
-  *Expected Result:* Weather chip shows temperature/condition with Open-Meteo attribution; second call hits `weather_cache` instantly; rain/fog displays caution banner.  
+  *Expected Result:* Weather chip shows temperature/condition (Home `WeatherGreetingCard` falls back directly to `https://api.open-meteo.com/v1/forecast` if proxy fails); second backend call hits `weather_cache` instantly; rain/fog displays caution banner. *(Note: Open-Meteo CC BY 4.0 attribution text is not yet rendered visibly in `WeatherGreetingCard.tsx` / `MapScreen.tsx`.)*  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **8.2 Weather Input Guards (Null Island & Out-of-Region)**  
@@ -416,8 +426,8 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   > ✎ **Test Notes / Comment:**
 
 - [ ] **8.4 Safe Places & Verified Safe Stops Overlay (`MAP-7` / `MAP-7b`)**  
-  *Verification Steps:* On `MapScreen`, toggle the **Safe Stops / Places** overlay.  
-  *Expected Result:* Nearby police, hospitals, clinics, pharmacies, and verified Safe Stops render cleanly via `OpenMapView` bridge.  
+  *Verification Steps:* On `MapScreen`, toggle the **Safe Stops / Places** overlay (default radius `5000 m`).  
+  *Expected Result:* Nearby police, hospitals, clinics, pharmacies, and verified Safe Stops render cleanly via `OpenMapView` bridge. When DB rows `< 10`, supplements with 30-min cached live Overpass API (`fire_station`, `fuel`, `transit`, etc.).  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **8.5 SafetiPin 9-Factor Place Audit (`LOC-4`)**  
@@ -440,6 +450,11 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   *Expected Result:* No scary error popups; weather chip/advisories simply hide quietly while map remains usable.  
   > ✎ **Test Notes / Comment:**
 
+- [ ] **8.9 Sachet Keyword RSS Check (`POST /api/internal/sachet-check`)**  
+  *Verification Steps:* Call `POST /api/internal/sachet-check` with `X-Internal-Secret` twice (and once without secret).  
+  *Expected Result:* Unauthorized returns `401`; authorized polls NDMA `rss_india.xml` with keyword filtering (no CAP geometry polygon), deduplicates into `advisories` (`center_lat`, `center_lng`, `radius_km`), and publishes new matches to FCM topic `advisory-uttarakhand`.  
+  > ✎ **Test Notes / Comment:**
+
 ---
 
 ## 9. Android Flavors, R8/ProGuard & Signing (0 / 7) ⏳
@@ -459,9 +474,9 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   *Expected Result:* Zero `SEND_SMS`, zero `BIND_ACCESSIBILITY_SERVICE`, zero `READ_PHONE_STATE`.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **9.4 `apk` Manifest Excludes `READ_PHONE_STATE`**  
+- [ ] **9.4 `apk` Manifest Excludes `SEND_SMS` and `READ_PHONE_STATE`**  
   *Verification Steps:* Inspect merged manifest of `apk` build.  
-  *Expected Result:* Has `SEND_SMS` and `BIND_ACCESSIBILITY_SERVICE` (volume trigger only), **NO `READ_PHONE_STATE`**.  
+  *Expected Result:* Has `BIND_ACCESSIBILITY_SERVICE` (volume trigger only) — **NO `SEND_SMS`** (`TRK-8` removed, `SMS_SUPPORTED = false`) and **NO `READ_PHONE_STATE`**.  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **9.5 R8/ProGuard Smoke Test on Real Phone**  
@@ -481,7 +496,7 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
 
 ---
 
-## 10. Native No-Unlock Triggers & Auto SIM SMS (0 / 10) ⏳
+## 10. Native No-Unlock Triggers & Manual SMS (0 / 10) ⏳
 
 - [ ] **10.1 Guard Mode Foreground Service (`specialUse` on Android 14–16)**  
   *Verification Steps:* Enable Guard Mode in `SettingsScreen` on Android 14/15/16 → lock phone → kill app from recents.  
@@ -513,14 +528,14 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   *Expected Result:* Fires SOS with `source: "volume_pattern"`; normal volume up/down presses continue changing volume normally; `canRetrieveWindowContent="false"`.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **10.7 In-App `HomeScreen` Direct SIM SMS (`apk` Flavor)**  
-  *Verification Steps:* On `apk` build with `SEND_SMS` granted, trigger SOS from `HomeScreen`.  
-  *Expected Result:* Sends automatic SMS via default SIM (`sendEmergencySms`), reports `sent`/`delivered`/`failed` to `/api/sos/:id/sms-status`; falls back to `sms:` composer if denied or on `play` flavor.  
+- [ ] **10.7 In-App `HomeScreen` Manual `sms:` Composer (`TRK-8` Auto-SMS Removed)**  
+  *Verification Steps:* Trigger SOS from `HomeScreen` on `apk` or `play` build.  
+  *Expected Result:* Auto-SIM `SEND_SMS` is **removed** (`SMS_SUPPORTED = false`); `HomeScreen` opens the **manual `sms:` composer** with pre-filled alert details so the user taps Send explicitly.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **10.8 SMS Delivery Receipts (`ACTION_SMS_SENT` & `ACTION_SMS_DELIVERED`)**  
-  *Verification Steps:* Send an emergency drill SMS to a reachable phone number; check `GET /api/sos/:id/deliveries` or Admin `SosAlertsPage`.  
-  *Expected Result:* Status progresses `queued` → `sent` → `delivered` cleanly (multipart messages report final part).  
+- [ ] **10.8 Legacy `/api/sos/:id/sms-status` Compatibility Check *(Auto-SMS Removed)***  
+  *Verification Steps:* Confirm no automatic `ACTION_SMS_SENT` / `ACTION_SMS_DELIVERED` broadcasts exist in `apk` or `play` builds.  
+  *Expected Result:* No `SmsSentReceiver` or background `SmsManager` runs; `/api/sos/:id/sms-status` remains on the backend strictly for backwards compatibility.  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **10.9 Native Retry Queue (Offline → Online)**  
@@ -579,7 +594,7 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
 
 ---
 
-## 12. Staged Chat, Media & Duress Codeword (0 / 10) ⏳
+## 12. Staged Chat, Media & Duress Safety Codes (0 / 11) ⏳
 
 - [ ] **12.1 Safe Walk & SOS Thread Chat (`CHT-1`)**  
   *Verification Steps:* Start a Safe Walk → tap **Chat** on active walk HUD (`SafeWalkScreen`) → message Device B (`NotificationScreen` → **Chat**).  
@@ -611,9 +626,9 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   *Expected Result:* Uploads to Cloudinary with magic-byte check; renders preview using signed expiring URL; oversized/invalid file rejected cleanly.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **12.7 Configure Secret Duress Codeword (`CHT-4`)**  
+- [ ] **12.7 Configure Secret Duress Codeword (`CHT-4`, Keychain + Encrypted Backup `011`)**  
   *Verification Steps:* Open `SettingsScreen` → try setting a trivial short codeword (`"help"`), then a valid phrase (`≥10 chars`, `≥3 words`, e.g. `"blue mango umbrella"`).  
-  *Expected Result:* Trivial phrase rejected; strong phrase saved securely in Keychain (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`).  
+  *Expected Result:* Trivial phrase rejected; strong phrase saved in Keychain (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`) **and** backed up encrypted to `users.duress_codeword_enc` (`011`, AES-256-GCM) via `PUT /api/users/me/safety-codes`.  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **12.8 Duress Codeword Fires Silent SOS With Local Decoy Bubble**  
@@ -626,9 +641,14 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   *Expected Result:* Server rejects cleanly without leaving orphaned Cloudinary files.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **12.10 Account Switch Clears Codeword & Preserves Pending Offline Integrity**  
+- [ ] **12.10 Account Switch Clears Codeword & Syncs Own Encrypted Codes (`011`)**  
   *Verification Steps:* Log out of User A and log into User B on the same phone.  
-  *Expected Result:* User A's codeword is cleared from Keychain and does not fire under User B.  
+  *Expected Result:* User A's local codeword/PIN are cleared from Keychain and do not fire under User B; User B fetches only their own encrypted backup via `GET /api/users/me/safety-codes`.  
+  > ✎ **Test Notes / Comment:**
+
+- [ ] **12.11 Encrypted Safety Codes Sync & Eye Reveal Toggle (`011`)**  
+  *Verification Steps:* Set duress PIN + codeword on Device A → log in on Device B (or reinstall) → open `SettingsScreen` and tap the **eye reveal toggle**.  
+  *Expected Result:* Both values sync transparently via `GET/PUT /api/users/me/safety-codes` (stored as opaque AES-256-GCM envelopes in `users.duress_pin_enc` / `users.duress_codeword_enc`); eye toggle reveals/masks cleanly and never exposes codes in admin views or logs.  
   > ✎ **Test Notes / Comment:**
 
 ---
@@ -767,9 +787,9 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
   *Expected Result:* Shared types, backend build+tests (no `--passWithNoTests`), frontend build+tests, mobile `tsc`+tests, and gitleaks (`index.android.bundle` removed!) all pass green.  
   > ✎ **Test Notes / Comment:**
 
-- [ ] **16.2 Dependabot Config Active**  
-  *Verification Steps:* Check GitHub repo **Insights → Dependency graph → Dependabot**.  
-  *Expected Result:* Reads `.github/dependabot.yml` (weekly `npm` + `github-actions` updates).  
+- [ ] **16.2 Dependabot Config Removed (Manual Dependency Review)**  
+  *Verification Steps:* Confirm `.github/dependabot.yml` is absent from the repository.  
+  *Expected Result:* Automated Dependabot PRs are disabled; dependency updates are tracked manually alongside informational `npm audit --omit=dev --audit-level=high` in CI.  
   > ✎ **Test Notes / Comment:**
 
 - [ ] **16.3 Unknown `/api/sos/*` Route Returns `404` (Not `403`) for Citizens**  
@@ -789,7 +809,7 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
 
 - [ ] **16.6 Full Monorepo Test Suite Passes With Live Internet**  
   *Verification Steps:* Run `npm test` on your developer machine with internet enabled (and `journeyOwnership.test.ts` mocked).  
-  *Expected Result:* All **31/31 suites (`258/258` tests)** pass cleanly with no 5s Neon timeout failures.  
+  *Expected Result:* All **35/35 suites (`300/300` tests)** pass cleanly (backend 21/220, frontend 3/15, mobile 11/65) with no 5s Neon timeout failures.  
   > ✎ **Test Notes / Comment:**
 
 ---
@@ -802,5 +822,5 @@ OVERALL V2 TESTING COMPLETION                       [          ]   0 / 137 (0.0%
 | **Test Build Flavors** | `apkRelease` / `playRelease` |
 | **Tester(s)** | __________________________ |
 | **Devices Tested** | Device A: __________ · Device B: __________ |
-| **Final Result** | `___ / 137 PASSED` |
+| **Final Result** | `___ / 141 PASSED` |
 | **Date Completed** | ____-__-__ |

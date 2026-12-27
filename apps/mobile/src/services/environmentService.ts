@@ -34,7 +34,17 @@ export interface PlaceAuditResult {
   message?: string;
 }
 
-function wmoCodeToCondition(code: number): string {
+function parseWmoCode(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0 || num > 99) return null;
+  return Math.round(num);
+}
+
+function wmoCodeToCondition(code: number | null): string {
+  if (code === null || !Number.isFinite(code) || code < 0 || code > 99) {
+    return 'Unknown';
+  }
   if (code === 0) return 'Clear';
   if (code <= 3) return 'Partly Cloudy';
   if (code === 45 || code === 48) return 'Fog';
@@ -43,7 +53,7 @@ function wmoCodeToCondition(code: number): string {
   if (code >= 71 && code <= 77) return 'Snow';
   if (code >= 80 && code <= 82) return 'Rain Showers';
   if (code >= 85 && code <= 86) return 'Snow Showers';
-  if (code >= 95) return 'Thunderstorm';
+  if (code >= 95 && code <= 99) return 'Thunderstorm';
   return 'Cloudy';
 }
 
@@ -127,17 +137,35 @@ export class EnvironmentService {
       const data = await response.json();
       const cur = data?.current;
       if (!cur) return null;
-      const code = Number(cur.weather_code ?? 0);
-      const precip = Number(cur.precipitation ?? 0);
-      const temp = Number(cur.temperature_2m);
-      const wind = Number(cur.wind_speed_10m);
-      const heavyRain = precip >= 7.5 || code >= 95;
+      const code = parseWmoCode(cur.weather_code);
+      const rawPrecip =
+        cur.precipitation === null ||
+        cur.precipitation === undefined ||
+        cur.precipitation === ''
+          ? NaN
+          : Number(cur.precipitation);
+      const precip = Number.isFinite(rawPrecip) && rawPrecip >= 0 ? rawPrecip : 0;
+      const rawTemp =
+        cur.temperature_2m === null ||
+        cur.temperature_2m === undefined ||
+        cur.temperature_2m === ''
+          ? NaN
+          : Number(cur.temperature_2m);
+      const temp = Number.isFinite(rawTemp) ? rawTemp : null;
+      const rawWind =
+        cur.wind_speed_10m === null ||
+        cur.wind_speed_10m === undefined ||
+        cur.wind_speed_10m === ''
+          ? NaN
+          : Number(cur.wind_speed_10m);
+      const wind = Number.isFinite(rawWind) && rawWind >= 0 ? rawWind : null;
+      const heavyRain = precip >= 7.5 || (code !== null && code >= 95);
       return {
         gridCell: `${lat.toFixed(2)},${lng.toFixed(2)}`,
-        temperatureC: Number.isFinite(temp) ? temp : null,
-        precipitationMm: Number.isFinite(precip) ? precip : 0,
-        windSpeedKmh: Number.isFinite(wind) ? wind : null,
-        weatherCode: Number.isFinite(code) ? code : 0,
+        temperatureC: temp,
+        precipitationMm: precip,
+        windSpeedKmh: wind,
+        weatherCode: code,
         conditionLabel: wmoCodeToCondition(code),
         cautionBanner: heavyRain
           ? 'Heavy rain expected — waterlogging risk is elevated.'

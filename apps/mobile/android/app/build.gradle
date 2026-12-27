@@ -70,7 +70,7 @@ android {
             dimension "distribution"
             versionNameSuffix "-apk"
             buildConfigField "String", "DISTRIBUTION_FLAVOR", "\"apk\""
-            buildConfigField "boolean", "SUPPORTS_AUTO_SMS", "true"
+            buildConfigField "boolean", "SUPPORTS_AUTO_SMS", "false"
             buildConfigField "boolean", "SUPPORTS_VOLUME_TRIGGER", "true"
         }
         play {

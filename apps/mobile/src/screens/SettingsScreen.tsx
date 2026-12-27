@@ -36,6 +36,7 @@ import {
   clearDuressCodeword,
 } from '../services/duressCodewordService';
 import {
+  markSafetyCodesDirty,
   saveSafetyCodesToServer,
   syncSafetyCodesFromServer,
 } from '../services/safetyCodesSyncService';
@@ -250,6 +251,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     setShowDuressPinModal(false);
     setDuressPinInput('');
     const synced = await saveSafetyCodesToServer({ duressPin: trimmed });
+    if (!synced) {
+      await markSafetyCodesDirty({ duressPin: trimmed });
+    }
     Alert.alert(
       'Duress PIN Saved',
       synced
@@ -269,7 +273,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           style: 'destructive',
           onPress: async () => {
             await clearDuressPin();
-            await saveSafetyCodesToServer({ duressPin: null });
+            const synced = await saveSafetyCodesToServer({ duressPin: null });
+            if (!synced) {
+              await markSafetyCodesDirty({ duressPin: null });
+            }
             setSavedDuressPin(null);
             setHasDuressPin(false);
             setShowDuressPinModal(false);
@@ -311,6 +318,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     const synced = await saveSafetyCodesToServer({
       duressCodeword: localSaved || normalized,
     });
+    if (!synced) {
+      await markSafetyCodesDirty({
+        duressCodeword: localSaved || normalized,
+      });
+    }
     Alert.alert(
       'Chat Codeword Saved',
       synced
@@ -319,14 +331,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     );
   };
 
-  const handleRemoveCodeword = async () => {
-    await clearDuressCodeword();
-    await saveSafetyCodesToServer({ duressCodeword: null });
-    setSavedCodeword(null);
-    setHasDuressCodeword(false);
-    setShowCodewordModal(false);
-    setCodewordInput('');
-    setCodewordError(null);
+  const handleRemoveCodeword = () => {
+    Alert.alert(
+      'Remove Chat Codeword?',
+      'Without a configured codeword, typing phrases in chat will not trigger silent SOS.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove Codeword',
+          style: 'destructive',
+          onPress: async () => {
+            await clearDuressCodeword();
+            const synced = await saveSafetyCodesToServer({
+              duressCodeword: null,
+            });
+            if (!synced) {
+              await markSafetyCodesDirty({ duressCodeword: null });
+            }
+            setSavedCodeword(null);
+            setHasDuressCodeword(false);
+            setShowCodewordModal(false);
+            setCodewordInput('');
+            setCodewordError(null);
+          },
+        },
+      ],
+    );
   };
 
   const handleRequestBatteryExemption = async () => {

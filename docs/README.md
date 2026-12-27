@@ -28,7 +28,12 @@ docs/
 ├── requirements-traceability.md           requirement -> code -> test matrix
 ├── glossary.md                            terms
 ├── v1_manual_testing_checklist.md         the 143-case field checklist (all passed)
+├── v2_manual_testing_checklist.md         V2 manual testing checklist
+├── viva-guide.md                          viva preparation guide
 ├── SAFORA_Synopsis_Formatted.pdf          the approved synopsis
+├── report/                                final report PDF/LaTeX, presentation PPTX, images/
+├── research/                              literature review, paper guide, reviews, IEEE docx
+├── study-guide/                           primer guides (PostGIS, Socket.IO, auth, Android, DFDs, score)
 ├── v1/                                    frozen historical V1 baseline
 │   ├── README.md                          summary, index, scope, limitations
 │   ├── srs.md · use-cases.md              requirements and use cases
@@ -71,9 +76,9 @@ docs/
 | Clustering | DBSCAN ε = 0.003° (about 330 m), minpoints 2 | `reportRepository.ts` |
 | Safe Walk corridor | Default 150 m (`CORRIDOR_THRESHOLD_METERS=150`); 20–1000 m configurable | `journeyService.ts` |
 | Auth sessions | `JWT_EXPIRES_IN=15m`, `REFRESH_TOKEN_DAYS=30`, `token_version` revocation | `authService.ts` |
-| Hazard categories | 11 (`lighting`, `road_hazard`, `waterlogging`, `isolated_area`, `traffic`, `harassment`, `landslide`, `wildlife`, `poor_coverage`, `damaged_bridge`, `other`) | `schemas.ts` |
+| Hazard categories | 11 (`lighting`, `road_hazard`, `waterlogging`, `isolated_area`, `traffic`, `harassment`, `landslide`, `wildlife`, `poor_coverage`, `damaged_bridge`, `other`) | `apps/backend/src/validation/schemas.ts` |
 | Roles | `'user'`, `'moderator'`, `'admin'` | `auth.ts` |
 | Deviation grace and watchdog | 60 s grace, 30 s in-process tick, 60 s external `/api/internal/tick` ping | `watchdogService.ts` |
 | SOS audio | 30 s, 5 s slices, 16 kHz mono PCM; 8 s rescue timeout | `SafeWalkService.kt`, `audioStitcherService.ts` |
-| API & schema | ~132+ REST endpoints, 32 PostgreSQL/PostGIS tables (after `009_place_audits_exif_and_damaged_bridge.sql`) | `openapi.yaml`, `migrations/` |
-| Tests | 30+ automated suites, 251+ tests (prior to final completion sprint); 143 V1 field cases | `docs/v2/testing-and-beta.md` |
+| API & schema | 131 OpenAPI paths / 146 operations; 32 app/migration tables (35 total in Neon incl. 3 PostGIS built-ins) across 11 SQL migrations (`001`–`011`, through `011_encrypted_safety_codes.sql`) | `openapi.yaml`, `migrations/` |
+| Tests | 35 automated suites, 300 tests (backend 21/220, frontend 3/15, mobile 11/65); 143 V1 field cases | `docs/v2/testing-and-beta.md` |

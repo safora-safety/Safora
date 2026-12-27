@@ -73,6 +73,10 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   const [showReporterName, setShowReporterName] = useState(false);
   const [loading, setLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const submittingRef = React.useRef(false);
+  const uploadedPhotoCacheRef = React.useRef<
+    Map<string, { photoUrl: string; exif: Record<string, any> | null }>
+  >(new Map());
 
   const isSensitiveCategory = category === 'harassment';
   const effectiveShowReporterName = isSensitiveCategory
@@ -95,7 +99,10 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   const miniMapRef = React.useRef<OpenMapViewRef | null>(null);
 
   React.useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      uploadedPhotoCacheRef.current.clear();
+      return;
+    }
     let cancelled = false;
     setReportLat(coordinates.latitude);
     setReportLng(coordinates.longitude);
@@ -108,7 +115,10 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   }, [coordinates.latitude, coordinates.longitude, visible]);
 
   React.useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      uploadedPhotoCacheRef.current.clear();
+      return;
+    }
     let cancelled = false;
     const timer = setTimeout(() => {
       reverseGeocode(reportLat, reportLng).then(addr => {
@@ -269,6 +279,7 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   const finalizeSubmit = async (
     trimmedTitle: string,
     uploadedUrls: string[],
+    primaryExif?: Record<string, any> | null,
   ) => {
     const finalDescription = [
       customCategoryTitle.trim()
@@ -290,16 +301,22 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       photo_urls: uploadedUrls.length > 0 ? uploadedUrls : undefined,
       showReporterName: effectiveShowReporterName,
       is_anonymous: !effectiveShowReporterName,
+      exif: primaryExif || undefined,
     });
 
-    const isOfflineQueued = String(created.id).startsWith('offline-');
+    const isOfflineQueued = Boolean(
+      created?.id != null && String(created.id).startsWith('offline-'),
+    );
     Alert.alert(
       isOfflineQueued ? 'Saved Offline' : 'Hazard Reported',
       isOfflineQueued
         ? 'Saved offline — will sync when connected.'
         : 'Thank you! Your safety report & photo evidence has been added to the community radar.',
     );
-    onReportCreated(created);
+    if (created) {
+      onReportCreated(created);
+    }
+    uploadedPhotoCacheRef.current.clear();
     setTitle('');
     setCustomCategoryTitle('');
     setDescription('');
@@ -312,6 +329,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   };
 
   const handleSubmit = async () => {
+    if (submittingRef.current) return;
+
     if (isGuest) {
       Alert.alert(
         'Account Required to Report Hazards',
@@ -340,9 +359,12 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
+    let keepGuardReleasedForRetry = false;
     try {
       const uploadedUrls: string[] = [];
+      let primaryExif: Record<string, any> | null = null;
       let failedCount = 0;
       if (photoList.length > 0) {
         setIsUploadingPhoto(true);
@@ -351,13 +373,29 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
             const uri = photoList[i];
             if (uri.startsWith('http')) {
               uploadedUrls.push(uri);
+            } else if (uploadedPhotoCacheRef.current.has(uri)) {
+              const cached = uploadedPhotoCacheRef.current.get(uri)!;
+              uploadedUrls.push(cached.photoUrl);
+              if (primaryExif === null && cached.exif) {
+                primaryExif = cached.exif;
+              }
             } else {
               try {
-                const uploaded = await ReportService.uploadPhoto(
+                const lowerUri = uri.toLowerCase();
+                const ext = /\.png(\?|$)/.test(lowerUri)
+                  ? 'png'
+                  : /\.webp(\?|$)/.test(lowerUri)
+                    ? 'webp'
+                    : 'jpg';
+                const { photoUrl, exif } = await ReportService.uploadPhotoWithExif(
                   uri,
-                  `hazard_${Date.now()}_${i}.jpg`,
+                  `hazard_${Date.now()}_${i}.${ext}`,
                 );
-                uploadedUrls.push(uploaded);
+                uploadedPhotoCacheRef.current.set(uri, { photoUrl, exif });
+                uploadedUrls.push(photoUrl);
+                if (primaryExif === null && exif) {
+                  primaryExif = exif;
+                }
               } catch (uploadErr) {
                 console.warn(
                   `[ReportHazardModal] Photo ${i + 1} upload failed:`,
@@ -388,6 +426,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       };
 
       if (failedCount > 0) {
+        keepGuardReleasedForRetry = true;
+        submittingRef.current = false;
         setLoading(false);
         const message =
           failedCount === photoList.length
@@ -407,12 +447,15 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                 ? 'Submit Uploaded Only'
                 : 'Submit Without Photo',
             onPress: async () => {
+              if (submittingRef.current) return;
+              submittingRef.current = true;
               setLoading(true);
               try {
-                await finalizeSubmit(trimmedTitle, uploadedUrls);
+                await finalizeSubmit(trimmedTitle, uploadedUrls, primaryExif);
               } catch (submitErr: any) {
                 setFormError(getSubmitErrorMessage(submitErr));
               } finally {
+                submittingRef.current = false;
                 setLoading(false);
               }
             },
@@ -421,7 +464,7 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
         return;
       }
 
-      await finalizeSubmit(trimmedTitle, uploadedUrls);
+      await finalizeSubmit(trimmedTitle, uploadedUrls, primaryExif);
     } catch (submitErr: any) {
       const status = submitErr?.response?.status;
       const serverMsg = submitErr?.response?.data?.message;
@@ -437,7 +480,10 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
         setFormError('Failed to submit report. Please try again.');
       }
     } finally {
-      setLoading(false);
+      if (!keepGuardReleasedForRetry) {
+        submittingRef.current = false;
+        setLoading(false);
+      }
     }
   };
 

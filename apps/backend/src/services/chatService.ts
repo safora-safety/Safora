@@ -234,6 +234,96 @@ export class ChatService {
   }
 
   /**
+   * Ensures an accepted guardian pair exists as mutual 'accepted' chat contacts.
+   * Respects both chat blocks (contacts.status = 'blocked') and guardian blocks
+   * in either direction, and never unblocks a blocked relationship.
+   */
+  static async ensureMutualContactForGuardian(
+    userA: number | string,
+    userB: number | string,
+  ): Promise<void> {
+    const a = Number(userA);
+    const b = Number(userB);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a <= 0 || b <= 0 || a === b) {
+      return;
+    }
+
+    await db.query(
+      `INSERT INTO contacts (user_id, contact_user_id, status)
+       SELECT pair.uid, pair.cid, 'accepted'
+       FROM (VALUES ($1::int, $2::int), ($2::int, $1::int)) AS pair(uid, cid)
+       WHERE EXISTS (
+           SELECT 1 FROM users u1 WHERE u1.id = $1::int AND u1.is_active IS NOT FALSE
+         )
+         AND EXISTS (
+           SELECT 1 FROM users u2 WHERE u2.id = $2::int AND u2.is_active IS NOT FALSE
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM contacts cb
+           WHERE cb.status = 'blocked'
+             AND (
+               (cb.user_id = $1::int AND cb.contact_user_id = $2::int)
+               OR (cb.user_id = $2::int AND cb.contact_user_id = $1::int)
+             )
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM guardian_blocks gb
+           WHERE (gb.guardian_user_id = $1::int AND gb.blocked_user_id = $2::int)
+              OR (gb.guardian_user_id = $2::int AND gb.blocked_user_id = $1::int)
+         )
+       ON CONFLICT (user_id, contact_user_id)
+       DO UPDATE SET status = 'accepted'
+       WHERE contacts.status = 'pending';`,
+      [a, b],
+    );
+  }
+
+  /**
+   * Lazily backfills any already-accepted trusted_contacts pairs involving userId
+   * into mutual 'accepted' chat contacts (skipping blocked or inactive users).
+   */
+  static async syncAcceptedGuardiansForUser(userId: number): Promise<void> {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 0) return;
+
+    await db.query(
+      `WITH accepted_pairs AS (
+         SELECT DISTINCT
+           LEAST(tc.user_id, tc.guardian_user_id)::int AS user_a,
+           GREATEST(tc.user_id, tc.guardian_user_id)::int AS user_b
+         FROM trusted_contacts tc
+         JOIN users ua ON ua.id = tc.user_id AND ua.is_active IS NOT FALSE
+         JOIN users ub ON ub.id = tc.guardian_user_id AND ub.is_active IS NOT FALSE
+         WHERE tc.status = 'accepted'
+           AND tc.guardian_user_id IS NOT NULL
+           AND tc.user_id <> tc.guardian_user_id
+           AND (tc.user_id = $1::int OR tc.guardian_user_id = $1::int)
+           AND NOT EXISTS (
+             SELECT 1 FROM contacts cb
+             WHERE cb.status = 'blocked'
+               AND (
+                 (cb.user_id = tc.user_id AND cb.contact_user_id = tc.guardian_user_id)
+                 OR (cb.user_id = tc.guardian_user_id AND cb.contact_user_id = tc.user_id)
+               )
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM guardian_blocks gb
+             WHERE (gb.guardian_user_id = tc.user_id AND gb.blocked_user_id = tc.guardian_user_id)
+                OR (gb.guardian_user_id = tc.guardian_user_id AND gb.blocked_user_id = tc.user_id)
+           )
+       )
+       INSERT INTO contacts (user_id, contact_user_id, status)
+       SELECT user_a, user_b, 'accepted' FROM accepted_pairs
+       UNION ALL
+       SELECT user_b, user_a, 'accepted' FROM accepted_pairs
+       ON CONFLICT (user_id, contact_user_id)
+       DO UPDATE SET status = 'accepted'
+       WHERE contacts.status = 'pending';`,
+      [uid],
+    );
+  }
+
+  /**
    * C1 privacy fix: only expose peer email when contacts are mutually accepted;
    * mask incoming 'blocked' rows so blocked users cannot infer block state.
    */
@@ -279,8 +369,13 @@ export class ChatService {
       `SELECT BOOL_OR(status = 'blocked') AS has_block,
               COUNT(*) FILTER (WHERE status = 'accepted')::int AS accepted_cnt
        FROM contacts
-       WHERE (user_id = $1 AND contact_user_id = $2)
-          OR (user_id = $2 AND contact_user_id = $1);`,
+       WHERE ((user_id = $1 AND contact_user_id = $2)
+          OR (user_id = $2 AND contact_user_id = $1))
+         AND NOT EXISTS (
+           SELECT 1 FROM guardian_blocks gb
+           WHERE (gb.guardian_user_id = $1 AND gb.blocked_user_id = $2)
+              OR (gb.guardian_user_id = $2 AND gb.blocked_user_id = $1)
+         );`,
       [userA, userB],
     );
     if (res.rows[0]?.has_block) return false;

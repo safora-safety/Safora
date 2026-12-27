@@ -75,6 +75,15 @@ services:
         value: "false"
       - key: APP_RELEASES_URL
         value: https://github.com/AmanSinghKunwar/Safora/releases
+      # Optional email/brand, OAuth & advisory feed configuration
+      - key: ADMIN_PORTAL_URL
+        sync: false # Optional; defaults to https://safora-admin.onrender.com
+      - key: BRAND_LOGO_URL
+        sync: false # Optional; defaults to https://safora-admin.onrender.com/favicon.png
+      - key: SACHET_FEED_URL
+        sync: false # Optional; defaults to backend NDMA SACHET CAP feed URL
+      - key: GOOGLE_CLIENT_IDS
+        sync: false # Optional comma-separated Google OAuth client IDs
 
   - type: static
     name: safora-admin

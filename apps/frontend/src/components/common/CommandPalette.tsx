@@ -141,6 +141,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
               onClose();
             },
           },
+          {
+            id: 'nav-safety-ops',
+            category: 'Navigation' as const,
+            title: 'Safety Ops & Audit',
+            subtitle: 'Advisories, verified safe stops, medical audit log & deletions',
+            icon: ShieldAlert,
+            onSelect: () => {
+              navigate('/safety-ops');
+              onClose();
+            },
+          },
         ]
       : []),
     {
@@ -182,17 +193,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       id: 'act-sos-drill',
       category: 'Tactical Actions',
       title: 'Simulate Emergency SOS Drill',
-      subtitle: 'Broadcast simulated SOS beacon to test operator alert chimes',
+      subtitle: 'Create an isolated test drill record (no real guardian/staff alerts)',
       icon: ShieldAlert,
       hotkey: 'Alt + S',
       onSelect: async () => {
         const confirmed = window.confirm(
-          'Trigger a simulated SOS drill beacon at Dehradun (30.3165, 78.0322)? This will send a test alert to all online dispatchers.'
+          'Create an isolated SOS test drill record at Dehradun (30.3165, 78.0322)? Test drills do NOT alert real guardians or trigger live dispatcher alarms.'
         );
         if (!confirmed) return;
         onClose();
         try {
           await broadcastTestSos(30.3165, 78.0322);
+          window.alert('Isolated SOS test drill recorded (view via Include Tests).');
         } catch (err: any) {
           window.alert(
             err?.response?.data?.message || 'Failed to trigger simulated SOS drill.'
@@ -248,23 +260,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     );
   });
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredActions.length));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + filteredActions.length) % Math.max(1, filteredActions.length));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (filteredActions[selectedIndex]) {
-        filteredActions[selectedIndex].onSelect();
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev + 1) % Math.max(1, filteredActions.length));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((prev) => (prev - 1 + filteredActions.length) % Math.max(1, filteredActions.length));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (filteredActions[selectedIndex]) {
+          filteredActions[selectedIndex].onSelect();
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
       }
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-    }
-  };
+    };
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, [isOpen, filteredActions, selectedIndex, onClose]);
 
   if (!isOpen) return null;
 
@@ -276,7 +293,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       <div
         className="w-full max-w-2xl rounded-2xl bg-obsidian-900 border border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
       >
         {/* Search Bar Input */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/10 bg-obsidian-850">

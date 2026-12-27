@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
+import { isValidCoord } from '../../utils/coord';
 
 interface SosBeaconProps {
   id: string | number;
@@ -54,7 +55,7 @@ export const SosBeacon: React.FC<SosBeaconProps> = ({
     []
   );
 
-  const hasCoords = Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude));
+  const hasCoords = isValidCoord(latitude, longitude);
 
   return (
     <Marker position={[latitude, longitude]} icon={customIcon}>

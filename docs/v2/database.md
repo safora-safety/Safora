@@ -1,6 +1,6 @@
 # Database Schema – V2 Additions
 
-> **Status: Implemented (V2 Phases 0–8, 32 tables after `009_place_audits_exif_and_damaged_bridge.sql`).** Full SQL lives in `apps/backend/migrations/001_v2_phase0.sql` through `009_place_audits_exif_and_damaged_bridge.sql`, applied by the custom idempotent runner `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`).
+> **Status: Implemented (V2 Phases 0–8; 32 unique app/migration tables, 35 total in Neon incl. 3 PostGIS built-ins: `geography_columns`, `geometry_columns`, `spatial_ref_sys`).** Full SQL lives in `apps/backend/migrations/001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`, applied by the custom idempotent runner `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`).
 
 ## 1. New Tables by Feature
 
@@ -10,9 +10,9 @@
 | `otp_codes` | E-mail verification and password-reset codes | §1 |
 | `email_outbox` | Queued transactional e-mail | §1 |
 | `guardian_invites` | Guardian handshake tokens | [`safety-and-tracking.md`](./safety-and-tracking.md) §1 |
+| `guardian_blocks` | Blocked guardian relationships (`POST /api/guardian/links/:id/block`) | §1 |
 | `alert_deliveries` | Per-channel SOS delivery tracking | §2 |
 | `sos_escalation_state` | Which tier of the escalation ladder an SOS is on | §2 (TRK-11) |
-| `tracking_links` | Guardian web-view tokens (**deferred** `TRK-6`) | §5 |
 | `checkins` | Safety Check timers | §6 |
 | `battery_warnings` | One row per battery-threshold crossing during a walk | §6b (TRK-10) |
 | `scheduled_walks` | Recurring Safe Walk reminders (driven by local notifications) | §6d (TRK-13) |
@@ -27,18 +27,20 @@
 | `weather_cache` | Short-lived cache of Open-Meteo responses | [`environmental-hazards.md`](./environmental-hazards.md) §2 (WX-1) |
 | `sos_events` | Admin dispatch audit trail | `accounts-email-local.md` §7 (ADM-1) |
 | `staff_audit_log` | Staff views of sensitive records | §7, §9 |
+| `schema_migrations` | Applied migration tracking table managed by `migrate.ts` | ENG-1 |
 
-`organizations` (campus scoping) is dropped from the plan.
+`tracking_links` (`TRK-6` web tracking link) is **deferred / not created in the schema**. `organizations` (campus scoping) is dropped from the plan.
 
 ## 2. Column Additions to Existing Tables
 
 | Table | New columns | Specification |
 |---|---|---|
-| `users` | `email_verified_at`, `email_bounced_at`, `token_version`, `language` | `accounts-email-local.md` §1 |
-| `users` | `display_name`, `trust_score` | §2; `map-routing-search.md` §9 (MAP-9c) |
+| `users` | `email_verified_at`, `email_bounced_at`, `token_version`, `language`, `trust_score`, `age_confirmed_18_plus`, `age_confirmed_at`, `consents` | `accounts-email-local.md` §1, §4; `map-routing-search.md` §9 (MAP-9c) |
+| `users` (`010`) | `avatar_url`, `avatar_public_id`, `deletion_requested_at`, `deletion_scheduled_for`, `deletion_reason`, `deletion_status` | Profile avatar and 7-day admin-reviewed account deletion |
+| `users` (`011`) | `duress_pin_enc`, `duress_codeword_enc` (AES-256-GCM using `MEDICAL_CARD_ENC_KEY`) | Encrypted safety codes (`GET, PUT /api/users/me/safety-codes`) |
 | `trusted_contacts` | `status` (`pending`, `accepted`, `revoked`), `guardian_user_id`, `accepted_at`, `revoked_at`, `language`, `priority_tier` | `safety-and-tracking.md` §1, §2 |
 | `journeys` | `mode`, `escalation_reason`, `type` (`safe_walk` or `walk_with_me`); `last_location`, `last_seen_at`, `deviated_at` and `escalated_at` already exist from V1 | §3, §4, §6c |
-| `reports` | `reporter_display`, `duplicate_of` | `accounts-email-local.md` §2; `map-routing-search.md` §9 (MAP-9d) |
+| `reports` | `show_reporter_name`, `duplicate_of` | `accounts-email-local.md` §2; `map-routing-search.md` §9 (MAP-9d) |
 
 Category-specific decay is handled in application code and needs no schema change.
 
@@ -54,8 +56,8 @@ erDiagram
     users ||--o{ scheduled_walks : "plans"
     users ||--o{ abuse_flags : "flagged"
     users ||--o| parent_links : "teen account"
+    users ||--o{ guardian_blocks : "blocks"
     trusted_contacts ||--o| guardian_invites : "invited via"
-    journeys ||--o{ tracking_links : "generates"
     journeys ||--o{ checkins : "may include"
     journeys ||--o{ battery_warnings : "records"
     contacts ||--o{ threads : "opens"
@@ -73,4 +75,4 @@ See [`security-privacy-compliance.md`](./security-privacy-compliance.md) §2 for
 
 ## 5. Migration Runner
 
-Migrations are applied via the **custom idempotent runner** `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`), which tracks applied SQL files in `schema_migrations` (`001_report_confirmations_and_abuse_flags.sql` through `009_place_audits_exif_and_damaged_bridge.sql`). Always apply additive migrations before deploying backend code that depends on them.
+Migrations are applied via the **custom idempotent runner** `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`), which tracks applied SQL files in `schema_migrations` (`001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`). Always apply additive migrations before deploying backend code that depends on them.

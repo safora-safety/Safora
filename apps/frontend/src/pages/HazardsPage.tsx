@@ -9,6 +9,7 @@ import { HazardTable } from '../components/hazards/HazardTable';
 import { HazardResolutionModal } from '../components/hazards/HazardResolutionModal';
 import { HazardDispatchModal } from '../components/hazards/HazardDispatchModal';
 import { HazardAuditModal } from '../components/hazards/HazardAuditModal';
+import { isValidCoord, formatSafeDate } from '../utils/coord';
 import {
   AlertTriangle,
   CheckCircle,
@@ -257,12 +258,12 @@ export const HazardsPage: React.FC = () => {
       showToast('Please provide a hazard title');
       return;
     }
-    const lat = parseFloat(newHazardLat);
-    const lng = parseFloat(newHazardLng);
-    if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    if (!isValidCoord(newHazardLat, newHazardLng)) {
       showToast('Please provide valid coordinates (Lat: -90..90, Lng: -180..180)');
       return;
     }
+    const lat = Number(newHazardLat);
+    const lng = Number(newHazardLng);
 
     setSubmittingHazard(true);
     try {
@@ -320,10 +321,27 @@ export const HazardsPage: React.FC = () => {
 
   const lastSelectedIndexRef = useRef<number | null>(null);
 
-  // Reset Shift+click range anchor whenever pagination, filters, or search change
+  // Reset Shift+click range anchor and prune hidden selections whenever pagination, filters, search, or reports change
   useEffect(() => {
     lastSelectedIndexRef.current = null;
   }, [currentPage, pageSize, selectedCategory, selectedStatus, searchTerm]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const visibleIds = new Set(filteredReports.map((r) => r.id));
+      let changed = false;
+      const next = new Set<string | number>();
+      for (const id of prev) {
+        if (visibleIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [filteredReports]);
 
   const toggleSelectReport = (id: string | number, event?: React.MouseEvent) => {
     const currentIndex = paginatedReports.findIndex((r) => r.id === id);
@@ -620,7 +638,7 @@ export const HazardsPage: React.FC = () => {
                   <span>Reported Timestamp</span>
                 </div>
                 <div className="text-white font-medium" data-tabular-nums="true">
-                  {new Date(inspectedReport.createdAt || Date.now()).toLocaleString('en-IN', {
+                  {formatSafeDate(inspectedReport.createdAt, {
                     dateStyle: 'medium',
                     timeStyle: 'medium',
                   })}
@@ -647,8 +665,7 @@ export const HazardsPage: React.FC = () => {
                   <span>Verified Coordinates</span>
                 </div>
                 <div className="text-emerald-300 font-medium" data-tabular-nums="true">
-                  {Number.isFinite(Number(inspectedReport.latitude)) &&
-                  Number.isFinite(Number(inspectedReport.longitude))
+                  {isValidCoord(inspectedReport.latitude, inspectedReport.longitude)
                     ? `${Number(inspectedReport.latitude).toFixed(5)}, ${Number(inspectedReport.longitude).toFixed(5)}`
                     : 'N/A'}
                 </div>
@@ -677,8 +694,7 @@ export const HazardsPage: React.FC = () => {
                 >
                   Raw Asset <ExternalLink className="w-3 h-3" />
                 </a>
-                {Number.isFinite(Number(inspectedReport.latitude)) &&
-                  Number.isFinite(Number(inspectedReport.longitude)) && (
+                {isValidCoord(inspectedReport.latitude, inspectedReport.longitude) && (
                     <>
                       <span className="text-white/20">&bull;</span>
                       <a
@@ -730,12 +746,15 @@ export const HazardsPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {inspectedReport.status !== 'active' && (
                     <button
-                      onClick={() => {
-                        handleModerateSingle(inspectedReport.id, 'active');
-                        setRejectReasonPreset('');
-                        setInspectedReport(null);
+                      disabled={moderatingId === inspectedReport.id}
+                      onClick={async () => {
+                        const ok = await handleModerateSingle(inspectedReport.id, 'active');
+                        if (ok) {
+                          setRejectReasonPreset('');
+                          setInspectedReport(null);
+                        }
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
                       <span>Approve</span>
@@ -743,16 +762,19 @@ export const HazardsPage: React.FC = () => {
                   )}
                   {inspectedReport.status !== 'fake' && (
                     <button
-                      onClick={() => {
-                        handleModerateSingle(
+                      disabled={moderatingId === inspectedReport.id}
+                      onClick={async () => {
+                        const ok = await handleModerateSingle(
                           inspectedReport.id,
                           'fake',
                           rejectReasonPreset || undefined
                         );
-                        setRejectReasonPreset('');
-                        setInspectedReport(null);
+                        if (ok) {
+                          setRejectReasonPreset('');
+                          setInspectedReport(null);
+                        }
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-red-600/80 hover:bg-red-600 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+                      className="px-3 py-1.5 rounded-lg bg-red-600/80 hover:bg-red-600 text-white text-xs font-semibold transition-colors flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <X className="w-3.5 h-3.5" />
                       <span>Dismiss Fake</span>
@@ -760,16 +782,19 @@ export const HazardsPage: React.FC = () => {
                   )}
                   {inspectedReport.status !== 'duplicate' && (
                     <button
-                      onClick={() => {
-                        handleModerateSingle(
+                      disabled={moderatingId === inspectedReport.id}
+                      onClick={async () => {
+                        const ok = await handleModerateSingle(
                           inspectedReport.id,
                           'duplicate',
                           'Duplicate report'
                         );
-                        setRejectReasonPreset('');
-                        setInspectedReport(null);
+                        if (ok) {
+                          setRejectReasonPreset('');
+                          setInspectedReport(null);
+                        }
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-600 text-white text-xs font-semibold transition-colors"
+                      className="px-3 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
                     >
                       Duplicate
                     </button>

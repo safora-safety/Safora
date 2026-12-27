@@ -1,5 +1,12 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  AppState,
+  Easing,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { WeatherConditions } from '@safora/shared-types';
 import { Feather } from '../common/Icon';
 
@@ -23,12 +30,16 @@ function getGreeting(hour: number): string {
   return 'Good Night';
 }
 
+function isSnowWmoCode(code: unknown): boolean {
+  if (typeof code !== 'number' || !Number.isFinite(code)) return false;
+  return (code >= 71 && code <= 77) || code === 85 || code === 86;
+}
+
 function resolveWeatherTheme(
   weather: WeatherConditions | null,
   hour: number,
 ): WeatherTheme {
   const label = (weather?.conditionLabel || '').toLowerCase();
-  const temp = weather?.temperatureC;
   const isNight = hour >= 19 || hour < 5;
 
   if (label.includes('thunder') || label.includes('storm')) {
@@ -62,11 +73,9 @@ function resolveWeatherTheme(
   }
 
   if (
+    isSnowWmoCode(weather?.weatherCode) ||
     label.includes('snow') ||
-    label.includes('sleet') ||
-    label.includes('ice') ||
-    label.includes('frost') ||
-    (temp != null && temp <= 10)
+    label.includes('sleet')
   ) {
     return {
       key: 'snow',
@@ -180,6 +189,17 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
     [weather, hour],
   );
 
+  const [isAppActive, setIsAppActive] = useState(
+    () => AppState.currentState === 'active',
+  );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', nextState => {
+      setIsAppActive(nextState === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
   // GPU-accelerated animated values per weather layer
   const rainAnims = useRef(RAIN_DROPS.map(() => new Animated.Value(0))).current;
   const snowAnims = useRef(SNOW_FLAKES.map(() => new Animated.Value(0))).current;
@@ -189,6 +209,9 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
   const flashAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (!isAppActive) {
+      return;
+    }
     const running: Animated.CompositeAnimation[] = [];
 
     if (theme.key === 'rain' || theme.key === 'storm') {
@@ -344,7 +367,7 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
     return () => {
       running.forEach(anim => anim.stop());
     };
-  }, [theme.key, rainAnims, snowAnims, starAnims, cloudAnims, sunPulseAnim, flashAnim]);
+  }, [isAppActive, theme.key, rainAnims, snowAnims, starAnims, cloudAnims, sunPulseAnim, flashAnim]);
 
   return (
     <View
@@ -549,8 +572,9 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         >
           <Feather name={theme.icon} size={18} color={theme.accent} />
           <Text style={[styles.tempText, { color: '#F8FAFC' }]}>
-            {weather?.temperatureC != null
-              ? `${Math.round(weather.temperatureC)}°C`
+            {typeof weather?.temperatureC === 'number' &&
+            Number.isFinite(weather.temperatureC)
+              ? `${Math.round(weather.temperatureC) || 0}°C`
               : '--'}
           </Text>
         </View>
@@ -579,6 +603,18 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
                 : 'Weather unavailable'}
           </Text>
         </View>
+        {weather ? (
+          <Text
+            style={{
+              fontSize: 9,
+              color: 'rgba(226, 232, 240, 0.55)',
+              fontWeight: '500',
+              marginLeft: 'auto',
+            }}
+          >
+            Open-Meteo
+          </Text>
+        ) : null}
       </View>
 
       {/* Heavy Rain / Severe Caution Strip */}

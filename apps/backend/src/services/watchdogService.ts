@@ -100,21 +100,15 @@ export class WatchdogService {
     this.activeJourneys.delete(Number(journeyId));
   }
 
+  static hasJourney(journeyId: number): boolean {
+    return this.activeJourneys.has(Number(journeyId));
+  }
+
   static setDeviated(journeyId: number, date = new Date()): void {
     const id = Number(journeyId);
     const existing = this.activeJourneys.get(id);
-    if (existing) {
-      if (!existing.deviatedAt) {
-        existing.deviatedAt = date;
-      }
-    } else {
-      this.activeJourneys.set(id, {
-        deviatedAt: date,
-        lastLocation: null,
-        type: "safe_walk",
-        lastSeenAt: new Date(),
-        expectedArrivalAt: null,
-      });
+    if (existing && !existing.deviatedAt) {
+      existing.deviatedAt = date;
     }
   }
 
@@ -128,19 +122,10 @@ export class WatchdogService {
 
   static updateLocation(journeyId: number, lat: number, lng: number): void {
     const id = Number(journeyId);
-    const now = new Date();
     const existing = this.activeJourneys.get(id);
     if (existing) {
       existing.lastLocation = { lat, lng };
-      existing.lastSeenAt = now;
-    } else {
-      this.activeJourneys.set(id, {
-        deviatedAt: null,
-        lastLocation: { lat, lng },
-        type: "safe_walk",
-        lastSeenAt: now,
-        expectedArrivalAt: null,
-      });
+      existing.lastSeenAt = new Date();
     }
   }
 
@@ -761,6 +746,7 @@ export class WatchdogService {
         console.error("[Watchdog] Periodic scan tick error:", err);
       }
     }, intervalMs);
+    this.tickInterval.unref();
 
     console.log(
       `[Watchdog] In-process watchdog tick timer started (${intervalMs / 1000}s interval)`,

@@ -35,8 +35,9 @@ class SocketService {
       auth: {
         token,
       },
-      reconnectionAttempts: 5,
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 2000,
+      reconnectionDelayMax: 15000,
       autoConnect: true,
     });
 
@@ -71,6 +72,7 @@ class SocketService {
       this.socket = null;
       this.isConnected = false;
     }
+    this.currentToken = null;
   }
 }
 

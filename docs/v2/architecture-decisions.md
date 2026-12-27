@@ -13,18 +13,18 @@
 |---|---|---|
 | 001 | Distribute as an APK (`apk` and `play` flavors) | Implemented |
 | 002 | Free-by-default stack behind swappable interfaces | Implemented |
-| 003 | Online basemap: OpenFreeMap; PMTiles (`MAP-2`) deferred; MapTiler only on the server | Implemented (MAP-2 deferred) |
+| 003 | Online basemap: Esri `World_Street_Map` (active client); PMTiles (`MAP-2`) deferred; MapTiler only on the server | Implemented (MAP-2 deferred) |
 | 004 | Routing behind a provider adapter (Stadia/Valhalla → ORS → FOSSGIS OSRM) | Implemented |
-| 005 | Guardian channels: FCM push and on-device SMS; no Telegram (`TRK-6` web link deferred) | Implemented |
+| 005 | Guardian channels: FCM push and manual `sms:` composer (`SEND_SMS` removed from `apk`); no Telegram (`TRK-6` deferred) | Implemented |
 | 006 | E-mail through Brevo: SMTP primary, HTTPS API backup, `SENDER_EMAIL` (fallback `EMAIL_FROM`) | Implemented |
 | 007 | Watchdog runs inside the backend with an external keep-warm ping | Implemented |
-| 008 | Layered no-unlock SOS triggers; volume pattern is opt-in (`apk` flavor) | Implemented |
+| 008 | Layered no-unlock SOS triggers; volume pattern (`VolumePanicAccessibilityService`) is opt-in (`apk` flavor) | Implemented |
 | 009 | Chat: staged, contacts-only, text → voice and images + duress codeword | Implemented |
-| 010 | Public reports omit identity; display name/anonymity controls | Implemented |
+| 010 | Public reports omit identity; `show_reporter_name` / anonymity controls | Implemented |
 | 011 | Age policy: 18+ at launch, dormant `parent_links` (`AGE-2`) awaiting `PUB-4` legal review | Implemented (AGE-2 dormant) |
 | 012 | Server-side breadcrumbs with retention purge job (`POST /api/internal/retention`, dry-run default) | Implemented |
 | 013 | Emergency medical card: optional, AES-256-GCM encrypted, shown only in an SOS | Implemented |
-| 014 | Staged public rollout: closed beta → public beta → v1 (`PUB-1..5` external ops) | Active |
+| 014 | Staged public rollout: closed beta → public beta → v1 (`PUB-1..5` deferred / external ops) | Active |
 | 015 | Solo-developer scope order and cut list | Accepted |
 | 016 | Roles (`'user' | 'moderator' | 'admin'`) versus relationships | Implemented |
 | 017 | SOS delivery follows a priority-tier escalation ladder | Implemented |
@@ -76,9 +76,10 @@ flowchart LR
 **Context.** Safora is a college project for this and the next year. Publishing on Google Play adds review, policy constraints and account costs.
 **Decision.** Build signed APKs and publish them on GitHub Releases with checksums.
 **Consequences.**
-- *Unlocks:* an AccessibilityService volume trigger without Play review [R13]; `SEND_SMS` for on-device SMS, which Play restricts to default handlers with narrow exceptions [R14]; no Data Safety form.
+- *Unlocks:* an AccessibilityService volume trigger (`VolumePanicAccessibilityService`) without Play review [R13]; no Data Safety form.
+- *Current APK flavor note:* `SEND_SMS` / `SmsSentReceiver` were intentionally removed from the `apk` flavor (`SMS_SUPPORTED = false`); only `VolumePanicAccessibilityService` remains in the `apk` flavor. A manual `sms:` composer remains in `HomeScreen.tsx`.
 - *Costs:* users must allow installation from unknown sources; updates are manual (mitigated by an in-app update check, ENG-7); Android 13 and later shows an extra "restricted settings" step for sideloaded apps that use accessibility 🔬; a lost signing key means a reinstall.
-- *Design rule:* keep Play-restricted code (SMS, accessibility) in an **APK-only build flavour**, so a Play build remains possible later.
+- *Design rule:* keep Play-restricted code (`VolumePanicAccessibilityService`) in an **APK-only build flavour**, so a Play build remains possible later.
 
 **Revisit when** the pilot ends and a public launch is planned.
 
@@ -95,7 +96,9 @@ flowchart LR
 **Alternatives.** MapTiler in the client (key exposure, monthly pause, non-commercial); a MapLibre React Native rewrite (larger change, PMTiles support unconfirmed [R45]); continuing with OpenStreetMap raster tiles (policy).
 **Consequences.** No key to steal, no quota that can switch the map off, English labels after a style change 🔬, and legal offline packs. Costs: dependence on a donation-funded service with no guarantee (hence the fallback ladder in `map-routing-search.md` §1) and a Leaflet–MapLibre bridge to be tested on real phones 🔬.
 
-**Revisit when** OpenFreeMap has an outage during the beta (bring MAP-2 forward) or the application grows enough to justify a paid tile provider.
+**Implementation note.** The active client default/street basemap is key-free Esri `World_Street_Map` (`.dark-canvas-tiles` CSS inversion in dark mode, full color in light/street mode); there are no CARTO URLs in `src`. `geoController.ts` still retains OpenFreeMap defaults and `OpenMapView.tsx` retains unused MapLibre fallback code. `MAP-2` (PMTiles offline packs) is deferred / intentionally left out.
+
+**Revisit when** Esri tile terms/availability change (then switch via remote config or bring MAP-2 forward) or the application grows enough to justify a paid tile provider.
 
 ### ADR-004 – Routing behind a provider adapter
 **Context.** The current router returns car routes for every mode and has no instructions [R24]. Valhalla offers pedestrian, motor-scooter, auto and bicycle costing, localised instructions and options such as `use_lit` and `exclude_polygons` [R20][R21][R27]. Stadia hosts it, and its free tier covers non-commercial and academic use with hard limits [R22]. OpenRouteService has a free tier (2,000 directions per day) with walking, cycling and driving and alternatives [R23][R46].
@@ -109,6 +112,8 @@ flowchart LR
 **Decision.** Two channels in parallel: **FCM push plus in-app inbox** to verified guardians, and **on-device SMS from the walker's SIM** (APK flavour) as the safety net for people who are not on the app or for a phone with no internet. A private web tracking link (TRK-6) is deferred. Telegram is dropped. Delivery is tracked per channel.
 **Alternatives rejected.** A Telegram bot (owner's decision), a paid SMS gateway (cost and template registration), the WhatsApp Business API (paid, approval), e-mail for emergencies (slow, capped at 300 per day [R32]).
 **Consequences.** Simple and free. Costs: a guardian must install an APK to receive push (the SMS fallback covers the gap), and the walker's plan pays for SMS.
+
+**Implementation note.** `SEND_SMS` / `SmsSentReceiver` were intentionally removed from the `apk` flavor (`SMS_SUPPORTED = false`); the manual `sms:` composer remains in `HomeScreen.tsx` and backend `POST /api/sos/:id/sms-status` is retained only for backward compatibility.
 
 **Revisit when** guardians without the app prove common during the beta (then build the web link).
 
@@ -133,7 +138,9 @@ flowchart LR
 **Decision.** Provide several triggers (notification action, Quick Settings tile, widget, shake, opt-in volume pattern), all passing through a **native** SOS sender that does not need the React Native runtime. Do not intercept the power button. The server watchdog stays the safety net.
 **Consequences.** Robust to the failure of any single trigger. Costs: native Kotlin work; onboarding for battery and auto-start settings; audio evidence after a locked-screen trigger needs the TRG-6 spike.
 
-**Revisit when** TRG-6 shows which audio approach works on the reference devices.
+**Implementation note.** `NativeSosSender.kt` and `SafeWalkService.kt` try `startService` / `ContextCompat.startForegroundService` with `ACTION_RECORD_AUDIO` immediately when `RECORD_AUDIO` is granted, falling back to a tap-to-record notification only if Android blocks the background mic foreground service.
+
+**Revisit when** field testing shows OS versions where background mic FGS is consistently blocked.
 
 ### ADR-009 – Chat: staged and contacts-only
 **Context.** The product owner wants ordinary chat with text, audio and media. That is a messenger: storage, moderation, abuse handling, media risk and possible intermediary duties under Indian IT rules 🔬, about 50 focused days.
@@ -146,6 +153,8 @@ flowchart LR
 **Context.** Public endpoints originally returned the reporter's name and user id. The product owner decided that names should show.
 **Decision.** Public responses show a display name and nothing else about the person (no `userId`, e-mail or phone). Recommended safeguards: a per-report "show my name / anonymous" toggle, and forced anonymity for harassment, suspicious-activity and isolated-area reports.
 **Consequences.** Removes the account-linking leak and meets the product wish. Residual risk: people reporting a specific person can be identified if they choose to show their name (R-9). Staff still see identity for moderation.
+
+**Implementation note.** The implemented schema stores attribution intent via `reports.show_reporter_name` (there is no `users.display_name` or `reports.reporter_display` column).
 
 **Revisit when** beta users report feeling unsafe about names (make anonymous the default).
 
@@ -187,7 +196,7 @@ flowchart LR
 
 ### ADR-017 – Escalation ladder, not simultaneous broadcast
 **Context.** The original fan-out design notified every verified guardian at once. The product owner asked for a priority order instead.
-**Decision.** `trusted_contacts.priority_tier` takes the values 1, 2 and 3. The orchestrator notifies tier 1 immediately, advances to tier 2 after 2 minutes without acknowledgement and to tier 3 after another 2 minutes. **If no tier acknowledges and there is no next tier, it stays with the primary tier; it never falls back to "notify everyone".** On-device SMS (TRK-8) still goes to everyone immediately regardless of tier, because it costs nothing extra and does not depend on server orchestration. A forward reference to the V3 mesh-messaging note records the natural extension for "primary unreachable, no signal at all".
+**Decision.** `trusted_contacts.priority_tier` takes the values 1, 2 and 3. The orchestrator notifies tier 1 immediately, advances to tier 2 after 2 minutes without acknowledgement and to tier 3 after another 2 minutes. **If no tier acknowledges and there is no next tier, it stays with the primary tier; it never falls back to "notify everyone".** Automated background SMS (`SEND_SMS` / `SmsSentReceiver`) was removed from the `apk` flavor (`SMS_SUPPORTED = false`); the manual `sms:` composer remains in `HomeScreen.tsx`. A forward reference to the V3 mesh-messaging note records the natural extension for "primary unreachable, no signal at all".
 **Consequences.** More realistic dispatch behaviour. A walker with a single contact effectively has no ladder, which is documented. Costs: secondary and tertiary contacts can be notified up to 4 minutes later than under the old design.
 
 **Revisit when** post-beta data shows that two minutes per tier is wrong in either direction, or when the V3 mesh work is undertaken.
@@ -196,5 +205,7 @@ flowchart LR
 **Context.** Weather and earthquake data should improve route-safety accuracy, from sources that are free and reliable, with a clear rule for how live data may and may not affect routing.
 **Decision.** Open-Meteo (free, no key, 10,000 calls per day) feeds a temporary boost to the waterlogging weight during active rain, reusing the existing safety-score formula. USGS (free, public domain, real time) drives time-limited advisories through the same delivery path as Sachet advisories, **not** live route recalculation: an earthquake event does not say which specific roads have become unsafe, only that caution is warranted for a period. The official BIS seismic zoning map is a **static** multiplier for landslide and bridge hazard severity in Zone IV and V areas (Uttarakhand), because that is a static geological fact.
 **Consequences.** Both sources are free. The static and dynamic split keeps the design honest and avoids implying that a live earthquake feed identifies dangerous roads.
+
+**Implementation note.** The mobile Home screen displays the animated `WeatherGreetingCard` (no location or score inside the card, and no weather/advisory banner on `MapScreen`). `environmentService.ts` includes a direct Open-Meteo fallback when the backend proxy is unavailable.
 
 **Revisit when** real usage shows that the waterlogging boost needs tuning, or if the terms of USGS or Open-Meteo change.

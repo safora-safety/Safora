@@ -23,11 +23,16 @@ describe("V2 Phase 7 — Staged Chat (CHT-1..3)", () => {
   });
 
   it("CHT-2: blocks direct chat when either user blocked the other", async () => {
-    jest
+    const querySpy = jest
       .spyOn(db, "query")
       .mockResolvedValueOnce({ rows: [{ has_block: true, accepted_cnt: 0 }] } as any);
 
     await expect(ChatService.areMutualContacts(10, 20)).resolves.toBe(false);
+    const sql = String(querySpy.mock.calls[0]?.[0] || "");
+    expect(sql).toContain("NOT EXISTS");
+    expect(sql).toContain("guardian_blocks");
+    expect(sql).toContain("gb.guardian_user_id = $1 AND gb.blocked_user_id = $2");
+    expect(sql).toContain("gb.guardian_user_id = $2 AND gb.blocked_user_id = $1");
   });
 
   it("CHT-1: blocks staff from reading journey threads", async () => {
@@ -205,5 +210,39 @@ describe("V2 Phase 7 — Staged Chat (CHT-1..3)", () => {
         requesterRole: "user",
       }),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it("ensureMutualContactForGuardian inserts mutual accepted rows while respecting blocks and rejecting self/invalid IDs", async () => {
+    const dbSpy = jest.spyOn(db, "query").mockResolvedValue({ rows: [] } as any);
+
+    await ChatService.ensureMutualContactForGuardian(10, 10);
+    await ChatService.ensureMutualContactForGuardian(0, 20);
+    expect(dbSpy).not.toHaveBeenCalled();
+
+    await ChatService.ensureMutualContactForGuardian(10, 20);
+    expect(dbSpy).toHaveBeenCalledTimes(1);
+    const sql = String(dbSpy.mock.calls[0][0]);
+    expect(sql).toContain("INSERT INTO contacts");
+    expect(sql).toContain("cb.status = 'blocked'");
+    expect(sql).toContain("guardian_blocks");
+    expect(sql).toContain("WHERE contacts.status = 'pending'");
+    expect(dbSpy.mock.calls[0][1]).toEqual([10, 20]);
+  });
+
+  it("syncAcceptedGuardiansForUser backfills accepted trusted_contacts into mutual chat contacts without overriding blocks", async () => {
+    const dbSpy = jest.spyOn(db, "query").mockResolvedValue({ rows: [] } as any);
+
+    await ChatService.syncAcceptedGuardiansForUser(0);
+    expect(dbSpy).not.toHaveBeenCalled();
+
+    await ChatService.syncAcceptedGuardiansForUser(10);
+    expect(dbSpy).toHaveBeenCalledTimes(1);
+    const sql = String(dbSpy.mock.calls[0][0]);
+    expect(sql).toContain("FROM trusted_contacts tc");
+    expect(sql).toContain("tc.status = 'accepted'");
+    expect(sql).toContain("cb.status = 'blocked'");
+    expect(sql).toContain("guardian_blocks");
+    expect(sql).toContain("WHERE contacts.status = 'pending'");
+    expect(dbSpy.mock.calls[0][1]).toEqual([10]);
   });
 });

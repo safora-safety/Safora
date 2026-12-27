@@ -82,11 +82,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       return;
     }
 
+    let ctx: AudioContext | null = null;
     try {
       const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtxClass) return;
-      const ctx = new AudioCtxClass();
+      ctx = new AudioCtxClass();
       playerAudioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
 
       const source = ctx.createMediaElementSource(audio);
       mediaElementSourceRef.current = source;
@@ -109,6 +113,14 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
       applyDspFilterParams(isVoiceClarityEnabled);
     } catch (err) {
+      if (ctx) {
+        ctx.close().catch(() => {});
+      }
+      playerAudioCtxRef.current = null;
+      mediaElementSourceRef.current = null;
+      highPassNodeRef.current = null;
+      peakingNodeRef.current = null;
+      compressorNodeRef.current = null;
       console.warn('[AudioPlayer] Web Audio DSP initialization fallback to standard HTML5 audio:', err);
     }
   }, [applyDspFilterParams, isVoiceClarityEnabled]);
@@ -130,6 +142,12 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   // Sync Voice Clarity state when toggled from CommandPalette / SocketContext
   useEffect(() => {
     const handleClarityEvent = (e: Event) => {
+      if (e.type === 'storage') {
+        const storageEvent = e as StorageEvent;
+        if (storageEvent.key !== 'safora_voice_clarity' && storageEvent.key !== null) {
+          return;
+        }
+      }
       const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
       const enabled =
         typeof detail?.enabled === 'boolean'
@@ -199,9 +217,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   const getAudioDuration = useCallback((): number => {
     const audio = audioRef.current;
-    if (audio && audio.duration && isFinite(audio.duration) && audio.duration > 0) {
+    if (!audio) return 0;
+    if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
       return audio.duration;
     }
+    try {
+      if (audio.seekable && audio.seekable.length > 0) {
+        const end = audio.seekable.end(audio.seekable.length - 1);
+        if (end && isFinite(end) && end > 0) return end;
+      }
+    } catch {}
     return 0;
   }, []);
 
@@ -235,16 +260,20 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
       const dur = getAudioDuration();
       if (dur > 0) {
+        setDuration(formatSeconds(dur));
         const pct = Math.min(100, Math.max(0, (audio.currentTime / dur) * 100));
         setProgress(pct);
+        setCurrentTime(formatSeconds(audio.currentTime));
+      } else if (audio.currentTime > 0) {
         setCurrentTime(formatSeconds(audio.currentTime));
       }
     };
 
     const handleLoadedMetadata = () => {
       audio.playbackRate = playbackSpeedRef.current;
-      if (audio.duration && isFinite(audio.duration)) {
-        setDuration(formatSeconds(audio.duration));
+      const dur = getAudioDuration();
+      if (dur > 0) {
+        setDuration(formatSeconds(dur));
       } else {
         setDuration('--:--');
       }
@@ -259,6 +288,10 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
     const handlePlay = () => setIsPlaying(true);
     const handlePause = () => setIsPlaying(false);
+    const handleError = () => {
+      setIsPlaying(false);
+      setLoadError(true);
+    };
 
     audio.addEventListener('timeupdate', handleTimeUpdate);
     audio.addEventListener('loadedmetadata', handleLoadedMetadata);
@@ -267,6 +300,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     audio.addEventListener('ended', handleEnded);
     audio.addEventListener('play', handlePlay);
     audio.addEventListener('pause', handlePause);
+    audio.addEventListener('error', handleError);
 
     return () => {
       audio.removeEventListener('timeupdate', handleTimeUpdate);
@@ -276,6 +310,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audio.removeEventListener('ended', handleEnded);
       audio.removeEventListener('play', handlePlay);
       audio.removeEventListener('pause', handlePause);
+      audio.removeEventListener('error', handleError);
     };
   }, [getAudioDuration]);
 
@@ -312,6 +347,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const calculatePercentageFromClientX = useCallback((clientX: number): number => {
     if (!trackRef.current) return 0;
     const rect = trackRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
     const pos = (clientX - rect.left) / rect.width;
     return Math.max(0, Math.min(100, pos * 100));
   }, []);
@@ -383,6 +419,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     const cleanup = () => {
       window.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
+    };
+
+    const onTouchCancel = () => {
+      if (seekTimeoutRef.current) clearTimeout(seekTimeoutRef.current);
+      isSeekingRef.current = false;
+      seekTimeoutRef.current = null;
+      cleanup();
+      cleanupDragListenersRef.current = null;
     };
 
     const onTouchEnd = (endEvent: TouchEvent) => {
@@ -403,6 +448,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     cleanupDragListenersRef.current = cleanup;
     window.addEventListener('touchmove', onTouchMove);
     window.addEventListener('touchend', onTouchEnd);
+    window.addEventListener('touchcancel', onTouchCancel);
   };
 
   const handleTrackMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -496,14 +542,26 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           >
             {playbackSpeed}x
           </button>
-          <a
-            href={audioUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium transition-colors"
-          >
-            Direct Link <ExternalLink className="w-3 h-3" />
-          </a>
+          {(() => {
+            try {
+              const parsed = new URL(audioUrl, window.location.origin);
+              if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                return (
+                  <a
+                    href={parsed.toString()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium transition-colors"
+                  >
+                    Direct Link <ExternalLink className="w-3 h-3" />
+                  </a>
+                );
+              }
+            } catch {
+              // Invalid URL protocol
+            }
+            return null;
+          })()}
         </div>
       </div>
 
@@ -512,7 +570,10 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         src={audioUrl}
         preload="metadata"
         crossOrigin="anonymous"
-        onError={() => setLoadError(true)}
+        onError={() => {
+          setIsPlaying(false);
+          setLoadError(true);
+        }}
       />
 
       {loadError ? (

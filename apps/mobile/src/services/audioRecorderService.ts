@@ -32,8 +32,6 @@ let pendingMasterUpload: { alertId: string | number; filePath: string } | null =
   null;
 
 const TOTAL_DURATION_SEC = 30;
-// Reserved for future interrupted-evidence recovery persistence
-const PENDING_SOS_AUDIO_KEY = '@safora_pending_sos_audio';
 const MIC_PERMISSION_PROMPTED_KEY = '@safora_mic_permission_prompted';
 
 export class AudioRecorderService {
@@ -353,11 +351,14 @@ export class AudioRecorderService {
         : (totalSeconds + 1) * 1000;
 
       pipelineIntervalTimer = setTimeout(async () => {
-        if (myGen === pipelineGeneration && isRecording) {
+        if (myGen !== pipelineGeneration) return;
+        if (isRecording) {
           console.log(
             `[AudioRecorder] Fallback timer triggered after ${totalSeconds}s`,
           );
           await this.stopAndUpload(currentPipelineAlertId);
+        } else {
+          this.cleanupPipeline();
         }
       }, fallbackMs);
 
@@ -378,7 +379,10 @@ export class AudioRecorderService {
    * Dynamically associate the active audio pipeline with an asynchronous alert ID
    */
   static setAlertId(alertId: string | number): void {
-    if (!alertId) return;
+    if (!alertId || alertId === 'emergency' || alertId === 'sos_emergency') {
+      return;
+    }
+    const myGen = pipelineGeneration;
     currentPipelineAlertId = alertId;
     joinSosAlertRoom(alertId);
 
@@ -386,6 +390,7 @@ export class AudioRecorderService {
     if (Platform.OS === 'android') {
       getAccessToken()
         .then(token => {
+          if (myGen !== pipelineGeneration) return;
           if (
             token &&
             NativeModules.SafeWalkService?.updateEmergencyAlertIdWithToken
@@ -401,6 +406,7 @@ export class AudioRecorderService {
           }
         })
         .catch(() => {
+          if (myGen !== pipelineGeneration) return;
           if (NativeModules.SafeWalkService?.updateEmergencyAlertId) {
             NativeModules.SafeWalkService.updateEmergencyAlertId(
               String(alertId),
@@ -596,29 +602,13 @@ export class AudioRecorderService {
     currentPipelineAlertId = null;
     pendingMasterUpload = null;
     pendingChunkBuffer.length = 0;
-    AsyncStorage.removeItem(PENDING_SOS_AUDIO_KEY).catch(() => {});
   }
 
   /**
-   * Cold start watchdog: Recovers any unfinished audio upload if device rebooted mid-SOS
+   * Cold start watchdog hook (no-op; pending evidence key removed as unused)
    */
   static async recoverPendingEvidence(): Promise<void> {
-    try {
-      const raw = await AsyncStorage.getItem(PENDING_SOS_AUDIO_KEY);
-      if (!raw) return;
-
-      const record = JSON.parse(raw);
-      if (record && record.alertId) {
-        console.log(
-          '[AudioRecorder] Cold boot recovery: checking pending audio for alert:',
-          record.alertId,
-        );
-        // Clean up pending key once inspected
-        await AsyncStorage.removeItem(PENDING_SOS_AUDIO_KEY);
-      }
-    } catch {
-      // Ignore recovery error
-    }
+    return;
   }
 
   static isCurrentlyRecording(): boolean {

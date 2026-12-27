@@ -45,7 +45,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     const onStorage = (evt: StorageEvent) => {
-      if (evt.key === TOKEN_KEY) {
+      if (evt.key === null) {
+        if (!localStorage.getItem(TOKEN_KEY)) {
+          initialVerifiedRef.current = false;
+          setUser(null);
+          setToken(null);
+          setIsLoading(false);
+        }
+      } else if (evt.key === TOKEN_KEY) {
         if (!evt.newValue) {
           initialVerifiedRef.current = false;
           setUser(null);
@@ -93,6 +100,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       try {
         const freshUser = await authService.getMe();
+        if (!freshUser || (freshUser.role !== 'admin' && freshUser.role !== 'moderator')) {
+          if (cancelled) return;
+          authService.logout();
+          initialVerifiedRef.current = false;
+          setUser(null);
+          setToken(null);
+          return;
+        }
         if (!cancelled) {
           initialVerifiedRef.current = true;
           setUser(freshUser);
@@ -122,7 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password: string) => {
     const res = await authService.login(email, password, false);
     if (!res.user || (res.user.role !== 'admin' && res.user.role !== 'moderator')) {
-      authService.logout();
+      authService.logout(res.refreshToken);
       const err = new Error('Access Denied: Administrator or Dispatcher privileges required.') as Error & {
         code?: string;
       };

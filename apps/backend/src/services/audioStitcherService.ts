@@ -207,10 +207,18 @@ export class AudioStitcherService {
       return { stagedCount: session.chunks.size, isFinalized: true };
     }
 
-    if (
-      session.chunks.size >= MAX_CHUNKS_PER_SESSION &&
-      !session.chunks.has(params.seq)
-    ) {
+    if (session.chunks.has(params.seq)) {
+      if (params.isLast) {
+        const finalUrl = await this.finalizeAndUpload(numericAlertId);
+        return {
+          stagedCount: session.chunks.size,
+          isFinalized: Boolean(finalUrl),
+        };
+      }
+      return { stagedCount: session.chunks.size, isFinalized: false };
+    }
+
+    if (session.chunks.size >= MAX_CHUNKS_PER_SESSION) {
       console.warn(
         `[AudioStitcher] Alert ${alertKey}: Max chunk cap (${MAX_CHUNKS_PER_SESSION}) reached; ignoring extra chunk #${params.seq}`,
       );
@@ -260,6 +268,7 @@ export class AudioStitcherService {
         );
         await AudioStitcherService.finalizeAndUpload(numericAlertId);
       }, 8000);
+      session.watchdogTimer.unref();
 
       return { stagedCount: session.chunks.size, isFinalized: false };
     }

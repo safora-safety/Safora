@@ -18,6 +18,7 @@ export interface CreateReportPayload {
   photo_urls?: string[];
   showReporterName?: boolean;
   is_anonymous?: boolean;
+  exif?: Record<string, any> | null;
 }
 
 const HAZARDS_CACHE_KEY = '@safora_cached_nearby_hazards';
@@ -134,14 +135,17 @@ export class ReportService {
       const report = res.data.report || (res.data as any).data?.report;
 
       // Update local cache with newly created report
-      try {
-        const cached = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
-        const list: HazardReport[] = cached ? JSON.parse(cached) : [];
-        await AsyncStorage.setItem(
-          HAZARDS_CACHE_KEY,
-          JSON.stringify([report, ...list]),
-        );
-      } catch {}
+      if (report && report.id != null) {
+        try {
+          const cached = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
+          const parsed = cached ? JSON.parse(cached) : [];
+          const list: HazardReport[] = Array.isArray(parsed) ? parsed : [];
+          await AsyncStorage.setItem(
+            HAZARDS_CACHE_KEY,
+            JSON.stringify([report, ...list]),
+          );
+        } catch {}
+      }
 
       return report;
     } catch (err: any) {
@@ -261,6 +265,25 @@ export class ReportService {
 
       if (snapshot.length === 0) return { synced: 0, remaining: 0 };
 
+      // Ensure every queued entry has a stable unique _localId (never index-based)
+      let assignedMissingIds = false;
+      snapshot = snapshot.map(entry => {
+        if (entry._localId && typeof entry._localId === 'string') {
+          return entry;
+        }
+        assignedMissingIds = true;
+        return {
+          ...entry,
+          _localId: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+        };
+      });
+      if (assignedMissingIds) {
+        await AsyncStorage.setItem(
+          PENDING_REPORTS_KEY,
+          JSON.stringify(snapshot),
+        );
+      }
+
       const processedIds = new Set<string>();
       const failedRetryMap = new Map<string, number>();
       const permanentDropIds = new Set<string>();
@@ -268,7 +291,7 @@ export class ReportService {
 
       for (let i = 0; i < snapshot.length; i++) {
         const item = snapshot[i];
-        const key = item._localId || `__idx_${i}_${item.title}`;
+        const key = item._localId!;
         const { _localId, _retryCount, ...payload } = item;
         try {
           const res = await apiClient.post<
@@ -289,9 +312,10 @@ export class ReportService {
           const status = err?.response?.status;
           if (status === 401) {
             console.warn(
-              '[ReportService] Keeping offline report queued (HTTP 401 — re-login required):',
+              '[ReportService] Stopping offline report flush (HTTP 401 — re-login required):',
               item.title,
             );
+            break;
           } else if (
             status === 400 ||
             status === 403 ||
@@ -333,14 +357,21 @@ export class ReportService {
       const nextQueue: QueuedReportEntry[] = [];
       for (let i = 0; i < latestList.length; i++) {
         const entry = latestList[i];
-        const key = entry._localId || `__idx_${i}_${entry.title}`;
-        if (processedIds.has(key) || permanentDropIds.has(key)) {
+        const key = entry._localId;
+        if (key && (processedIds.has(key) || permanentDropIds.has(key))) {
           continue;
         }
-        if (failedRetryMap.has(key)) {
+        if (key && failedRetryMap.has(key)) {
           nextQueue.push({ ...entry, _retryCount: failedRetryMap.get(key) });
         } else {
-          nextQueue.push(entry);
+          nextQueue.push(
+            entry._localId
+              ? entry
+              : {
+                  ...entry,
+                  _localId: `offline-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+                },
+          );
         }
       }
 
@@ -348,6 +379,30 @@ export class ReportService {
         PENDING_REPORTS_KEY,
         JSON.stringify(nextQueue),
       );
+
+      // Remove synced/dropped offline stubs from cached hazards list
+      if (processedIds.size > 0 || permanentDropIds.size > 0) {
+        try {
+          const cachedRaw = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
+          if (cachedRaw) {
+            const cachedList = JSON.parse(cachedRaw);
+            if (Array.isArray(cachedList)) {
+              const filteredCache = cachedList.filter(
+                (r: any) =>
+                  !r ||
+                  r.id == null ||
+                  (!processedIds.has(String(r.id)) &&
+                    !permanentDropIds.has(String(r.id))),
+              );
+              await AsyncStorage.setItem(
+                HAZARDS_CACHE_KEY,
+                JSON.stringify(filteredCache),
+              );
+            }
+          }
+        } catch {}
+      }
+
       return { synced, remaining: nextQueue.length };
     } catch {
       return { synced: 0, remaining: 0 };
@@ -445,28 +500,46 @@ export class ReportService {
   }
 
   /**
+   * Upload hazard evidence photo to Cloudinary (returns URL plus optional EXIF metadata)
+   */
+  static async uploadPhotoWithExif(
+    uri: string,
+    filename = 'hazard.jpg',
+  ): Promise<{ photoUrl: string; exif: Record<string, any> | null }> {
+    const lowerTarget = `${filename} ${uri}`.toLowerCase();
+    const mimeType = /\.png(\?|$|\s)/.test(lowerTarget)
+      ? 'image/png'
+      : /\.webp(\?|$|\s)/.test(lowerTarget)
+        ? 'image/webp'
+        : 'image/jpeg';
+    const formData = new FormData();
+    formData.append('photo', {
+      uri,
+      name: filename,
+      type: mimeType,
+    } as any);
+
+    const res = await apiClient.post<
+      ApiResponse<{ photoUrl: string; exif?: Record<string, any> | null }>
+    >('/reports/upload-photo', formData);
+    const body: any = res.data || {};
+    const url = body.photoUrl || body.data?.photoUrl;
+    if (!url || typeof url !== 'string') {
+      throw new Error('Photo upload failed: missing URL in server response');
+    }
+    const exif = body.exif ?? body.data?.exif ?? null;
+    return { photoUrl: url, exif };
+  }
+
+  /**
    * Upload hazard evidence photo to Cloudinary
    */
   static async uploadPhoto(
     uri: string,
     filename = 'hazard.jpg',
   ): Promise<string> {
-    const formData = new FormData();
-    formData.append('photo', {
-      uri,
-      name: filename,
-      type: 'image/jpeg',
-    } as any);
-
-    const res = await apiClient.post<ApiResponse<{ photoUrl: string }>>(
-      '/reports/upload-photo',
-      formData,
-    );
-    const url = (res.data as any).photoUrl || (res.data as any).data?.photoUrl;
-    if (!url || typeof url !== 'string') {
-      throw new Error('Photo upload failed: missing URL in server response');
-    }
-    return url;
+    const { photoUrl } = await ReportService.uploadPhotoWithExif(uri, filename);
+    return photoUrl;
   }
 
   /**

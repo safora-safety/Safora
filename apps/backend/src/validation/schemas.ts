@@ -526,3 +526,8 @@ export const reportMessageSchema = z.object({
 export const muteThreadSchema = z.object({
   muted: z.boolean(),
 });
+
+export const safetyCodesSchema = z.object({
+  duressPin: z.string().max(32).nullable().optional(),
+  duressCodeword: z.string().max(200).nullable().optional(),
+});

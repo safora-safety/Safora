@@ -30,8 +30,8 @@ export const authService = {
     return response.data.user;
   },
 
-  logout(): void {
-    const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  logout(refreshTokenOverride?: string): void {
+    const refreshToken = refreshTokenOverride || localStorage.getItem(REFRESH_TOKEN_KEY);
     if (refreshToken) {
       apiClient
         .post('/auth/logout', { refreshToken })

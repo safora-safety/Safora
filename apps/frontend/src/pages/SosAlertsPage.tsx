@@ -10,6 +10,7 @@ import {
 import { useSocket, LiveAudioChunk, InboundSosAlert } from '../context/SocketContext';
 import { Badge } from '../components/common/Badge';
 import { AudioPlayer } from '../components/common/AudioPlayer';
+import { isValidCoord, formatSafeDate } from '../utils/coord';
 import {
   Battery,
   MapPin,
@@ -23,7 +24,6 @@ import {
   Pause,
   Radio,
   ShieldAlert,
-  Sparkles,
   UserPlus,
   MessageSquarePlus,
   PhoneCall,
@@ -42,6 +42,7 @@ export const SosAlertsPage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{ type: 'error' | 'warning' | 'success'; message: string } | null>(null);
   const [isResolvingAll, setIsResolvingAll] = useState(false);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | number | null>(null);
   const [playingChunkSeq, setPlayingChunkSeq] = useState<number | null>(null);
   const [deliveryStatus, setDeliveryStatus] =
     useState<AlertDeliveryStatusResponse | null>(null);
@@ -74,9 +75,19 @@ export const SosAlertsPage: React.FC = () => {
   const activeChunkAudioRef = useRef<HTMLAudioElement | null>(null);
   const latestAlertChunksRef = useRef<LiveAudioChunk[]>([]);
   const selectedAlertIdRef = useRef<string | number | null>(null);
+  const alertsReqSeqRef = useRef<number>(0);
   const deliveriesReqSeqRef = useRef<number>(0);
   const timelineReqSeqRef = useRef<number>(0);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusParamRef = useRef<string>(statusParam);
+  statusParamRef.current = statusParam;
+
+  const filterAlertsByStatus = (list: AdminSosAlert[], status: string) =>
+    list.filter((alert) => {
+      if (status === 'all') return true;
+      if (status === 'active') return alert.status !== 'resolved';
+      return alert.status === status;
+    });
 
   const {
     socket,
@@ -88,10 +99,7 @@ export const SosAlertsPage: React.FC = () => {
     joinAlertRoom,
     leaveAlertRoom,
     unlockAudio,
-    isAudioUnlocked,
     stopLiveAudioPlayback,
-    isVoiceClarityEnabled,
-    toggleVoiceClarity,
   } = useSocket();
 
   const showFeedback = (type: 'error' | 'warning' | 'success', message: string) => {
@@ -222,31 +230,36 @@ export const SosAlertsPage: React.FC = () => {
     setCallbackNote('');
     setFalseAlarmReason('');
     return () => {
+      stopSliceAudio();
       leaveAlertRoom(currentId);
     };
   }, [selectedAlert?.id, selectedAlert?.isTest]);
 
   const loadAlerts = async (silent = false): Promise<AdminSosAlert[] | undefined> => {
+    const seq = ++alertsReqSeqRef.current;
     if (!silent) setIsLoading(true);
     setLoadError(null);
     try {
       const data = await sosService.getAdminAlerts();
+      if (seq !== alertsReqSeqRef.current) return undefined;
       setAlerts(data);
-      if (data.length > 0) {
+      const filtered = filterAlertsByStatus(data, statusParamRef.current);
+      if (filtered.length > 0) {
         setSelectedAlert((prev) => {
-          if (!prev) return data[0];
-          const found = data.find((a) => String(a.id) === String(prev.id));
-          return found || data[0];
+          if (!prev) return filtered[0];
+          const found = filtered.find((a) => String(a.id) === String(prev.id));
+          return found || filtered[0];
         });
       } else {
         setSelectedAlert(null);
       }
       return data;
     } catch (err) {
+      if (seq !== alertsReqSeqRef.current) return undefined;
       console.warn('Failed to load SOS alerts:', err);
       setLoadError('Unable to load emergency SOS alerts from the backend API. Please verify connectivity and retry.');
     } finally {
-      if (!silent) setIsLoading(false);
+      if (seq === alertsReqSeqRef.current) setIsLoading(false);
     }
   };
 
@@ -297,7 +310,10 @@ export const SosAlertsPage: React.FC = () => {
     const handleAlert = (incoming?: InboundSosAlert) => {
       loadAlerts(true).then((freshAlerts) => {
         if (incoming?.alertId && freshAlerts) {
-          const match = freshAlerts.find((a) => String(a.id) === String(incoming.alertId));
+          const match = filterAlertsByStatus(
+            freshAlerts,
+            statusParamRef.current,
+          ).find((a) => String(a.id) === String(incoming.alertId));
           if (match) {
             setSelectedAlert((prev) => prev ?? match);
           }
@@ -465,6 +481,7 @@ export const SosAlertsPage: React.FC = () => {
     id: string | number,
     status: 'dispatched' | 'acknowledged' | 'resolved',
   ) => {
+    setUpdatingStatusId(id);
     try {
       await sosService.updateAlertStatus(id, status);
       setAlerts((prev) =>
@@ -480,6 +497,8 @@ export const SosAlertsPage: React.FC = () => {
         'error',
         err?.response?.data?.message || `Failed to update status for Alert #${id}. Please retry.`
       );
+    } finally {
+      setUpdatingStatusId(null);
     }
   };
 
@@ -533,11 +552,21 @@ export const SosAlertsPage: React.FC = () => {
     }
   };
 
-  const displayedAlerts = alerts.filter((alert) => {
-    if (statusParam === 'all') return true;
-    if (statusParam === 'active') return alert.status !== 'resolved';
-    return alert.status === statusParam;
-  });
+  const displayedAlerts = filterAlertsByStatus(alerts, statusParam);
+
+  // Sync selectedAlert when status filter changes so details view stays aligned with visible queue
+  useEffect(() => {
+    if (displayedAlerts.length === 0) {
+      setSelectedAlert(null);
+      return;
+    }
+    setSelectedAlert((prev) => {
+      if (prev && displayedAlerts.some((a) => String(a.id) === String(prev.id))) {
+        return prev;
+      }
+      return displayedAlerts[0];
+    });
+  }, [statusParam, alerts]);
 
   const getSourceBadge = (source?: string, isTest?: boolean) => {
     const normalized = (source || (isTest ? 'test' : 'user')).toLowerCase();
@@ -749,12 +778,12 @@ export const SosAlertsPage: React.FC = () => {
                         : 'Automatic watchdog escalation: safe walk route deviation unconfirmed after 60s.'
                       : alert.source === 'lockscreen_notification'
                       ? `SOS triggered via lock-screen notification at ${
-                          Number.isFinite(Number(alert.latitude)) && Number.isFinite(Number(alert.longitude))
+                          isValidCoord(alert.latitude, alert.longitude)
                             ? `${Number(alert.latitude).toFixed(4)}, ${Number(alert.longitude).toFixed(4)}`
                             : 'unknown coordinates'
                         }.`
                       : `Emergency SOS triggered at coordinates ${
-                          Number.isFinite(Number(alert.latitude)) && Number.isFinite(Number(alert.longitude))
+                          isValidCoord(alert.latitude, alert.longitude)
                             ? `${Number(alert.latitude).toFixed(4)}, ${Number(alert.longitude).toFixed(4)}`
                             : 'unknown coordinates'
                         }.`}
@@ -851,24 +880,26 @@ export const SosAlertsPage: React.FC = () => {
                 <div className="flex items-center gap-2">
                   {selectedAlert.status === 'dispatched' && (
                     <button
+                      disabled={updatingStatusId !== null}
                       onClick={() =>
                         handleUpdateStatus(selectedAlert.id, 'acknowledged')
                       }
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-colors shadow-lg"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <AlertCircle className="w-4 h-4" />
-                      <span>Acknowledge</span>
+                      <span>{updatingStatusId === selectedAlert.id ? 'Updating...' : 'Acknowledge'}</span>
                     </button>
                   )}
                   {selectedAlert.status !== 'resolved' && (
                     <button
+                      disabled={updatingStatusId !== null}
                       onClick={() =>
                         handleUpdateStatus(selectedAlert.id, 'resolved')
                       }
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors shadow-lg"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Resolve</span>
+                      <span>{updatingStatusId === selectedAlert.id ? 'Updating...' : 'Resolve'}</span>
                     </button>
                   )}
                 </div>
@@ -882,11 +913,11 @@ export const SosAlertsPage: React.FC = () => {
                     <span>GPS Telemetry</span>
                   </div>
                   <div className="text-base font-mono font-bold text-white">
-                    {Number.isFinite(Number(selectedAlert.latitude)) && Number.isFinite(Number(selectedAlert.longitude))
+                    {isValidCoord(selectedAlert.latitude, selectedAlert.longitude)
                       ? `${Number(selectedAlert.latitude).toFixed(5)}, ${Number(selectedAlert.longitude).toFixed(5)}`
                       : 'N/A'}
                   </div>
-                  {Number.isFinite(Number(selectedAlert.latitude)) && Number.isFinite(Number(selectedAlert.longitude)) ? (
+                  {isValidCoord(selectedAlert.latitude, selectedAlert.longitude) ? (
                     <a
                       href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${Number(selectedAlert.latitude)},${Number(selectedAlert.longitude)}`)}`}
                       target="_blank"
@@ -1340,7 +1371,7 @@ export const SosAlertsPage: React.FC = () => {
                                 </span>
                               </div>
                               <span className="text-[10px] text-gray-500 shrink-0">
-                                {new Date(ev.createdAt).toLocaleString()}
+                                {formatSafeDate(ev.createdAt)}
                               </span>
                             </div>
                             {ev.note && (
@@ -1436,7 +1467,11 @@ export const SosAlertsPage: React.FC = () => {
                         ? Math.min(100, Math.round((bufferedSec / expectedDurationSec) * 100))
                         : 0;
 
-                    const playChunk = (chunk: LiveAudioChunk, autoNext = false) => {
+                    const playChunk = (
+                      chunk: LiveAudioChunk,
+                      autoNext = false,
+                      originAlertId: string | number = selectedAlert.id
+                    ) => {
                       unlockAudio();
                       stopLiveAudioPlayback();
                       stopSliceAudio();
@@ -1452,11 +1487,14 @@ export const SosAlertsPage: React.FC = () => {
                         if (activeChunkAudioRef.current !== audio) return;
                         activeChunkAudioRef.current = null;
                         setPlayingChunkSeq(null);
-                        if (autoNext) {
+                        if (
+                          autoNext &&
+                          String(selectedAlertIdRef.current) === String(originAlertId)
+                        ) {
                           const latestChunks = latestAlertChunksRef.current;
                           const nextIdx = latestChunks.findIndex((c) => c.seq === chunk.seq) + 1;
                           if (nextIdx > 0 && nextIdx < latestChunks.length) {
-                            playChunk(latestChunks[nextIdx], true);
+                            playChunk(latestChunks[nextIdx], true, originAlertId);
                           }
                         }
                       };
@@ -1475,23 +1513,7 @@ export const SosAlertsPage: React.FC = () => {
 
                     return (
                       <div className="p-4 rounded-xl bg-red-950/30 border border-red-500/30 space-y-3 shadow-xl">
-                        {!isAudioUnlocked && (
-                          <div className="flex items-center justify-between p-2.5 rounded-lg bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs font-medium">
-                            <span className="flex items-center gap-1.5">
-                              <Volume2 className="w-3.5 h-3.5 text-amber-400" />
-                              Browser audio muted: Click to allow live emergency stream
-                            </span>
-                            <button
-                              onClick={unlockAudio}
-                              className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-black font-bold text-[11px] transition-all shadow flex items-center gap-1"
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                              <span>Enable Audio</span>
-                            </button>
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex items-center gap-2">
                             <Volume2 className="w-4 h-4 text-red-400 animate-pulse" />
                             <span className="text-xs font-bold text-red-200">
@@ -1500,25 +1522,13 @@ export const SosAlertsPage: React.FC = () => {
                           </div>
                           <div className="flex items-center gap-2">
                             <button
-                              onClick={toggleVoiceClarity}
-                              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
-                                isVoiceClarityEnabled
-                                  ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300 shadow-sm shadow-emerald-950/50'
-                                  : 'bg-obsidian-900 border-white/10 text-gray-400 hover:text-gray-200'
-                              }`}
-                              title="Voice Clarity: Suppresses pocket friction/wind noise (<175Hz) and boosts human vocal frequencies (2.4kHz)"
-                            >
-                              <Sparkles className={`w-3.5 h-3.5 ${isVoiceClarityEnabled ? 'text-emerald-400' : 'text-gray-400'}`} />
-                              <span>Clarity: {isVoiceClarityEnabled ? 'ON' : 'OFF'}</span>
-                            </button>
-                            <button
                               onClick={() => {
                                 unlockAudio();
                                 stopLiveAudioPlayback();
                                 if (playingChunkSeq !== null) {
                                   stopSliceAudio();
                                 } else if (alertChunks.length > 0) {
-                                  playChunk(alertChunks[0], true);
+                                  playChunk(alertChunks[0], true, selectedAlert.id);
                                 }
                               }}
                               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-[11px] font-bold transition-all shadow-md active:scale-95 ${
@@ -1568,7 +1578,7 @@ export const SosAlertsPage: React.FC = () => {
                                 return (
                                   <button
                                     key={chunk.seq}
-                                    onClick={() => playChunk(chunk)}
+                                    onClick={() => playChunk(chunk, false, selectedAlert.id)}
                                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-all border ${
                                       isCurrentlyPlaying
                                         ? 'bg-red-600 text-white border-red-400 shadow-md animate-pulse'
@@ -1597,6 +1607,7 @@ export const SosAlertsPage: React.FC = () => {
 
                   return (
                     <AudioPlayer
+                      key={`${selectedAlert.id}:${selectedAlert.audioUrl || ''}`}
                       audioUrl={selectedAlert.audioUrl || undefined}
                       title={`SOS Ambient Recording — ${selectedAlert.userName || 'Citizen'}`}
                     />

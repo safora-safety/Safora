@@ -4,6 +4,7 @@ import { RouteCoord } from '../services/routingService';
 
 const JOURNEY_SESSION_KEY = '@safora_active_journey_session';
 const MAX_SESSION_AGE_MS = 12 * 60 * 60 * 1000; // 12 hours
+const DEVIATION_STALE_GRACE_MS = 60 * 1000; // 60s beyond deadline before clearing stale flag
 
 function persistJourneyState(
   state: Partial<JourneySessionState> & { startedAt?: number },
@@ -28,9 +29,11 @@ export interface JourneySessionState {
   routeCoords: RouteCoord[];
   routeDistanceMeters: number;
   routeDurationSeconds: number;
+  endsAtMs: number | null;
   secondsRemaining: number;
   isDeviated: boolean;
   deviationCountdown: number | null;
+  deviationDeadlineMs: number | null;
   guardianAlertDispatched: boolean;
   selectedGuardianIds: (string | number)[];
 
@@ -46,7 +49,11 @@ export interface JourneySessionState {
   updateSecondsRemaining: (
     updater: number | ((prev: number) => number),
   ) => void;
-  setDeviation: (isDeviated: boolean, countdown?: number | null) => void;
+  setDeviation: (
+    isDeviated: boolean,
+    countdown?: number | null,
+    deadlineMs?: number | null,
+  ) => void;
   setGuardianAlertDispatched: (dispatched: boolean) => void;
   stopSession: () => void;
   hydrateSession: () => Promise<void>;
@@ -59,13 +66,17 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
   routeCoords: [],
   routeDistanceMeters: 850,
   routeDurationSeconds: 600,
+  endsAtMs: null,
   secondsRemaining: 600,
   isDeviated: false,
   deviationCountdown: null,
+  deviationDeadlineMs: null,
   guardianAlertDispatched: false,
   selectedGuardianIds: [],
 
   startSession: data => {
+    const now = Date.now();
+    const endsAtMs = now + Math.max(0, data.durationSeconds) * 1000;
     const nextState = {
       isActive: true,
       journeyId: data.journeyId,
@@ -73,24 +84,40 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       routeCoords: data.routeCoords,
       routeDistanceMeters: data.distanceMeters,
       routeDurationSeconds: data.durationSeconds,
+      endsAtMs,
       secondsRemaining: data.durationSeconds,
       isDeviated: false,
       deviationCountdown: null,
+      deviationDeadlineMs: null,
       guardianAlertDispatched: false,
       selectedGuardianIds: data.selectedGuardianIds,
     };
     set(nextState);
-    persistJourneyState({ ...nextState, startedAt: Date.now() });
+    persistJourneyState({ ...nextState, startedAt: now });
   },
 
   updateSecondsRemaining: updater => {
     const current = get().secondsRemaining;
-    const next = typeof updater === 'function' ? updater(current) : updater;
-    set({ secondsRemaining: Math.max(0, next) });
+    const next = Math.max(
+      0,
+      typeof updater === 'function' ? updater(current) : updater,
+    );
+    set({ secondsRemaining: next });
   },
 
-  setDeviation: (isDeviated, countdown = null) => {
-    set({ isDeviated, deviationCountdown: countdown });
+  setDeviation: (isDeviated, countdown = null, deadlineMs = undefined) => {
+    const nextDeadline = !isDeviated
+      ? null
+      : deadlineMs !== undefined
+        ? deadlineMs
+        : countdown != null
+          ? Date.now() + Math.max(0, countdown) * 1000
+          : null;
+    set({
+      isDeviated,
+      deviationCountdown: isDeviated ? countdown : null,
+      deviationDeadlineMs: nextDeadline,
+    });
     const state = get();
     if (state.isActive && state.journeyId) {
       persistJourneyState({
@@ -100,15 +127,19 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
         routeCoords: state.routeCoords,
         routeDistanceMeters: state.routeDistanceMeters,
         routeDurationSeconds: state.routeDurationSeconds,
+        endsAtMs: state.endsAtMs,
         secondsRemaining: state.secondsRemaining,
         isDeviated,
-        deviationCountdown: countdown,
+        deviationCountdown: isDeviated ? countdown : null,
+        deviationDeadlineMs: nextDeadline,
         guardianAlertDispatched: state.guardianAlertDispatched,
         selectedGuardianIds: state.selectedGuardianIds,
         startedAt:
-          Date.now() -
-          Math.max(0, state.routeDurationSeconds - state.secondsRemaining) *
-            1000,
+          state.endsAtMs != null
+            ? state.endsAtMs - state.routeDurationSeconds * 1000
+            : Date.now() -
+              Math.max(0, state.routeDurationSeconds - state.secondsRemaining) *
+                1000,
       });
     }
   },
@@ -124,15 +155,19 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
         routeCoords: state.routeCoords,
         routeDistanceMeters: state.routeDistanceMeters,
         routeDurationSeconds: state.routeDurationSeconds,
+        endsAtMs: state.endsAtMs,
         secondsRemaining: state.secondsRemaining,
         isDeviated: state.isDeviated,
         deviationCountdown: state.deviationCountdown,
+        deviationDeadlineMs: state.deviationDeadlineMs,
         guardianAlertDispatched,
         selectedGuardianIds: state.selectedGuardianIds,
         startedAt:
-          Date.now() -
-          Math.max(0, state.routeDurationSeconds - state.secondsRemaining) *
-            1000,
+          state.endsAtMs != null
+            ? state.endsAtMs - state.routeDurationSeconds * 1000
+            : Date.now() -
+              Math.max(0, state.routeDurationSeconds - state.secondsRemaining) *
+                1000,
       });
     }
   },
@@ -143,9 +178,11 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       journeyId: null,
       destination: null,
       routeCoords: [],
+      endsAtMs: null,
       secondsRemaining: 600,
       isDeviated: false,
       deviationCountdown: null,
+      deviationDeadlineMs: null,
       guardianAlertDispatched: false,
       selectedGuardianIds: [],
     });
@@ -158,18 +195,52 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed && parsed.isActive && parsed.journeyId) {
+        const now = Date.now();
         const startedAt = Number(parsed.startedAt) || 0;
-        if (startedAt > 0 && Date.now() - startedAt > MAX_SESSION_AGE_MS) {
+        if (startedAt > 0 && now - startedAt > MAX_SESSION_AGE_MS) {
           await AsyncStorage.removeItem(JOURNEY_SESSION_KEY).catch(() => {});
           return;
         }
-        const elapsedSeconds = startedAt
-          ? Math.floor((Date.now() - startedAt) / 1000)
-          : 0;
-        const remaining = Math.max(
-          0,
-          (parsed.routeDurationSeconds || 600) - elapsedSeconds,
-        );
+        const durationSecs = Number(parsed.routeDurationSeconds) || 600;
+        const endsAtMs =
+          typeof parsed.endsAtMs === 'number' && Number.isFinite(parsed.endsAtMs)
+            ? parsed.endsAtMs
+            : startedAt > 0
+              ? startedAt + durationSecs * 1000
+              : now + durationSecs * 1000;
+        const remaining = Math.max(0, Math.ceil((endsAtMs - now) / 1000));
+
+        let isDeviated = Boolean(parsed.isDeviated);
+        let deviationDeadlineMs: number | null =
+          typeof parsed.deviationDeadlineMs === 'number' &&
+          Number.isFinite(parsed.deviationDeadlineMs)
+            ? parsed.deviationDeadlineMs
+            : null;
+        let deviationCountdown: number | null =
+          typeof parsed.deviationCountdown === 'number' &&
+          Number.isFinite(parsed.deviationCountdown)
+            ? parsed.deviationCountdown
+            : null;
+
+        if (isDeviated) {
+          if (deviationDeadlineMs != null) {
+            if (now > deviationDeadlineMs + DEVIATION_STALE_GRACE_MS) {
+              // Expired well beyond grace window: clear stale deviation modal
+              isDeviated = false;
+              deviationDeadlineMs = null;
+              deviationCountdown = null;
+            } else {
+              deviationCountdown = Math.max(
+                0,
+                Math.ceil((deviationDeadlineMs - now) / 1000),
+              );
+            }
+          } else {
+            // Legacy persisted deviation without deadline: clear stale flag
+            isDeviated = false;
+            deviationCountdown = null;
+          }
+        }
 
         set({
           isActive: true,
@@ -177,10 +248,12 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
           destination: parsed.destination || null,
           routeCoords: parsed.routeCoords || [],
           routeDistanceMeters: parsed.routeDistanceMeters || 850,
-          routeDurationSeconds: parsed.routeDurationSeconds || 600,
+          routeDurationSeconds: durationSecs,
+          endsAtMs,
           secondsRemaining: remaining,
-          isDeviated: Boolean(parsed.isDeviated),
-          deviationCountdown: parsed.deviationCountdown ?? null,
+          isDeviated,
+          deviationCountdown,
+          deviationDeadlineMs,
           guardianAlertDispatched: Boolean(parsed.guardianAlertDispatched),
           selectedGuardianIds: parsed.selectedGuardianIds || [],
         });

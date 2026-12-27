@@ -102,17 +102,30 @@ async function runLockedRefresh(failedToken?: string | null): Promise<RefreshRes
     );
     const nextToken = res.data?.token;
     const nextRefresh = res.data?.refreshToken;
+    const nextUser = res.data?.user as { role?: string } | undefined;
     if (!nextToken || typeof nextToken !== 'string') {
       return { status: 'invalid' };
+    }
+    if (
+      nextUser &&
+      typeof nextUser === 'object' &&
+      nextUser.role !== 'admin' &&
+      nextUser.role !== 'moderator'
+    ) {
+      return { status: 'invalid' };
+    }
+    // Abort persistence if the user logged out or another session replaced this refresh token mid-flight
+    if (localStorage.getItem(REFRESH_TOKEN_KEY) !== refreshToken) {
+      return { status: 'transient' };
     }
     localStorage.setItem(TOKEN_KEY, nextToken);
     if (nextRefresh && typeof nextRefresh === 'string') {
       localStorage.setItem(REFRESH_TOKEN_KEY, nextRefresh);
     }
-    if (res.data?.user) {
-      localStorage.setItem(USER_KEY, JSON.stringify(res.data.user));
+    if (nextUser) {
+      localStorage.setItem(USER_KEY, JSON.stringify(nextUser));
     }
-    tokenRefreshedCallback?.(nextToken, res.data?.user);
+    tokenRefreshedCallback?.(nextToken, nextUser);
     return { status: 'ok', token: nextToken };
   } catch (err: any) {
     const status = err?.response?.status;
@@ -120,7 +133,12 @@ async function runLockedRefresh(failedToken?: string | null): Promise<RefreshRes
       const code = err?.response?.data?.code;
       // 10s grace retryable rotation race across tabs: reuse latest token if present
       if (code === 'TOKEN_ALREADY_ROTATED') {
-        const latest = localStorage.getItem(TOKEN_KEY);
+        let latest = localStorage.getItem(TOKEN_KEY);
+        if (latest && (!failedToken || latest !== failedToken)) {
+          return { status: 'ok', token: latest };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        latest = localStorage.getItem(TOKEN_KEY);
         if (latest && (!failedToken || latest !== failedToken)) {
           return { status: 'ok', token: latest };
         }

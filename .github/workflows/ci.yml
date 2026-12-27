@@ -79,7 +79,7 @@ jobs:
 
       - name: Dependency Security Audit (informational)
         continue-on-error: true
-        run: npm audit --omit=dev --audit-level=high || true
+        run: npm audit --omit=dev --audit-level=high
 
   # ── 3. Validate Web Operations Command Frontend ───────────────────────────
   frontend:

@@ -22,8 +22,19 @@ class SaforaTileService : TileService() {
         resetTile()
     }
 
+    override fun onStopListening() {
+        handler.removeCallbacksAndMessages(null)
+        super.onStopListening()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
     override fun onClick() {
         super.onClick()
+        handler.removeCallbacksAndMessages(null)
         Log.i("SaforaTileService", "Quick Settings SOS tile tapped")
         qsTile?.let { tile ->
             tile.state = Tile.STATE_ACTIVE
@@ -32,12 +43,15 @@ class SaforaTileService : TileService() {
         }
         NativeSosSender.triggerFromBackground(applicationContext, "quick_tile") { ok, label ->
             handler.post {
+                val stillSending = !ok && label == "Sending..."
                 qsTile?.let { tile ->
-                    tile.state = if (ok) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                    tile.state = if (ok || stillSending) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
                     tile.label = label
                     tile.updateTile()
                 }
-                handler.postDelayed({ resetTile() }, 4000L)
+                if (!stillSending) {
+                    handler.postDelayed({ resetTile() }, 4000L)
+                }
             }
         }
     }

@@ -32,6 +32,12 @@
     "apps/mobile/**/*.{ts,tsx}": [
       "eslint --fix",
       "prettier --write"
+    ],
+    "apps/frontend/**/*.{ts,tsx}": [
+      "prettier --write"
+    ],
+    "packages/shared-types/**/*.ts": [
+      "prettier --write"
     ]
   }
 }

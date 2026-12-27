@@ -43,7 +43,12 @@ async function seedAdmin(): Promise<void> {
     const user = existingRes.rows[0];
     await db.query(
       `UPDATE users 
-       SET password = $1, password_changed_at = CURRENT_TIMESTAMP, role = 'admin', name = $2 
+       SET password = $1,
+           password_changed_at = CURRENT_TIMESTAMP,
+           token_version = token_version + 1,
+           email_verified_at = COALESCE(email_verified_at, CURRENT_TIMESTAMP),
+           role = 'admin',
+           name = $2 
        WHERE id = $3;`,
       [hashedPassword, adminName, user.id],
     );
@@ -52,8 +57,8 @@ async function seedAdmin(): Promise<void> {
     );
   } else {
     const insertRes = await db.query(
-      `INSERT INTO users (name, email, password, role)
-       VALUES ($1, $2, $3, 'admin')
+      `INSERT INTO users (name, email, password, role, email_verified_at)
+       VALUES ($1, $2, $3, 'admin', CURRENT_TIMESTAMP)
        RETURNING id, name, email, role;`,
       [adminName, adminEmail, hashedPassword],
     );

@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Users,
 } from 'lucide-react';
+import { isValidCoord, formatSafeDate } from '../../utils/coord';
 
 interface HazardTableProps {
   reports: HazardReport[];
@@ -133,6 +134,19 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                           {(report.source || '').replace(/_/g, ' ')}
                         </span>
                       )}
+                      {(report as any).duplicateOf && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          Dup #{(report as any).duplicateOf}
+                        </span>
+                      )}
+                      {(report as any).exifFlagged && (
+                        <span
+                          title={(report as any).exifWarning || 'EXIF metadata mismatch detected'}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-red-500/15 text-red-300 border border-red-500/30"
+                        >
+                          EXIF Flag
+                        </span>
+                      )}
                     </div>
                     {report.description && (
                       <p className="text-gray-300 text-xs mt-1 leading-relaxed">
@@ -156,7 +170,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                       </span>
                       <span>&bull;</span>
                       <span>
-                        {new Date(report.createdAt || Date.now()).toLocaleDateString('en-IN', {
+                        {formatSafeDate(report.createdAt, {
                           month: 'short',
                           day: 'numeric',
                           hour: '2-digit',
@@ -189,7 +203,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                       <div className="w-12 h-1.5 bg-obsidian-700 rounded-full overflow-hidden">
                         <div
                           className="h-full bg-amber-500"
-                          style={{ width: `${(report.severity / 5) * 100}%` }}
+                          style={{ width: `${Math.max(0, Math.min(100, ((Number(report.severity) || 0) / 5) * 100))}%` }}
                         ></div>
                       </div>
                     </div>
@@ -197,7 +211,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
 
                   {/* Location */}
                   <td className="py-3 px-4 whitespace-nowrap font-mono text-gray-300">
-                    {Number.isFinite(Number(report.latitude)) && Number.isFinite(Number(report.longitude))
+                    {isValidCoord(report.latitude, report.longitude)
                       ? `${Number(report.latitude).toFixed(4)}, ${Number(report.longitude).toFixed(4)}`
                       : 'N/A'}
                   </td>

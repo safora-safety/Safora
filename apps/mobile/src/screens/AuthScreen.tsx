@@ -72,72 +72,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
 
     if (activeTab === 'login') {
-      const ok = await login(email.trim(), password);
-      if (ok) {
-        // RootNavigator's needsTerms effect will automatically redirect
-        // to Terms if the user hasn't accepted yet, or MainTabs if they have.
-        // We just need to trigger any navigation to let the effect run.
-        try {
-          const user = useAuthStore.getState().user;
-          const hasAccepted = Boolean(
-            user?.terms_accepted_at || (user as any)?.termsAcceptedAt,
-          );
-          const hasAck = Boolean(
-            user?.age_notice_ack || (user as any)?.ageNoticeAck,
-          );
-
-          if (!hasAccepted || !hasAck) {
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'Terms' }],
-            });
-          } else {
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'MainTabs' }],
-            });
-          }
-        } catch {
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'MainTabs' }],
-          });
-        }
-      }
+      await login(email.trim(), password);
+      // RootNavigator owns auth/terms navigation resets.
     } else {
       if (!name.trim()) {
         setLocalError('Please enter your full name.');
         return;
       }
-      const phoneDigits = phone.replace(/\D/g, '');
-      if (phoneDigits.length < 10) {
+      const rawPhone = phone.trim();
+      const digitsOnly = rawPhone.replace(/\D/g, '');
+      const normalizedDigits =
+        digitsOnly.length === 12 && digitsOnly.startsWith('91')
+          ? digitsOnly.slice(2)
+          : digitsOnly.length === 11 && digitsOnly.startsWith('0')
+            ? digitsOnly.slice(1)
+            : digitsOnly;
+      if (normalizedDigits.length < 10 || normalizedDigits.length > 15) {
         setLocalError('Please enter a valid 10-digit phone number.');
         return;
       }
+      const normalizedPhone = rawPhone.startsWith('+')
+        ? `+${digitsOnly}`
+        : normalizedDigits;
       if (password.length < 8) {
         setLocalError('Password must be at least 8 characters.');
         return;
       }
-      const ok = await register(
+      await register(
         name.trim(),
         email.trim(),
-        phone.trim(),
+        normalizedPhone,
         password,
       );
-      if (ok) {
-        // New users always need to accept terms
-        try {
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'Terms' }],
-          });
-        } catch {
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'Terms' }],
-          });
-        }
-      }
+      // RootNavigator owns auth/terms navigation resets.
     }
   };
 
@@ -146,32 +113,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     clearError();
     setIsGoogleLoading(true);
     try {
-      const ok = await loginWithGoogle();
-      if (ok) {
-        try {
-          const u = useAuthStore.getState().user;
-          const hasTerms = Boolean(
-            u?.terms_accepted_at || (u as any)?.termsAcceptedAt,
-          );
-          const hasAck = Boolean(u?.age_notice_ack || (u as any)?.ageNoticeAck);
-          if (!hasTerms || !hasAck) {
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'Terms' }],
-            });
-          } else {
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'MainTabs' }],
-            });
-          }
-        } catch {
-          navigation.reset({
-            index: 0,
-            routes: [{ name: 'MainTabs' }],
-          });
-        }
-      }
+      await loginWithGoogle();
+      // RootNavigator owns auth/terms navigation resets; cancellation is silent.
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Google authentication failed';
@@ -348,7 +291,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 value={phone}
                 onChangeText={setPhone}
                 keyboardType="phone-pad"
-                maxLength={10}
+                maxLength={16}
               />
             </View>
           )}
@@ -445,10 +388,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             ]}
             onPress={async () => {
               await enterAsGuest();
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'MainTabs' }],
-              });
+              // RootNavigator owns auth/guest navigation resets.
             }}
             activeOpacity={0.8}
           >

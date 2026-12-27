@@ -4,6 +4,8 @@ import { AppError } from "../errors/AppError";
 import { MailService } from "../mail/mailService";
 import { UserRepository } from "../repositories/userRepository";
 import { SosRepository } from "../repositories/sosRepository";
+import { ChatService } from "./chatService";
+import { evictUserFromChatRooms } from "../sockets/journeySocket";
 
 const INVITE_TTL_DAYS = 7;
 const RESEND_COOLDOWN_MS = 10 * 60 * 1000;
@@ -293,6 +295,17 @@ export class GuardianInviteService {
       await client.query("COMMIT");
       const acceptedRow = updatedRes.rows[0];
 
+      // Non-blocking: auto-link accepted guardian & ward as mutual 1:1 chat contacts
+      ChatService.ensureMutualContactForGuardian(
+        row.ward_user_id,
+        guardianUserId,
+      ).catch((err) => {
+        console.warn(
+          "[GuardianInvite] Failed to sync mutual chat contact:",
+          err instanceof Error ? err.message : String(err),
+        );
+      });
+
       // Non-blocking email notification to walker
       UserRepository.findById(row.ward_user_id)
         .then((ward) => {
@@ -468,6 +481,13 @@ export class GuardianInviteService {
         [guardianUserId, wardUserId, reason ? String(reason).slice(0, 300) : "Unknown sender"],
       );
       await client.query(
+        `INSERT INTO contacts (user_id, contact_user_id, status)
+         VALUES ($1, $2, 'blocked')
+         ON CONFLICT (user_id, contact_user_id)
+         DO UPDATE SET status = 'blocked';`,
+        [guardianUserId, wardUserId],
+      );
+      await client.query(
         `UPDATE guardian_invites
          SET used_at = NOW()
          WHERE contact_id = $1 AND used_at IS NULL;`,
@@ -487,6 +507,29 @@ export class GuardianInviteService {
       throw err;
     } finally {
       client.release();
+    }
+
+    const minId = Math.min(guardianUserId, wardUserId);
+    const maxId = Math.max(guardianUserId, wardUserId);
+    const threadRes = await db
+      .query(
+        `SELECT id, kind FROM threads
+         WHERE (kind = 'direct' AND LEAST(user_a, user_b) = $1 AND GREATEST(user_a, user_b) = $2)
+            OR (kind = 'journey' AND ref_id IN (SELECT id FROM journeys WHERE user_id = $3))
+            OR (kind = 'sos' AND ref_id IN (SELECT id FROM sos_alerts WHERE user_id = $3));`,
+        [minId, maxId, wardUserId],
+      )
+      .catch(() => ({ rows: [] as any[] }));
+    const threadRows = threadRes?.rows || [];
+    const directThreadIds = threadRows
+      .filter((r: any) => r.kind === "direct")
+      .map((r: any) => String(r.id));
+    const allThreadIds = threadRows.map((r: any) => String(r.id));
+    if (allThreadIds.length > 0) {
+      void evictUserFromChatRooms(guardianUserId, allThreadIds);
+    }
+    if (directThreadIds.length > 0) {
+      void evictUserFromChatRooms(wardUserId, directThreadIds);
     }
 
     return { blockedUserId: wardUserId };

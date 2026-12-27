@@ -3,8 +3,23 @@ import { AuthenticatedRequest } from "../middleware/auth";
 import { JourneyService } from "../services/journeyService";
 import { JourneyRepository } from "../repositories/journeyRepository";
 import { WatchdogService } from "../services/watchdogService";
+import { ChatService } from "../services/chatService";
 import { broadcastJourneyEnded } from "../sockets/journeySocket";
 import { AppError } from "../errors/AppError";
+
+function maskEmail(email?: string | null): string | undefined {
+  if (!email) return undefined;
+  const trimmed = String(email).trim();
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0) return "***";
+  return `${trimmed.slice(0, 1)}***${trimmed.slice(atIdx)}`;
+}
+
+function maskPhone(phone?: string | null): string | undefined {
+  if (!phone) return undefined;
+  const digits = String(phone).trim();
+  return digits.length <= 4 ? "••••" : `••••••${digits.slice(-4)}`;
+}
 
 function parsePositiveId(raw: unknown, label = "ID"): number {
   if (typeof raw !== "string" && typeof raw !== "number") {
@@ -21,11 +36,12 @@ function parsePositiveId(raw: unknown, label = "ID"): number {
 }
 
 export async function getActiveJourneys(
-  _req: AuthenticatedRequest,
+  req: AuthenticatedRequest,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
   try {
+    const isModerator = req.user?.role === "moderator";
     const rows = await JourneyRepository.findActiveJourneys();
     const journeys = rows.map((r) => {
       const realLat =
@@ -37,8 +53,8 @@ export async function getActiveJourneys(
         id: r.id,
         userId: r.user_id,
         userName: r.user_name || `User #${r.user_id}`,
-        userPhone: r.user_phone,
-        userEmail: r.user_email,
+        userPhone: isModerator ? maskPhone(r.user_phone) : r.user_phone,
+        userEmail: isModerator ? maskEmail(r.user_email) : r.user_email,
         origin: {
           latitude: Number(r.origin_lat),
           longitude: Number(r.origin_lng),
@@ -100,6 +116,7 @@ export async function getAllJourneys(
       JourneyRepository.findAll(limit, status, offset),
       JourneyRepository.countAll(status),
     ]);
+    const isModerator = req.user?.role === "moderator";
     const journeys = rows.map((r) => {
       const realLat =
         r.last_lat != null ? Number(r.last_lat) : Number(r.origin_lat);
@@ -110,8 +127,8 @@ export async function getAllJourneys(
         id: r.id,
         userId: r.user_id,
         userName: r.user_name || `User #${r.user_id}`,
-        userPhone: r.user_phone,
-        userEmail: r.user_email,
+        userPhone: isModerator ? maskPhone(r.user_phone) : r.user_phone,
+        userEmail: isModerator ? maskEmail(r.user_email) : r.user_email,
         origin: {
           latitude: Number(r.origin_lat),
           longitude: Number(r.origin_lng),
@@ -193,8 +210,10 @@ export async function updateJourneyStatus(
       throw new AppError("Journey not found", 404);
     }
 
+    let deviatedAt: Date | string | null = updated.deviated_at || null;
     if (status === "completed" || status === "cancelled") {
       WatchdogService.unregisterJourney(id);
+      await ChatService.closeThreadForRef("journey", id);
       broadcastJourneyEnded({
         journeyId: id,
         userId: updated.user_id,
@@ -203,17 +222,90 @@ export async function updateJourneyStatus(
       });
     } else if (status === "active") {
       await JourneyRepository.clearDeviatedAt(id);
+      deviatedAt = null;
+      if (!WatchdogService.hasJourney(id)) {
+        WatchdogService.registerJourney(id, {
+          type: updated.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+          expectedArrivalAt: updated.expected_arrival_at,
+        });
+      }
       WatchdogService.clearDeviated(id);
     } else if (status === "deviated") {
       const now = new Date();
-      await JourneyRepository.setDeviatedAt(id, now);
-      WatchdogService.setDeviated(id, now);
+      const didSet = await JourneyRepository.setDeviatedAt(id, now);
+      const effectiveDeviatedAt =
+        didSet || !updated.deviated_at ? now : new Date(updated.deviated_at);
+      if (didSet || !WatchdogService.hasJourney(id)) {
+        if (!WatchdogService.hasJourney(id)) {
+          WatchdogService.registerJourney(id, {
+            type: updated.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+            expectedArrivalAt: updated.expected_arrival_at,
+          });
+        }
+        WatchdogService.setDeviated(id, effectiveDeviatedAt);
+      }
+      deviatedAt = didSet
+        ? now.toISOString()
+        : updated.deviated_at
+          ? updated.deviated_at instanceof Date
+            ? updated.deviated_at.toISOString()
+            : String(updated.deviated_at)
+          : now.toISOString();
     }
+
+    const isModerator = req.user?.role === "moderator";
+    const realLat =
+      updated.last_lat != null
+        ? Number(updated.last_lat)
+        : Number(updated.origin_lat);
+    const realLng =
+      updated.last_lng != null
+        ? Number(updated.last_lng)
+        : Number(updated.origin_lng);
 
     res.status(200).json({
       success: true,
       message: `Journey #${id} status updated to '${status}'`,
-      journey: updated,
+      journey: {
+        id: updated.id,
+        userId: updated.user_id,
+        userName: updated.user_name || `User #${updated.user_id}`,
+        userPhone: isModerator ? maskPhone(updated.user_phone) : updated.user_phone,
+        userEmail: isModerator ? maskEmail(updated.user_email) : updated.user_email,
+        origin: {
+          latitude: Number(updated.origin_lat),
+          longitude: Number(updated.origin_lng),
+          name: "Origin Checkpoint",
+        },
+        destination: {
+          latitude: Number(updated.dest_lat),
+          longitude: Number(updated.dest_lng),
+          name: "Target Destination",
+        },
+        currentLocation: {
+          latitude: realLat,
+          longitude: realLng,
+        },
+        lastLocation: {
+          latitude: realLat,
+          longitude: realLng,
+        },
+        status: updated.status,
+        type: updated.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
+        mode: updated.mode || "walk",
+        escalationReason: updated.escalation_reason || null,
+        startedAt:
+          updated.started_at instanceof Date
+            ? updated.started_at.toISOString()
+            : String(updated.started_at),
+        endedAt:
+          updated.ended_at instanceof Date
+            ? updated.ended_at.toISOString()
+            : updated.ended_at
+              ? String(updated.ended_at)
+              : null,
+        deviatedAt,
+      },
     });
   } catch (err) {
     next(err);

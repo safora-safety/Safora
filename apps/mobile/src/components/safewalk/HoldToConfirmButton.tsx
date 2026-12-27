@@ -47,6 +47,8 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
     }
     setIsHolding(true);
     Vibration.vibrate(40);
+    progressAnim.stopAnimation();
+    progressAnim.setValue(0);
 
     Animated.timing(progressAnim, {
       toValue: 1,
@@ -68,6 +70,7 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
       timerRef.current = null;
     }
     setIsHolding(false);
+    progressAnim.stopAnimation();
     Animated.timing(progressAnim, {
       toValue: 0,
       duration: 180,

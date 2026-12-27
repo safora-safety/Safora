@@ -6,6 +6,20 @@ import { EscalationService } from "../services/escalationService";
 import { processSosAudioChunk } from "../services/sosAudioService";
 import { AppError } from "../errors/AppError";
 
+function maskEmail(email?: string | null): string | undefined {
+  if (!email) return undefined;
+  const trimmed = String(email).trim();
+  const atIdx = trimmed.indexOf("@");
+  if (atIdx <= 0) return "***";
+  return `${trimmed.slice(0, 1)}***${trimmed.slice(atIdx)}`;
+}
+
+function maskPhone(phone?: string | null): string | undefined {
+  if (!phone) return undefined;
+  const digits = String(phone).trim();
+  return digits.length <= 4 ? "••••" : `••••••${digits.slice(-4)}`;
+}
+
 function parsePositiveIntId(raw: unknown, label = "ID"): number {
   if (typeof raw !== "string" && typeof raw !== "number") {
     throw new AppError(`Invalid ${label}`, 400);
@@ -373,10 +387,18 @@ export async function getAlerts(
       status,
       includeTests,
     );
+    const isModerator = req.user?.role === "moderator";
+    const formattedAlerts = isModerator
+      ? alerts.map((a) => ({
+          ...a,
+          userPhone: maskPhone(a.userPhone),
+          userEmail: maskEmail(a.userEmail),
+        }))
+      : alerts;
     res.status(200).json({
       success: true,
-      count: alerts.length,
-      alerts,
+      count: formattedAlerts.length,
+      alerts: formattedAlerts,
       pagination: {
         page,
         limit,

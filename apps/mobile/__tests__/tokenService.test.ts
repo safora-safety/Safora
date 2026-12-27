@@ -1,9 +1,12 @@
 import * as Keychain from 'react-native-keychain';
+import { NativeModules, Platform } from 'react-native';
 import {
   clearAuthTokens,
   getAccessToken,
   getJwtExpiryMs,
+  getJwtIssuedAtMs,
   getRefreshToken,
+  reconcileTokensWithNative,
   setAuthTokens,
 } from '../src/services/tokenService';
 
@@ -56,5 +59,67 @@ describe('tokenService', () => {
     expect(Keychain.resetGenericPassword).toHaveBeenCalledWith({
       service: 'safora_refresh_token',
     });
+  });
+
+  it('parses iat claim from valid JWT', () => {
+    // {"iat":1700000000}
+    const token = 'hdr.eyJpYXQiOjE3MDAwMDAwMDB9.sig';
+    expect(getJwtIssuedAtMs(token)).toBe(1700000000 * 1000);
+    expect(getJwtIssuedAtMs('bad')).toBeNull();
+  });
+
+  it('reconcileTokensWithNative adopts newer native tokens into JS Keychain and pushes newer JS tokens to native', async () => {
+    const origOS = Platform.OS;
+    const origMod = (NativeModules as any).SaforaTriggers;
+    const origWalkMod = (NativeModules as any).SafeWalkService;
+    try {
+      (Platform as any).OS = 'android';
+      // older iat: 1700000000, newer iat: 1700000900
+      const olderJwt = 'h.eyJpYXQiOjE3MDAwMDAwMDB9.s';
+      const newerJwt = 'h.eyJpYXQiOjE3MDAwMDA5MDB9.s';
+
+      const syncSpy = jest.fn().mockResolvedValue(true);
+      const walkSpy = jest.fn().mockResolvedValue(true);
+      (NativeModules as any).SafeWalkService = { updateAuthToken: walkSpy };
+      (NativeModules as any).SaforaTriggers = {
+        getNativeTokens: jest
+          .fn()
+          .mockResolvedValueOnce({ token: newerJwt, refreshToken: 'rt-new' }),
+        syncNativeRefreshToken: syncSpy,
+      };
+      (Keychain.getGenericPassword as jest.Mock)
+        .mockResolvedValueOnce({ password: olderJwt })
+        .mockResolvedValueOnce({ password: 'rt-old' });
+
+      const adopted = await reconcileTokensWithNative();
+      expect(adopted).toEqual({
+        adopted: true,
+        token: newerJwt,
+        refreshToken: 'rt-new',
+      });
+      expect(Keychain.setGenericPassword).toHaveBeenCalledWith(
+        'refresh_token',
+        'rt-new',
+        expect.objectContaining({ service: 'safora_refresh_token' }),
+      );
+
+      // Reverse case: JS is newer -> pushes JS refresh token down to native
+      (NativeModules as any).SaforaTriggers.getNativeTokens.mockResolvedValueOnce({
+        token: olderJwt,
+        refreshToken: 'rt-old',
+      });
+      (Keychain.getGenericPassword as jest.Mock)
+        .mockResolvedValueOnce({ password: newerJwt })
+        .mockResolvedValueOnce({ password: 'rt-js-newer' });
+
+      const kept = await reconcileTokensWithNative();
+      expect(kept.adopted).toBe(false);
+      expect(syncSpy).toHaveBeenCalledWith('rt-js-newer');
+      expect(walkSpy).toHaveBeenCalledWith(newerJwt);
+    } finally {
+      (Platform as any).OS = origOS;
+      (NativeModules as any).SaforaTriggers = origMod;
+      (NativeModules as any).SafeWalkService = origWalkMod;
+    }
   });
 });

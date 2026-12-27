@@ -6,7 +6,7 @@
 [![Express](https://img.shields.io/badge/Express-5.x-000000?logo=express&logoColor=white)](https://expressjs.com)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15%2B-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![PostGIS](https://img.shields.io/badge/PostGIS-Spatial%20Engine-336791)](https://postgis.net)
-[![Tests](https://img.shields.io/badge/tests-251%2B%20automated%20%2B%20143%20field-brightgreen)](docs/v2/testing-and-beta.md)
+[![Tests](https://img.shields.io/badge/tests-300%20automated%20%2B%20143%20field-brightgreen)](docs/v2/testing-and-beta.md)
 [![Version](https://img.shields.io/badge/version-2.0.0%20(V2%20complete)-blue)](docs/changelog.md)
 
 | | |
@@ -26,10 +26,10 @@ Safora is a community-powered personal-safety navigation and emergency-response 
 
 - Users **report hazards** (11 categories including `lighting`, `road_hazard`, `waterlogging`, `isolated_area`, `traffic`, `harassment`, `landslide`, `wildlife`, `poor_coverage`, `damaged_bridge`, and `other`), and the reports become a live **safety score**, **heat map**, and proximity alerts with unique confirmations and duplicate detection.
 - A **Safe Walk** (plus lightweight **Walk with Me**, **Check-In Timer**, **Scheduled Walk** reminders, and **Battery Dead-Man's Switch**) shares the live location with accepted guardians. If the walker leaves the planned corridor, loses contact, goes overdue, or misses a check-in, a **server-side watchdog** escalates through a 3-tier priority ladder, even if the phone has stopped working.
-- A **one-tap SOS** (plus notification action, Quick Settings tile, widget, shake, opt-in volume pattern, and per-user calculator/chat duress triggers) sends position and battery level at once, streams 30 seconds of dual-pipe audio, can sound a loud siren, sends on-device SMS in the `apk` flavor, and attaches an optional AES-256-GCM **emergency medical card**.
-- **In-app chat** (`CHT-1..4`) supports walk/SOS threads, accepted-contact DMs, voice notes/images, and a client-side duress codeword.
-- **Environmental safety** integrates Open-Meteo weather overlays, USGS earthquake advisories, BIS seismic-zone weighting, OSM safe places, and verified safe stops.
-- A **web console** lets `'moderator'` and `'admin'` staff moderate reports, review abuse flags, manage SOS dispatch timelines, assign responders, export non-certified evidence packets (JSON/PDF), and view response-time analytics.
+- A **one-tap SOS** (plus notification action, Quick Settings tile, widget, shake, opt-in volume pattern via `VolumePanicAccessibilityService` in the `apk` flavor, and per-user calculator/chat duress triggers with encrypted server backup) sends position and battery level at once, streams 30 seconds of dual-pipe audio, can sound a loud siren, and attaches an optional AES-256-GCM **emergency medical card**. (`SEND_SMS` / `SmsSentReceiver` intentionally removed from the `apk` flavor.)
+- **In-app chat** (`CHT-1..4`, 5th bottom tab) supports walk/SOS threads, accepted-contact DMs, voice notes/images, and a client-side duress codeword synced with encrypted server backup.
+- **Environmental safety** integrates Open-Meteo weather overlays (with animated `WeatherGreetingCard` on Home), USGS earthquake advisories, NDMA Sachet RSS alerts (`POST /api/internal/sachet-check`), BIS seismic-zone weighting, OSM safe places, and verified safe stops.
+- A **web console** lets `'moderator'` and `'admin'` staff moderate reports (with moderator PII masking and `GET /api/abuse-flags/mine`), manage SOS dispatch timelines (with live evidence audio auto-play disabled and `AudioPlayer` fixes), assign responders, create staff users (`POST /api/users`), export non-certified evidence packets (JSON/PDF), and view response-time analytics.
 
 ## System Overview
 
@@ -94,24 +94,24 @@ All specifications, diagrams and guides are in [`docs/`](docs/README.md). Start 
 
 ## Modules (Version 2.0.0)
 
-1. **Accounts, e-mail & session hardening.** 15-minute JWT (`JWT_EXPIRES_IN=15m`) + 30-day rotating refresh tokens (`REFRESH_TOKEN_DAYS=30`) in Android Keystore via `react-native-keychain`, `token_version` revocation, Google Sign-In, Brevo transactional e-mail (SMTP primary + HTTPS API backup + bounce webhook), OTP verification & password reset, 18+ confirmation with unbundled DPDP consents, and full account deletion.
+1. **Accounts, e-mail & session hardening.** 15-minute JWT (`JWT_EXPIRES_IN=15m`) + 30-day rotating refresh tokens (`REFRESH_TOKEN_DAYS=30`) in Android Keystore via `react-native-keychain`, `token_version` revocation, Google Sign-In, Brevo transactional e-mail (SMTP primary + HTTPS API backup + bounce webhook; real Safora PNG logo across all 16 templates, `staff-welcome` with redacted vars, and `role-updated` emails), OTP verification & password reset, 18+ confirmation with unbundled DPDP consents, profile avatar upload/delete (`safora/avatars`), and 7-day admin-approved deletion requests (`010_deletion_requests_and_profile_photo.sql`).
 2. **Community hazard reporting.** 11 categories (including `damaged_bridge`), severity 1–5, unique `present`/`cleared` confirmations, reporter trust score, duplicate linking, EXIF sanity warning, camera/gallery photos, rate limiting, offline queue, and place safety audits.
-3. **Safety score, weather & routing.** 0–100 score with per-category decay, Open-Meteo rain multiplier, BIS seismic-zone weighting, PostGIS DBSCAN clustering, OpenFreeMap vector basemap, proxied Photon/MapTiler search v2 with curated Dehradun places, per-mode routing adapter (`Stadia/Valhalla → ORS → FOSSGIS OSRM`), safest-route ranking, voice/haptic turn-by-turn guidance, and OSM safe places + verified safe stops.
-4. **Safe Walk & escalation.** Corridor monitoring (default `CORRIDOR_THRESHOLD_METERS=150`, range 20–1000 m), guardian handshake (`pending → accepted → revoked`), Walk with Me, Check-In Timer, Scheduled Walk reminders, Battery Dead-Man's Switch, full server watchdog (deviation, lost contact, overdue, check-in miss), 3-tier escalation ladder, and Kotlin foreground service.
-5. **Guardian SOS, triggers, chat & medical card.** One-tap SOS, notification action, Quick Settings tile, widget, shake, opt-in volume pattern (`apk` flavor), dual-pipe 30-second audio, siren/stealth mode, on-device SMS (`apk` flavor), per-user calculator duress PIN, staged chat (`CHT-1..4`) with duress codeword, and AES-256-GCM encrypted emergency medical card (`medical_cards`).
-6. **Administration & moderator operations.** Role split (`'user' | 'moderator' | 'admin'`), abuse-flag queue, SOS dispatch timeline (assign responder, notes, callback log, false alarm), non-certified evidence packet (JSON/PDF), response-time analytics & CSV export, advisories (manual + USGS earthquakes), safe stops management, and diagnostics.
+3. **Safety score, weather & routing.** 0–100 score with per-category decay, Open-Meteo rain multiplier and Home `WeatherGreetingCard` fallback, USGS earthquake advisories, NDMA Sachet RSS poller (`POST /api/internal/sachet-check`), BIS seismic-zone weighting, PostGIS DBSCAN clustering, key-free Esri `World_Street_Map` basemap (dark CSS inversion for Dark Canvas, full color for Street Map) across web & mobile, proxied Photon/MapTiler search v2 with curated Dehradun places, per-mode routing adapter (`Stadia/Valhalla → ORS → FOSSGIS OSRM`), safest-route ranking, voice/haptic turn-by-turn guidance, and OSM safe places + verified safe stops.
+4. **Safe Walk & escalation.** Simplified `SafeWalkScreen` (SOS / Hold to Complete / Cancel), corridor monitoring (default `CORRIDOR_THRESHOLD_METERS=150`, range 20–1000 m), guardian handshake (`pending → accepted → revoked`), Walk with Me, Check-In Timer, Scheduled Walk reminders, Battery Dead-Man's Switch, full server watchdog (deviation, lost contact, overdue, check-in miss), 3-tier escalation ladder, and Kotlin foreground service.
+5. **Guardian SOS, triggers, chat & medical card.** One-tap SOS, notification action, Quick Settings tile, widget, shake, opt-in volume pattern (`VolumePanicAccessibilityService` in `apk` flavor; `SEND_SMS` / `SmsSentReceiver` intentionally removed), dual-pipe 30-second audio, siren/stealth mode, per-user calculator duress PIN & chat duress codeword with encrypted server backup (`011_encrypted_safety_codes.sql`, `AES-256-GCM` via `MEDICAL_CARD_ENC_KEY`, `GET/PUT /api/users/me/safety-codes`, Keychain sync + eye reveal toggle in Settings), staged chat (`CHT-1..4`, 5th bottom tab), and AES-256-GCM encrypted emergency medical card (`medical_cards`).
+6. **Administration & moderator operations.** Role split (`'user' | 'moderator' | 'admin'`), moderator PII masking, `GET /api/abuse-flags/mine`, admin-only `POST /api/users` (`staff-welcome` with redacted vars) + `role-updated` email, abuse-flag queue, SOS dispatch timeline (assign responder, notes, callback log, false alarm; live evidence audio auto-play disabled + `AudioPlayer` fixes), non-certified evidence packet (JSON/PDF), response-time analytics & CSV export, advisories (manual + USGS earthquakes + NDMA Sachet), safe stops management, and diagnostics.
 
 ## Technology Stack
 
 | Layer | Technology |
 |---|---|
-| Mobile | React Native 0.87.1 (Hermes, New Architecture), React 19, TypeScript, Zustand, `react-native-keychain`, native Kotlin foreground service, `i18next` (EN/HI) |
-| Map & routing | OpenFreeMap / MapLibre GL in Leaflet WebView (Esri satellite online-only); backend-proxied Photon + MapTiler fallback search; Stadia/ORS/FOSSGIS OSRM routing adapter |
+| Mobile | React Native 0.87.1 (Hermes, New Architecture), React 19, TypeScript, Zustand, `react-native-keychain`, native Kotlin foreground service, custom `LanguageContext.tsx` + `translations.ts` (EN/HI) |
+| Map & routing | Key-free Esri `World_Street_Map` in Leaflet WebView (dark CSS inversion for Dark Canvas, full color for Street Map) across web & mobile; backend-proxied Photon + MapTiler fallback search; Stadia/ORS/FOSSGIS OSRM routing adapter |
 | Backend | Node.js 22+, Express 5, TypeScript, Zod, Socket.IO 4.8, `pg`, custom `scripts/migrate.ts` runner |
-| Database | PostgreSQL 15+ with PostGIS (Neon), 32 tables after `009_place_audits_exif_and_damaged_bridge.sql`, GiST spatial indexes |
+| Database | PostgreSQL 15+ with PostGIS (Neon), 32 app/migration tables (35 total in Neon incl. 3 PostGIS built-ins) across 11 SQL migrations (`001`–`011`, through `011_encrypted_safety_codes.sql`), GiST spatial indexes |
 | Admin console | React 19, Vite 6, Tailwind CSS 3.4, Recharts |
-| Services | Firebase Cloud Messaging, Cloudinary, Google Sign-In, Brevo (SMTP + HTTPS API), Open-Meteo, USGS |
-| Quality | Jest, Vitest, React Test Renderer, GitHub Actions (CI + gitleaks + non-blocking npm audit), Dependabot |
+| Services | Firebase Cloud Messaging, Cloudinary, Google Sign-In, Brevo (SMTP + HTTPS API), Open-Meteo, USGS, NDMA Sachet RSS |
+| Quality | Jest, Vitest, React Test Renderer, GitHub Actions (CI + gitleaks + non-blocking npm audit) |
 
 Details and versions: [`docs/v1/tech-stack.md`](docs/v1/tech-stack.md).
 
@@ -163,7 +163,7 @@ cd apps/mobile && npm run android
 ### Tests
 
 ```bash
-npm test                # 30+ suites, 251+ tests (prior to final completion sprint) across backend, admin, mobile
+npm test                # 35 suites, 300 tests (backend 21/220, frontend 3/15, mobile 11/65)
 ```
 
 ### Build an Android package
@@ -171,15 +171,15 @@ npm test                # 30+ suites, 251+ tests (prior to final completion spri
 ```bash
 cd apps/mobile/android
 ./gradlew assembleApkDebug        # standalone APK flavor debug build
-./gradlew assembleApkRelease      # signed full APK flavor (includes SMS & volume trigger)
-./gradlew bundlePlayRelease       # signed Google Play AAB (no SMS or AccessibilityService)
+./gradlew assembleApkRelease      # signed full APK flavor (VolumePanicAccessibilityService only; no SEND_SMS)
+./gradlew bundlePlayRelease       # signed Google Play AAB (no AccessibilityService or SEND_SMS)
 ```
 
 On Windows use `gradlew.bat` or `.\gradlew`. Flavor outputs are written under `apps/mobile/android/app/build/outputs/apk/apk/release/` and `apps/mobile/android/app/build/outputs/bundle/playRelease/`. Full instructions, environment variables and troubleshooting are in [`docs/setup.md`](docs/setup.md).
 
 ## Scope
 
-- **Version 2.0.0 complete:** Phases 0–8 implemented (~132+ REST routes, 32 tables after `009_place_audits_exif_and_damaged_bridge.sql`, 30+ test suites / 251+ tests prior to the final completion sprint).
+- **Version 2.0.0 complete:** Phases 0–8 implemented (131 OpenAPI paths / 146 operations, 32 app/migration tables / 35 total in Neon incl. 3 PostGIS built-ins across 11 SQL migrations `001`–`011`, 35 test suites / 300 tests: backend 21/220, frontend 3/15, mobile 11/65).
 - **Deferred / external items:** `TRK-6` web tracking link, `ADM-5` municipal CAD connector, `MAP-2` hosted PMTiles packs, `AGE-2` dormant `parent_links` (awaiting legal review), and `PUB-1..5` (privacy policy, grievance officer, paid always-on hosting, backups, legal review).
 - **Version 3 (research):** AI safe-route recommendation, offline Bluetooth or Wi-Fi Direct messaging, AI hazard classification from photos, and voice-activated SOS.
 

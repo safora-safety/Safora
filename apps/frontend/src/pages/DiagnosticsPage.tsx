@@ -130,15 +130,26 @@ export const DiagnosticsPage: React.FC = () => {
   const [isRunningBenchmark, setIsRunningBenchmark] = useState(false);
   const [benchmarkTab, setBenchmarkTab] = useState<'live' | 'capacity' | 'spatial' | 'system'>('live');
 
+  const formatSafeLocaleNumber = (val: unknown): string => {
+    const num = Number(val);
+    return Number.isFinite(num) ? num.toLocaleString() : '0';
+  };
+
   const runBenchmarkSuite = async () => {
+    if (isForbidden) return;
     setIsRunningBenchmark(true);
     try {
       const res = await apiClient.post<BenchmarkResult>('/diagnostics/benchmark');
       setBenchmarkResult(res.data);
       showToast(
-        `Live Benchmark: ${res.data.gateway.throughput_rps.toLocaleString()} RPS (p95: ${res.data.gateway.latency_p95_ms}ms)`,
+        `Live Benchmark: ${formatSafeLocaleNumber(res.data.gateway.throughput_rps)} RPS (p95: ${res.data.gateway.latency_p95_ms}ms)`,
       );
     } catch (err: any) {
+      if (err?.response?.status === 403) {
+        setIsForbidden(true);
+        showToast('Administrator privileges required for diagnostics benchmark.');
+        return;
+      }
       showToast('Benchmark run failed or timed out');
     } finally {
       setIsRunningBenchmark(false);
@@ -225,6 +236,7 @@ export const DiagnosticsPage: React.FC = () => {
 
   // Test individual service
   const handleTestService = async (serviceName: string) => {
+    if (isForbidden) return;
     setTestingService(serviceName);
     const start = performance.now();
     try {
@@ -243,7 +255,12 @@ export const DiagnosticsPage: React.FC = () => {
         showToast(`${serviceName.toUpperCase()} probed successfully in ${elapsed}ms`);
       }
       setLastCheck(new Date().toLocaleTimeString());
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.response?.status === 403) {
+        setIsForbidden(true);
+        showToast('Administrator privileges required for diagnostics telemetry.');
+        return;
+      }
       console.error(`Failed to test service ${serviceName}:`, err);
       showToast(`Error testing ${serviceName}`);
     } finally {
@@ -332,7 +349,7 @@ export const DiagnosticsPage: React.FC = () => {
           )}
           <button
             onClick={runDiagnostics}
-            disabled={isLoading}
+            disabled={isLoading || isForbidden}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -540,7 +557,7 @@ export const DiagnosticsPage: React.FC = () => {
                 <span className="text-gray-400">Spatial SRID:</span>
                 <span className="text-indigo-400">4326 (WGS 84)</span>
               </div>
-              {serviceLatencies.database && (
+              {serviceLatencies.database != null && (
                 <div className="flex justify-between text-emerald-400">
                   <span className="text-gray-400">Latency:</span>
                   <span>{serviceLatencies.database} ms</span>
@@ -556,7 +573,7 @@ export const DiagnosticsPage: React.FC = () => {
 
           <button
             onClick={() => handleTestService('database')}
-            disabled={testingService === 'database'}
+            disabled={testingService === 'database' || isForbidden}
             className="w-full py-2 px-3 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'database' ? 'animate-spin' : ''}`} />
@@ -602,7 +619,7 @@ export const DiagnosticsPage: React.FC = () => {
                 <span className="text-gray-400">Resource Types:</span>
                 <span className="text-white">image / video / raw</span>
               </div>
-              {serviceLatencies.cloudinary && (
+              {serviceLatencies.cloudinary != null && (
                 <div className="flex justify-between text-indigo-400">
                   <span className="text-gray-400">Latency:</span>
                   <span>{serviceLatencies.cloudinary} ms</span>
@@ -618,7 +635,7 @@ export const DiagnosticsPage: React.FC = () => {
 
           <button
             onClick={() => handleTestService('cloudinary')}
-            disabled={testingService === 'cloudinary'}
+            disabled={testingService === 'cloudinary' || isForbidden}
             className="w-full py-2 px-3 rounded-xl bg-indigo-600/15 hover:bg-indigo-600/25 border border-indigo-500/30 text-indigo-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'cloudinary' ? 'animate-spin' : ''}`} />
@@ -664,7 +681,7 @@ export const DiagnosticsPage: React.FC = () => {
                 <span className="text-gray-400">FCM Gateway:</span>
                 <span className="text-indigo-400">HTTP v1 Protocol</span>
               </div>
-              {serviceLatencies.firebase && (
+              {serviceLatencies.firebase != null && (
                 <div className="flex justify-between text-amber-400">
                   <span className="text-gray-400">Latency:</span>
                   <span>{serviceLatencies.firebase} ms</span>
@@ -680,7 +697,7 @@ export const DiagnosticsPage: React.FC = () => {
 
           <button
             onClick={() => handleTestService('firebase')}
-            disabled={testingService === 'firebase'}
+            disabled={testingService === 'firebase' || isForbidden}
             className="w-full py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'firebase' ? 'animate-spin' : ''}`} />
@@ -724,7 +741,7 @@ export const DiagnosticsPage: React.FC = () => {
                 <span className="text-gray-400">Tile Rendering:</span>
                 <span className="text-white">Vector WebGL / Leaflet</span>
               </div>
-              {serviceLatencies.mapTiler && (
+              {serviceLatencies.mapTiler != null && (
                 <div className="flex justify-between text-purple-400">
                   <span className="text-gray-400">Latency:</span>
                   <span>{serviceLatencies.mapTiler} ms</span>
@@ -740,7 +757,7 @@ export const DiagnosticsPage: React.FC = () => {
 
           <button
             onClick={() => handleTestService('mapTiler')}
-            disabled={testingService === 'mapTiler'}
+            disabled={testingService === 'mapTiler' || isForbidden}
             className="w-full py-2 px-3 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'mapTiler' ? 'animate-spin' : ''}`} />
@@ -784,7 +801,7 @@ export const DiagnosticsPage: React.FC = () => {
                 <span className="text-gray-400">Cache Layer:</span>
                 <span className="text-white">In-Memory 30-min TTL</span>
               </div>
-              {serviceLatencies.nominatim && (
+              {serviceLatencies.nominatim != null && (
                 <div className="flex justify-between text-cyan-400">
                   <span className="text-gray-400">Latency:</span>
                   <span>{serviceLatencies.nominatim} ms</span>
@@ -800,7 +817,7 @@ export const DiagnosticsPage: React.FC = () => {
 
           <button
             onClick={() => handleTestService('nominatim')}
-            disabled={testingService === 'nominatim'}
+            disabled={testingService === 'nominatim' || isForbidden}
             className="w-full py-2 px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'nominatim' ? 'animate-spin' : ''}`} />
@@ -860,7 +877,7 @@ export const DiagnosticsPage: React.FC = () => {
                   {isSocketConnected ? 'Connected' : 'Disconnected'}
                 </span>
               </div>
-              {serviceLatencies.express && (
+              {serviceLatencies.express != null && (
                 <div className="flex justify-between text-blue-400">
                   <span className="text-gray-400">Ping:</span>
                   <span>{serviceLatencies.express} ms</span>
@@ -876,7 +893,7 @@ export const DiagnosticsPage: React.FC = () => {
 
           <button
             onClick={() => handleTestService('express')}
-            disabled={testingService === 'express'}
+            disabled={testingService === 'express' || isForbidden}
             className="w-full py-2 px-3 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-400 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${testingService === 'express' ? 'animate-spin' : ''}`} />
@@ -905,7 +922,7 @@ export const DiagnosticsPage: React.FC = () => {
 
           <button
             onClick={runBenchmarkSuite}
-            disabled={isRunningBenchmark}
+            disabled={isRunningBenchmark || isForbidden}
             className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 self-start md:self-auto"
           >
             {isRunningBenchmark ? (
@@ -947,7 +964,8 @@ export const DiagnosticsPage: React.FC = () => {
             </div>
             <button
               onClick={runBenchmarkSuite}
-              className="mt-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/30 transition-all flex items-center gap-2"
+              disabled={isForbidden}
+              className="mt-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg shadow-indigo-600/30 transition-all flex items-center gap-2 disabled:opacity-50"
             >
               <Zap className="w-4 h-4 text-amber-300" />
               <span>Run Live Benchmark Now</span>
@@ -972,7 +990,7 @@ export const DiagnosticsPage: React.FC = () => {
                         </span>
                       </div>
                       <div className="text-xl font-extrabold text-white font-mono mt-1">
-                        {benchmarkResult.gateway.throughput_rps.toLocaleString()} <span className="text-xs font-sans text-gray-400 font-normal">req/s</span>
+                        {formatSafeLocaleNumber(benchmarkResult.gateway.throughput_rps)} <span className="text-xs font-sans text-gray-400 font-normal">req/s</span>
                       </div>
                       <span className="text-[10px] text-gray-500 mt-1 block">
                         Target SLA: &gt; 100 RPS &bull; {benchmarkResult.gateway.error_count} errors
@@ -1158,7 +1176,7 @@ export const DiagnosticsPage: React.FC = () => {
                             <tr>
                               <td className="py-3 px-4 font-sans font-bold text-white">Sustained Gateway Throughput</td>
                               <td className="py-3 px-4 text-emerald-400 font-bold">
-                                {benchmarkResult.gateway.throughput_rps.toLocaleString()} req / sec
+                                {formatSafeLocaleNumber(benchmarkResult.gateway.throughput_rps)} req / sec
                               </td>
                               <td className="py-3 px-4 text-gray-400 font-sans">
                                 Direct loopback rate across {benchmarkResult.gateway.requests_tested} requests

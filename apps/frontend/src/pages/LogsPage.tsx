@@ -63,7 +63,10 @@ export const LogsPage: React.FC = () => {
   }, []);
 
   const fetchLogs = useCallback(async (quiet = false) => {
-    if (isForbidden) return;
+    if (isForbidden) {
+      if (!quiet) setIsLoading(false);
+      return;
+    }
     if (!quiet) setIsLoading(true);
     try {
       const res = await apiClient.get<{ logs: SystemLogEntry[] }>('/diagnostics/logs');
@@ -89,6 +92,7 @@ export const LogsPage: React.FC = () => {
   useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
+      if (document.hidden) return;
       fetchLogs(true);
     }, 5000);
     return () => clearInterval(interval);
@@ -146,6 +150,7 @@ export const LogsPage: React.FC = () => {
   const crashCount = logs.filter((l) => l.level === 'CRASH').length;
   const errorCount = logs.filter((l) => l.level === 'ERROR').length;
   const warnCount = logs.filter((l) => l.level === 'WARN').length;
+  const infoCount = logs.filter((l) => l.level === 'INFO').length;
 
   return (
     <div className="p-3 sm:p-6 space-y-4 sm:space-y-6 relative max-w-full">
@@ -263,7 +268,7 @@ export const LogsPage: React.FC = () => {
             { id: 'CRASH', label: `Crashes (${crashCount})`, color: 'text-rose-400' },
             { id: 'ERROR', label: `Errors (${errorCount})`, color: 'text-rose-300' },
             { id: 'WARN', label: `Warnings (${warnCount})`, color: 'text-amber-400' },
-            { id: 'INFO', label: `Info (${logs.length - crashCount - errorCount - warnCount})`, color: 'text-sky-400' },
+            { id: 'INFO', label: `Info (${infoCount})`, color: 'text-sky-400' },
           ].map((tab) => (
             <button
               key={tab.id}

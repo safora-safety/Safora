@@ -1,8 +1,8 @@
 # Safora Documentation – Version 2 (Product)
 
-> **Status: Implemented (V2 Phases 0–8, version `2.0.0`).** V2 builds on [`../v1/`](../v1/README.md), the frozen V1 baseline. All core V2 phases are implemented in the repository; the deferred/external items are `TRK-6` (web tracking link), `ADM-5` (municipal CAD connector), `MAP-2` (hosted PMTiles packs), `AGE-2` (dormant `parent_links` awaiting legal review), and `PUB-1..5` (legal docs, grievance officer, paid hosting, backups, legal review).
+> **Status: Implemented (V2 Phases 0–8, version `2.0.0`).** V2 builds on [`../v1/`](../v1/README.md), the frozen V1 baseline. All core V2 phases are implemented in the repository; deferred / intentionally left out items are `TRK-6` (web tracking link), `ADM-5` (112/CAD connector), `MAP-2` (hosted PMTiles packs), dormant `AGE-2` (`parent_links` awaiting legal review), and `PUB-1..5` (legal docs, grievance officer, paid hosting, backups, legal review).
 >
-> **Updated 22 September 2026 and October 2026:** the moderator role with an abuse-flag queue (SEC-10), an escalation ladder (TRK-11), a battery dead-man's switch (TRK-10), "walk with me" (TRK-12), scheduled walks (TRK-13), a chat duress code word (CHT-4), verified "safe stops" (MAP-7b), a reporter trust score (MAP-9c), duplicate detection (MAP-9d), a photo EXIF check (MAP-9e), vibration-pattern accessibility (LOC-5), a `parent-of` relationship (AGE-2), a forensic PDF dossier (ADM-4), a 112 ERSS and campus CAD connector (ADM-5), and weather and earthquake data (WX-1 to WX-3). **Dropped:** the `volunteer_responder` role and all institution-scoped features.
+> **Updated 22 September 2026 and October 2026:** the moderator role with an abuse-flag queue (SEC-10), an escalation ladder (TRK-11), a battery dead-man's switch (TRK-10), "walk with me" (TRK-12), scheduled walks (TRK-13), a chat duress code word (CHT-4), verified "safe stops" (MAP-7b), a reporter trust score (MAP-9c), duplicate detection (MAP-9d), a photo EXIF check (MAP-9e), vibration-pattern accessibility (LOC-5), a `parent-of` relationship (AGE-2, dormant), a forensic PDF dossier (ADM-4), weather and earthquake data (WX-1 to WX-3), encrypted safety codes (`011`), profile avatars and 7-day admin-reviewed account deletion (`010`). **Deferred / intentionally left out:** `ADM-5` (112 ERSS / CAD connector), `TRK-6`, `MAP-2`, dormant `AGE-2`, and `PUB-1..5`. **Dropped:** the `volunteer_responder` role and all institution-scoped features.
 
 ## What V2 Changes
 
@@ -42,11 +42,15 @@ flowchart LR
 
 ## Current Implementation Notes
 
-- **Migrations:** custom idempotent runner (`apps/backend/scripts/migrate.ts`, `001`–`009`, 32 tables).
-- **API contract:** live OpenAPI 3.0.3 spec in [`apps/backend/src/docs/openapi.yaml`](../../apps/backend/src/docs/openapi.yaml) (~132+ endpoints).
+- **Migrations:** custom idempotent runner (`apps/backend/scripts/migrate.ts`), 11 SQL files (`001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`); 32 unique app/migration tables (35 total in Neon including 3 PostGIS built-ins: `geography_columns`, `geometry_columns`, `spatial_ref_sys`).
+- **API contract:** live OpenAPI 3.0.3 spec in [`apps/backend/src/docs/openapi.yaml`](../../apps/backend/src/docs/openapi.yaml) (131 paths / 146 operations).
 - **Roles:** `'user' | 'moderator' | 'admin'`.
 - **Hazard categories:** 11 categories including `damaged_bridge`.
-- **Tests:** 30+ suites, 251+ tests passing (prior to the final completion sprint).
+- **Map basemaps:** active client default/street basemap is key-free Esri `World_Street_Map` (`.dark-canvas-tiles` CSS inversion in dark mode, full color in light/street mode); no CARTO URLs in `src`. (`geoController.ts` still retains OpenFreeMap defaults and `OpenMapView.tsx` retains unused MapLibre fallback code.)
+- **Mobile navigation & weather:** 5th bottom tab `Chat` (`ChatScreen.tsx`); `SafeWalkScreen.tsx` has only SOS, Hold to Complete, Cancel. Home shows animated `WeatherGreetingCard` (no location/score inside card, no weather/advisory banner on `MapScreen`), with direct Open-Meteo fallback in `environmentService.ts`.
+- **Admin live audio:** auto-play disabled in `SocketContext.tsx` (chunks buffered for on-demand playback); `AudioPlayer.tsx` resumes suspended `AudioContext`, falls back to `audio.seekable`, resets `isPlaying` on error, keyed by URL/id.
+- **Automated tests:** 35 suites, 300 tests (backend 21/220, frontend 3/15, mobile 11/65).
+- **Deferred / intentionally left out:** `TRK-6`, `ADM-5`, `MAP-2`, dormant `AGE-2`, `PUB-1..5`.
 
 ## Status Labels
 

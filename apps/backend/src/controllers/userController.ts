@@ -1065,6 +1065,23 @@ export async function safeExit(
       [userId],
     );
 
+    const checkinsRes = await client.query(
+      `UPDATE checkins
+       SET status = 'cancelled', resolved_at = CURRENT_TIMESTAMP
+       WHERE user_id = $1 AND status = 'active'
+       RETURNING id;`,
+      [userId],
+    );
+
+    if (completedJourneyIds.length > 0) {
+      await client.query(
+        `UPDATE threads
+         SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours')
+         WHERE kind = 'journey' AND ref_id = ANY($1::int[]);`,
+        [completedJourneyIds],
+      );
+    }
+
     await client.query("COMMIT");
 
     for (const journeyId of completedJourneyIds) {
@@ -1078,6 +1095,7 @@ export async function safeExit(
       completedJourneys: completedJourneyIds.length,
       revokedContacts: contactsRes.rowCount ?? contactsRes.rows.length,
       invalidatedInvites: invitesRes.rowCount ?? invitesRes.rows.length,
+      cancelledCheckins: checkinsRes.rowCount ?? checkinsRes.rows.length,
     });
   } catch (err: unknown) {
     await client.query("ROLLBACK").catch(() => {});

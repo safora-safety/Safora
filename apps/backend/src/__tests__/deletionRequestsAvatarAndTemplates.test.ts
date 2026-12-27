@@ -190,6 +190,13 @@ describe("Deletion requests, profile avatar & upgraded email templates", () => {
       });
       expect(res.avatarDeleted).toBe(true);
       expect(avatarSpy).toHaveBeenCalledWith("safora/avatars/u42-abc");
+      const notifAudioQuery = querySpy.mock.calls.find((c: any[]) =>
+        String(c[0]).includes("FROM notifications"),
+      );
+      expect(String(notifAudioQuery?.[0] || "")).toContain(
+        "WHERE sender_id = $1 AND audio_url IS NOT NULL",
+      );
+      expect(String(notifAudioQuery?.[0] || "")).not.toContain("user_id = $1");
       expect(mailSpy).toHaveBeenCalledWith(
         "account-deleted",
         "riya@example.com",
