@@ -68,28 +68,34 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
         trimmedCode,
         newPassword,
       );
-      if (useAuthStore.getState().isAuthenticated) {
+      const wasLoggedIn = useAuthStore.getState().isAuthenticated;
+      if (wasLoggedIn) {
         await useAuthStore.getState().logout();
       }
       Alert.alert(
         'Password Reset',
         res.message ||
           'Your password was updated and all active sessions were signed out. Please sign in with your new password.',
-        [
-          {
-            text: 'Sign In',
-            onPress: () =>
-              navigation.reset({
-                index: 0,
-                routes: [
-                  {
-                    name: 'Auth',
-                    params: { initialTab: 'login', prefillEmail: trimmedEmail },
-                  },
-                ],
-              }),
-          },
-        ],
+        wasLoggedIn
+          ? [{ text: 'OK' }]
+          : [
+              {
+                text: 'Sign In',
+                onPress: () =>
+                  navigation.reset({
+                    index: 0,
+                    routes: [
+                      {
+                        name: 'Auth',
+                        params: {
+                          initialTab: 'login',
+                          prefillEmail: trimmedEmail,
+                        },
+                      },
+                    ],
+                  }),
+              },
+            ],
       );
     } catch (err: any) {
       setError(err?.message || 'Could not reset password. Please check the code.');

@@ -16,6 +16,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 /**
  * Minimal full-screen/lock-screen floating card shown when a background volume-button SOS
@@ -54,6 +56,16 @@ class SosAudioPromptActivity : Activity() {
             setBackgroundColor(Color.parseColor("#B3050814"))
             setPadding(dp(24), dp(24), dp(24), dp(24))
             setOnClickListener { finish() }
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                dp(24) + bars.left,
+                dp(24) + bars.top,
+                dp(24) + bars.right,
+                dp(24) + bars.bottom,
+            )
+            insets
         }
 
         val scrollView = ScrollView(this).apply {

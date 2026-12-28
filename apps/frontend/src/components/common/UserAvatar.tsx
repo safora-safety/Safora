@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { toSafeHttpUrl } from '../../utils/safeUrl';
 
 interface UserAvatarProps {
   name?: string | null;
@@ -34,14 +35,15 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     setImgError(false);
   }, [avatarUrl]);
 
-  const cleanUrl = avatarUrl?.trim() || null;
-  const showImage = Boolean(cleanUrl) && !imgError;
+  const safeUrl = toSafeHttpUrl(avatarUrl);
+  const showImage = Boolean(safeUrl) && !imgError;
 
   if (showImage) {
     return (
       <img
-        src={cleanUrl!}
+        src={safeUrl!}
         alt={name ? `${name} avatar` : 'User avatar'}
+        referrerPolicy="no-referrer"
         onError={() => setImgError(true)}
         className={`${sizeMap[size]} object-cover border border-white/15 bg-obsidian-900 shrink-0 ${className}`}
       />

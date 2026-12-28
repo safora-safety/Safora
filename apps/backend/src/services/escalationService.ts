@@ -302,6 +302,7 @@ export class EscalationService {
    */
   static async advanceLadders(): Promise<{ advanced: number }> {
     let advanced = 0;
+    const queryStartedAt = Date.now();
     const dueRes = await db.query(
       `SELECT es.sos_id,
               es.current_tier,
@@ -328,6 +329,20 @@ export class EscalationService {
        ORDER BY es.tier_notified_at ASC
        LIMIT 50;`,
     );
+
+    // Prune stale due ladder IDs that are no longer eligible in DB so Neon can idle-sleep
+    if (dueRes.rows.length < 50) {
+      const returnedIds = new Set(dueRes.rows.map((r: any) => Number(r.sos_id)));
+      for (const [sosId, notifiedMs] of this.activeLadders.entries()) {
+        if (
+          queryStartedAt - notifiedMs >= TIER_ESCALATION_WAIT_MS + 60_000 &&
+          !returnedIds.has(sosId) &&
+          this.activeLadders.get(sosId) === notifiedMs
+        ) {
+          this.activeLadders.delete(sosId);
+        }
+      }
+    }
 
     for (const row of dueRes.rows) {
       try {

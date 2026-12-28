@@ -300,6 +300,30 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   isFocusedRef.current = isFocused;
   const routeSeqRef = useRef<number>(0);
   const searchSeqRef = useRef<number>(0);
+  const batteryCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const journeyActionInFlightRef = useRef<boolean>(false);
+  const hadDeviationRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (isDeviated) {
+      hadDeviationRef.current = true;
+    }
+  }, [isDeviated]);
+
+  useEffect(() => {
+    if (!isActive) {
+      hadDeviationRef.current = false;
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    return () => {
+      if (batteryCheckTimerRef.current) {
+        clearTimeout(batteryCheckTimerRef.current);
+        batteryCheckTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     BatteryOptimizationService.isIgnoringBatteryOptimizations().then(
@@ -316,7 +340,11 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     const success =
       await BatteryOptimizationService.requestIgnoreBatteryOptimizations();
     if (success) {
-      setTimeout(async () => {
+      if (batteryCheckTimerRef.current) {
+        clearTimeout(batteryCheckTimerRef.current);
+      }
+      batteryCheckTimerRef.current = setTimeout(async () => {
+        batteryCheckTimerRef.current = null;
         const unrestricted =
           await BatteryOptimizationService.isIgnoringBatteryOptimizations();
         setIsBatteryUnrestricted(unrestricted);
@@ -343,9 +371,13 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     hydrateSession();
   }, []);
 
-  // Restore destination, polyline, and HUD metrics when an active walk is hydrated after restart
+  // Restore destination, polyline, mode, and HUD metrics when an active walk is hydrated after restart
   useEffect(() => {
     if (!isActive) return;
+    const storedMode = useJourneyStore.getState().mode;
+    if (storedMode && storedMode !== selectedMode) {
+      setSelectedMode(storedMode);
+    }
     if (storedDestination && !destPos) {
       setDestPos(storedDestination);
     }
@@ -1168,52 +1200,59 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   };
 
   const handleCompleteWalk = async () => {
-    stopSpeaking().catch(() => {});
-    if (!useJourneyStore.getState().guardianAlertDispatched) {
-      AudioRecorderService.stopSilent().catch(() => {});
-      SirenService.stopSiren().catch(() => {});
-    }
-    setVoiceNavTip(null);
-    let serverSyncFailed = false;
-    if (journeyId) {
-      leaveJourneyRoom(journeyId);
+    if (journeyActionInFlightRef.current) return;
+    journeyActionInFlightRef.current = true;
+    try {
+      stopSpeaking().catch(() => {});
+      if (!useJourneyStore.getState().guardianAlertDispatched) {
+        AudioRecorderService.stopSilent().catch(() => {});
+        SirenService.stopSiren().catch(() => {});
+      }
+      setVoiceNavTip(null);
+      let serverSyncFailed = false;
+      if (journeyId) {
+        leaveJourneyRoom(journeyId);
+        try {
+          await JourneyService.completeJourney(journeyId);
+        } catch (err) {
+          serverSyncFailed = true;
+          console.warn(
+            '[SafeWalkScreen] Failed to complete journey on server:',
+            err,
+          );
+        }
+      }
+      if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
+        NativeModules.SafeWalkService.stop().catch(() => {});
+      }
+      deviationSnoozedUntilRef.current = 0;
+      stopSession();
+      triggerHapticPattern('arrival');
+      let showArrivalPref = true;
       try {
-        await JourneyService.completeJourney(journeyId);
-      } catch (err) {
-        serverSyncFailed = true;
-        console.warn(
-          '[SafeWalkScreen] Failed to complete journey on server:',
-          err,
+        const pref = await AsyncStorage.getItem(
+          '@safora_pref_reached_notification',
+        );
+        if (pref === 'false') {
+          showArrivalPref = false;
+        }
+      } catch {}
+      if (showArrivalPref) {
+        setShowArrivalModal(true);
+      }
+      if (serverSyncFailed) {
+        Alert.alert(
+          'Sync Notice',
+          `Your ${getJourneyLabel(selectedMode).toLowerCase()} ended locally, but the server could not be reached to close the session. Please notify your guardians if needed.`,
         );
       }
-    }
-    if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
-      NativeModules.SafeWalkService.stop().catch(() => {});
-    }
-    deviationSnoozedUntilRef.current = 0;
-    stopSession();
-    triggerHapticPattern('arrival');
-    let showArrivalPref = true;
-    try {
-      const pref = await AsyncStorage.getItem(
-        '@safora_pref_reached_notification',
-      );
-      if (pref === 'false') {
-        showArrivalPref = false;
-      }
-    } catch {}
-    if (showArrivalPref) {
-      setShowArrivalModal(true);
-    }
-    if (serverSyncFailed) {
-      Alert.alert(
-        'Sync Notice',
-        `Your ${getJourneyLabel(selectedMode).toLowerCase()} ended locally, but the server could not be reached to close the session. Please notify your guardians if needed.`,
-      );
+    } finally {
+      journeyActionInFlightRef.current = false;
     }
   };
 
   const handleCancelWalk = () => {
+    if (journeyActionInFlightRef.current) return;
     const journeyLabel = getJourneyLabel(
       useJourneyStore.getState().mode || selectedMode,
     );
@@ -1226,37 +1265,43 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           text: 'Yes, Stop Trip',
           style: 'destructive',
           onPress: async () => {
-            stopSpeaking().catch(() => {});
-            if (!useJourneyStore.getState().guardianAlertDispatched) {
-              AudioRecorderService.stopSilent().catch(() => {});
-              SirenService.stopSiren().catch(() => {});
-            }
-            setVoiceNavTip(null);
-            const jId = journeyId;
-            let serverSyncFailed = false;
-            if (jId) {
-              leaveJourneyRoom(jId);
-              try {
-                await JourneyService.cancelJourney(jId);
-              } catch (err) {
-                serverSyncFailed = true;
-                console.warn(
-                  '[SafeWalkScreen] Failed to cancel journey on server:',
-                  err,
+            if (journeyActionInFlightRef.current) return;
+            journeyActionInFlightRef.current = true;
+            try {
+              stopSpeaking().catch(() => {});
+              if (!useJourneyStore.getState().guardianAlertDispatched) {
+                AudioRecorderService.stopSilent().catch(() => {});
+                SirenService.stopSiren().catch(() => {});
+              }
+              setVoiceNavTip(null);
+              const jId = journeyId;
+              let serverSyncFailed = false;
+              if (jId) {
+                leaveJourneyRoom(jId);
+                try {
+                  await JourneyService.cancelJourney(jId);
+                } catch (err) {
+                  serverSyncFailed = true;
+                  console.warn(
+                    '[SafeWalkScreen] Failed to cancel journey on server:',
+                    err,
+                  );
+                }
+              }
+              if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
+                NativeModules.SafeWalkService.stop().catch(() => {});
+              }
+              deviationSnoozedUntilRef.current = 0;
+              stopSession();
+              setShowPreWalkModal(false);
+              if (serverSyncFailed) {
+                Alert.alert(
+                  'Sync Notice',
+                  `Your ${journeyLabel.toLowerCase()} stopped locally, but the server could not be reached to cancel the session. Please notify your guardians if needed.`,
                 );
               }
-            }
-            if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
-              NativeModules.SafeWalkService.stop().catch(() => {});
-            }
-            deviationSnoozedUntilRef.current = 0;
-            stopSession();
-            setShowPreWalkModal(false);
-            if (serverSyncFailed) {
-              Alert.alert(
-                'Sync Notice',
-                `Your ${journeyLabel.toLowerCase()} stopped locally, but the server could not be reached to cancel the session. Please notify your guardians if needed.`,
-              );
+            } finally {
+              journeyActionInFlightRef.current = false;
             }
           },
         },
@@ -1485,13 +1530,21 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
+  const activeMarkerMode = useJourneyStore.getState().mode || selectedMode;
   const mapMarkers: MapMarkerItem[] = [
     {
       id: 'walker',
       latitude: userPos.latitude,
       longitude: userPos.longitude,
       title: 'Your Location',
-      icon: 'walking',
+      icon:
+        activeMarkerMode === 'car'
+          ? 'car'
+          : activeMarkerMode === 'bicycle'
+            ? 'bicycle'
+            : activeMarkerMode === 'bike' || activeMarkerMode === 'scooter'
+              ? 'bike'
+              : 'walking',
       color: colors.primary,
     },
     ...(destPos
@@ -1636,7 +1689,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           showCorridorHalo={isActive}
           corridorHaloColor={isDeviated ? '#EF4444' : '#10B981'}
           tilt3D={false}
-          layerSwitcherTop={isActive ? topInset + 128 : 74}
+          layerSwitcherTop={isActive ? topInset + 148 : 74}
           onMapPress={handleMapPress}
           style={styles.map}
         />
@@ -2095,7 +2148,9 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 <Text
                   style={[styles.preWalkTitle, { color: colors.textPrimary }]}
                 >
-                  Confirm {getJourneyLabel(selectedMode)} Escort
+                  {walkWithMeMode
+                    ? 'Confirm Walk With Me'
+                    : `Confirm ${getJourneyLabel(selectedMode)} Escort`}
                 </Text>
               </View>
               <Text
@@ -2104,9 +2159,9 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                   { color: colors.textSecondary },
                 ]}
               >
-                Virtual companion will monitor your route to{' '}
-                {destPos?.name || 'your destination'} (
-                {Math.ceil(routeDurationSeconds / 60) || 10} mins).
+                {walkWithMeMode
+                  ? `Live guardian location sharing active for ${walkWithMeMinutes} mins (no destination required).`
+                  : `Virtual companion will monitor your route to ${destPos?.name || 'your destination'} (${Math.ceil(routeDurationSeconds / 60) || 10} mins).`}
               </Text>
             </View>
 
@@ -2262,7 +2317,9 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                   >
                     <Feather name="navigation" size={14} color="#FFFFFF" />
                     <Text style={styles.preWalkStartBtnText}>
-                      Start {selectedMode === 'car' ? 'Drive' : selectedMode === 'walk' ? 'Walk' : 'Ride'}{' '}
+                      {walkWithMeMode
+                        ? 'Start Sharing'
+                        : `Start ${selectedMode === 'car' ? 'Drive' : selectedMode === 'walk' ? 'Walk' : 'Ride'}`}{' '}
                       {selectedGuardianIds.length > 0
                         ? `(${selectedGuardianIds.length} Alerted)`
                         : ''}
@@ -2282,6 +2339,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         distanceMeters={routeDistanceMeters}
         durationSeconds={routeDurationSeconds}
         mode={useJourneyStore.getState().mode || selectedMode}
+        hadDeviation={hadDeviationRef.current}
         onClose={() => setShowArrivalModal(false)}
       />
 
@@ -2500,6 +2558,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 16,
     left: 16,
+    right: 76,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -2510,7 +2569,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   routeBadgeIcon: { fontSize: 14 },
-  routeBadgeText: { fontSize: 12, fontWeight: '700' },
+  routeBadgeText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
   routeBadgeClearBtn: {
     paddingHorizontal: 8,
     paddingVertical: 3,

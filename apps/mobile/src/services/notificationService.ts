@@ -1,4 +1,5 @@
 import * as MessagingModule from '@react-native-firebase/messaging';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, PermissionsAndroid, Alert } from 'react-native';
 import { apiClient } from './apiClient';
 
@@ -177,6 +178,11 @@ class NotificationService {
         '[NotificationService] Foreground notification received:',
         remoteMessage,
       );
+      const dataType = String(remoteMessage?.data?.type || '').toLowerCase();
+      // Live SOS alerts are already presented by GuardianSosLiveModal; avoid duplicate Alert popup
+      if (dataType === 'sos' || dataType === 'sos_alert') {
+        return;
+      }
       const title =
         remoteMessage.notification?.title ||
         remoteMessage.data?.title ||
@@ -190,15 +196,49 @@ class NotificationService {
     };
 
     const handleTokenRefresh = async (newToken: string) => {
-      console.log('[NotificationService] FCM token refreshed');
+      const myGen = this.initGeneration;
       try {
+        const isGuest =
+          (await AsyncStorage.getItem('@safora_is_guest')) === 'true';
+        if (isGuest || myGen !== this.initGeneration) {
+          return;
+        }
+        console.log('[NotificationService] FCM token refreshed');
         await apiClient.post('/users/fcm-token', { token: newToken });
-        this.lastRegisteredToken = newToken;
+        if (myGen === this.initGeneration) {
+          this.lastRegisteredToken = newToken;
+        }
       } catch (err) {
-        console.warn(
-          '[NotificationService] Failed to update refreshed token:',
-          err,
-        );
+        if (myGen === this.initGeneration) {
+          console.warn(
+            '[NotificationService] Failed to update refreshed token:',
+            err,
+          );
+        }
+      }
+    };
+
+    const routeNotificationTap = (remoteMessage: any) => {
+      try {
+        const data = remoteMessage?.data || {};
+        const type = String(data.type || '').toLowerCase();
+        const navRef = require('../navigation/RootNavigator')?.navigationRef;
+        if (!navRef || !navRef.isReady()) {
+          return;
+        }
+        if (
+          (type === 'journey' || type === 'safe_walk' || type === 'walk_with_me') &&
+          data.journeyId
+        ) {
+          navRef.navigate('GuardianLive', {
+            journeyId: data.journeyId,
+            walkerName: data.walkerName ? String(data.walkerName) : undefined,
+          });
+          return;
+        }
+        navRef.navigate('Notifications');
+      } catch (err) {
+        console.warn('[NotificationService] Failed to route notification tap:', err);
       }
     };
 
@@ -207,6 +247,7 @@ class NotificationService {
         '[NotificationService] Notification opened app from background:',
         remoteMessage,
       );
+      routeNotificationTap(remoteMessage);
     };
 
     // Handle foreground notifications
@@ -252,6 +293,7 @@ class NotificationService {
               '[NotificationService] App opened from quit state by notification:',
               remoteMessage,
             );
+            setTimeout(() => routeNotificationTap(remoteMessage), 350);
           }
         })
         .catch(() => {});

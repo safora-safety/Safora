@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { useSearchParams } from 'react-router-dom';
 import { userService, UserStats } from '../services/userService';
 import { abuseFlagService, AbuseFlag } from '../services/abuseFlagService';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole } from '@safora/shared-types';
 import { StatCard } from '../components/common/StatCard';
+import { Modal } from '../components/common/Modal';
+import { formatSafeDate } from '../utils/coord';
 import { UserTable } from '../components/users/UserTable';
 import { UserDetailsModal } from '../components/users/UserDetailsModal';
 import { UserRoleModal } from '../components/users/UserRoleModal';
@@ -21,10 +23,11 @@ import {
   AlertCircle,
   UserPlus,
   Flag,
-  X,
 } from 'lucide-react';
 
 export const UsersPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const initialSearch = searchParams.get('search') || '';
   const { user: currentUser } = useAuth();
   const isAdmin = currentUser?.role === 'admin';
   const canFlagUsers = currentUser?.role === 'admin' || currentUser?.role === 'moderator';
@@ -32,8 +35,8 @@ export const UsersPage: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<UserStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch.trim());
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [actionLoadingId, setActionLoadingId] = useState<string | number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -55,15 +58,6 @@ export const UsersPage: React.FC = () => {
   const [myFlagsLoading, setMyFlagsLoading] = useState(false);
   const [myFlagsError, setMyFlagsError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-
-  useEffect(() => {
-    if (!showMyFlags) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowMyFlags(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showMyFlags]);
 
   // Create User state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -101,6 +95,14 @@ export const UsersPage: React.FC = () => {
   debouncedSearchRef.current = debouncedSearch;
 
   useEffect(() => {
+    const paramSearch = searchParams.get('search');
+    const nextSearch = paramSearch ?? '';
+    setSearchQuery(nextSearch);
+    setDebouncedSearch(nextSearch.trim());
+    setCurrentPage(1);
+  }, [searchParams]);
+
+  useEffect(() => {
     const handle = setTimeout(() => {
       const trimmed = searchQuery.trim();
       if (trimmed !== debouncedSearchRef.current) {
@@ -113,7 +115,10 @@ export const UsersPage: React.FC = () => {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!createForm.name || !createForm.email || !createForm.password) {
+    const trimmedName = createForm.name.trim();
+    const trimmedEmail = createForm.email.trim();
+    const trimmedPhone = createForm.phone.trim();
+    if (!trimmedName || !trimmedEmail || !createForm.password) {
       showToast('Name, Email, and Password are required', 'error');
       return;
     }
@@ -123,15 +128,22 @@ export const UsersPage: React.FC = () => {
     }
     setCreateLoading(true);
     try {
-      await userService.createUser(createForm);
-      showToast(`User ${createForm.name} registered successfully!`);
+      await userService.createUser({
+        ...createForm,
+        name: trimmedName,
+        email: trimmedEmail,
+        phone: trimmedPhone,
+      });
+      showToast(`User ${trimmedName} registered successfully!`);
       setShowCreateModal(false);
       setCreateForm({ name: '', email: '', phone: '', password: '', role: 'user' });
+      setCurrentPage(1);
       loadData();
     } catch (err: any) {
       if (err?.userCreated) {
         setShowCreateModal(false);
         setCreateForm({ name: '', email: '', phone: '', password: '', role: 'user' });
+        setCurrentPage(1);
         loadData();
         showToast(err.message);
       } else {
@@ -216,6 +228,10 @@ export const UsersPage: React.FC = () => {
   const handleToggleStatus = async (user: User) => {
     const isCurrentlyActive = user.isActive ?? true;
     const nextStatus = !isCurrentlyActive;
+    const actionLabel = nextStatus ? 'reactivate' : 'suspend';
+    if (!window.confirm(`Are you sure you want to ${actionLabel} "${user.name}"?`)) {
+      return;
+    }
     setActionLoadingId(user.id);
     try {
       await userService.updateUserStatus(user.id, nextStatus);
@@ -258,12 +274,6 @@ export const UsersPage: React.FC = () => {
         'success'
       );
       setFlagModalUser(null);
-    } catch (err: any) {
-      showToast(
-        err?.response?.data?.message || err?.message || 'Failed to submit abuse flag',
-        'error'
-      );
-      throw err;
     } finally {
       setFlagSubmitting(false);
     }
@@ -515,97 +525,81 @@ export const UsersPage: React.FC = () => {
         isSubmitting={flagSubmitting}
       />
 
-      {/* Moderator "My Submitted Flags" Drawer */}
-      {showMyFlags &&
-        createPortal(
-          <div
-            className="fixed inset-0 m-0 z-[10000] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-            onClick={() => setShowMyFlags(false)}
-            role="dialog"
-            aria-modal="true"
-            aria-label="My Submitted Flags"
-          >
-          <div
-            className="w-full max-w-2xl max-h-[82vh] flex flex-col rounded-2xl bg-obsidian-850 border border-white/10 shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-              <div className="flex items-center gap-2.5">
-                <Flag className="w-4 h-4 text-amber-400" />
-                <div>
-                  <h2 className="text-sm font-bold text-white">My Submitted Flags</h2>
-                  <p className="text-[11px] font-mono text-gray-400">
-                    Read-only status of accounts you escalated to administrators
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowMyFlags(false)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/5"
-                aria-label="Close my flags modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 space-y-3">
-              {myFlagsLoading ? (
-                <p className="text-xs font-mono text-gray-400 text-center py-8">
-                  Loading submitted flags...
-                </p>
-              ) : myFlagsError ? (
-                <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-200 text-xs font-mono">
-                  {myFlagsError}
-                </div>
-              ) : myFlags.length === 0 ? (
-                <p className="text-xs font-mono text-gray-400 text-center py-8">
-                  You have not submitted any abuse flags yet.
-                </p>
-              ) : (
-                myFlags.map((flag) => (
-                  <div
-                    key={flag.id}
-                    className="p-3.5 rounded-xl bg-obsidian-900 border border-white/10 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">
-                        {flag.flaggedUserName || `User #${flag.flaggedUserId}`}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${
-                          flag.status === 'actioned'
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                            : flag.status === 'dismissed'
-                            ? 'bg-gray-500/15 text-gray-300 border-gray-500/40'
-                            : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                        }`}
-                      >
-                        {flag.status}
-                      </span>
-                    </div>
-                    <p className="text-xs text-gray-300">{flag.reason}</p>
-                    <div className="flex items-center justify-between text-[10px] font-mono text-gray-500">
-                      <span>
-                        Submitted{' '}
-                        {flag.createdAt
-                          ? new Date(flag.createdAt).toLocaleString('en-IN')
-                          : '—'}
-                      </span>
-                      {flag.reviewedAt && (
-                        <span>
-                          Reviewed {new Date(flag.reviewedAt).toLocaleString('en-IN')}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+      {/* Moderator "My Submitted Flags" Modal */}
+      <Modal
+        isOpen={showMyFlags}
+        onClose={() => setShowMyFlags(false)}
+        title="My Submitted Flags"
+        maxWidth="2xl"
+      >
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+            <p className="text-[11px] font-mono text-gray-400">
+              Read-only status of accounts you escalated to administrators
+            </p>
+            <button
+              type="button"
+              onClick={loadMyFlags}
+              disabled={myFlagsLoading}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-xs font-mono text-gray-300 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${myFlagsLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
           </div>
-        </div>,
-        document.body,
-      )}
+
+          <div className="space-y-3">
+            {myFlagsLoading ? (
+              <p className="text-xs font-mono text-gray-400 text-center py-8">
+                Loading submitted flags...
+              </p>
+            ) : myFlagsError ? (
+              <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-200 text-xs font-mono">
+                {myFlagsError}
+              </div>
+            ) : myFlags.length === 0 ? (
+              <p className="text-xs font-mono text-gray-400 text-center py-8">
+                You have not submitted any abuse flags yet.
+              </p>
+            ) : (
+              myFlags.map((flag) => (
+                <div
+                  key={flag.id}
+                  className="p-3.5 rounded-xl bg-obsidian-900 border border-white/10 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white">
+                      {flag.flaggedUserName || `User #${flag.flaggedUserId}`}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${
+                        flag.status === 'actioned'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                          : flag.status === 'dismissed'
+                          ? 'bg-gray-500/15 text-gray-300 border-gray-500/40'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      {flag.status}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-300">{flag.reason}</p>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-gray-500">
+                    <span>
+                      Submitted {formatSafeDate(flag.createdAt)}
+                    </span>
+                    {flag.reviewedAt && (
+                      <span>
+                        Reviewed {formatSafeDate(flag.reviewedAt)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
 
       {/* Add New Citizen / Staff Modal */}
       <CreateUserModal

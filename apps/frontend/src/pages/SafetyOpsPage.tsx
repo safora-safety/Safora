@@ -28,7 +28,7 @@ import {
 } from '../services/environmentService';
 import { sosService, MedicalCardAuditLogItem } from '../services/sosService';
 import { userService, DeletionRequestItem } from '../services/userService';
-import { isValidCoord } from '../utils/coord';
+import { isValidCoord, formatSafeDate } from '../utils/coord';
 
 type OpsTab = 'advisories' | 'safe-stops' | 'audit-log' | 'deletion-requests';
 
@@ -238,6 +238,13 @@ export const SafetyOpsPage: React.FC = () => {
   }, [activeTab, loadAdvisories, loadSafeStops, loadAuditLog, loadDeletionRequests]);
 
   const handleRejectDeletion = async (req: DeletionRequestItem) => {
+    if (
+      !window.confirm(
+        `Reject deletion request and restore account "${req.name}" (${req.email})?`,
+      )
+    ) {
+      return;
+    }
     setDeletionActionUserId(req.userId);
     try {
       await userService.rejectDeletionRequest(req.userId);
@@ -395,8 +402,8 @@ export const SafetyOpsPage: React.FC = () => {
 
   const handleCreateStop = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!stopName.trim() || !isValidCoord(stopLat, stopLng)) {
-      showToast('error', 'Stop name and valid coordinates are required.');
+    if (stopName.trim().length < 2 || !isValidCoord(stopLat, stopLng)) {
+      showToast('error', 'Stop name (at least 2 characters) and valid coordinates are required.');
       return;
     }
     const lat = Number(stopLat);
@@ -483,7 +490,8 @@ export const SafetyOpsPage: React.FC = () => {
             else if (activeTab === 'audit-log') loadAuditLog();
             else loadDeletionRequests();
           }}
-          className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors self-start sm:self-auto"
+          disabled={loadingAdvisories || loadingStops || loadingAudit || loadingDeletions}
+          className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors self-start sm:self-auto disabled:opacity-50"
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${
@@ -496,19 +504,21 @@ export const SafetyOpsPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Feedback Banner */}
+      {/* Fixed Toast Feedback */}
       {feedback && (
         <div
-          className={`p-3.5 rounded-2xl border text-xs font-mono flex items-center justify-between gap-3 ${
+          role="status"
+          className={`fixed bottom-6 right-6 z-[10100] max-w-md px-4 py-3 rounded-xl border text-xs font-mono flex items-center justify-between gap-3 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 ${
             feedback.type === 'success'
-              ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
-              : 'bg-red-950/60 border-red-500/40 text-red-200'
+              ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-200'
+              : 'bg-red-950/90 border-red-500/50 text-red-200'
           }`}
         >
           <span>{feedback.message}</span>
           <button
+            type="button"
             onClick={() => setFeedback(null)}
-            className="opacity-75 hover:opacity-100"
+            className="opacity-75 hover:opacity-100 shrink-0"
           >
             Dismiss
           </button>
@@ -790,7 +800,7 @@ export const SafetyOpsPage: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-4 text-[10px] font-mono text-gray-400 pt-1 border-t border-white/5">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        Expires: {new Date(adv.expiresAt).toLocaleString()}
+                        Expires: {formatSafeDate(adv.expiresAt)}
                       </span>
                       {adv.centerLat != null && adv.centerLng != null && isValidCoord(adv.centerLat, adv.centerLng) && (
                         <span className="flex items-center gap-1 text-indigo-300">
@@ -1168,7 +1178,7 @@ export const SafetyOpsPage: React.FC = () => {
                           </Badge>
                         </td>
                         <td className="py-3 px-4 text-gray-400 whitespace-nowrap">
-                          {new Date(entry.createdAt).toLocaleString()}
+                          {formatSafeDate(entry.createdAt)}
                         </td>
                       </tr>
                     );
@@ -1271,25 +1281,21 @@ export const SafetyOpsPage: React.FC = () => {
                         </td>
 
                         <td className="py-4 px-4 font-mono text-gray-300 whitespace-nowrap">
-                          {req.requestedAt
-                            ? new Date(req.requestedAt).toLocaleDateString(undefined, {
-                                year: 'numeric',
-                                month: 'short',
-                                day: 'numeric',
-                              })
-                            : '—'}
+                          {formatSafeDate(req.requestedAt, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })}
                         </td>
 
                         <td className="py-4 px-4 whitespace-nowrap">
                           <div className="flex flex-col items-start gap-1.5">
                             <span className="font-mono text-gray-200">
-                              {req.scheduledFor
-                                ? new Date(req.scheduledFor).toLocaleDateString(undefined, {
-                                    year: 'numeric',
-                                    month: 'short',
-                                    day: 'numeric',
-                                  })
-                                : '—'}
+                              {formatSafeDate(req.scheduledFor, {
+                                year: 'numeric',
+                                month: 'short',
+                                day: 'numeric',
+                              })}
                             </span>
                             <Badge variant={countdown.variant} size="sm">
                               <Clock className="w-3 h-3" />
@@ -1374,7 +1380,7 @@ export const SafetyOpsPage: React.FC = () => {
                   {confirmApproveReq.scheduledFor && (
                     <span className="text-[10px] font-mono text-amber-300">
                       Scheduled:{' '}
-                      {new Date(confirmApproveReq.scheduledFor).toLocaleDateString(undefined, {
+                      {formatSafeDate(confirmApproveReq.scheduledFor, {
                         year: 'numeric',
                         month: 'short',
                         day: 'numeric',

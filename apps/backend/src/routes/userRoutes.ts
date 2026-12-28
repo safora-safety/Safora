@@ -39,6 +39,20 @@ const safetyCodesRateLimiter = createRateLimiter({
   message: "Too many safety code updates. Please try again later.",
 });
 
+const avatarRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many avatar updates. Please try again later.",
+});
+
+const fcmTokenRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many push token updates. Please try again later.",
+});
+
 const router = Router();
 
 router.use(authMiddleware as any);
@@ -53,9 +67,14 @@ router.put(
   updateMySafetyCodes,
 );
 router.post("/me/safe-exit", deleteAccountRateLimiter, safeExit);
-router.post("/me/avatar", avatarUploadMiddleware.single("avatar"), uploadMyAvatar);
-router.delete("/me/avatar", deleteMyAvatar);
-router.post("/fcm-token", updateFcmToken);
+router.post(
+  "/me/avatar",
+  avatarRateLimiter,
+  avatarUploadMiddleware.single("avatar"),
+  uploadMyAvatar,
+);
+router.delete("/me/avatar", avatarRateLimiter, deleteMyAvatar);
+router.post("/fcm-token", fcmTokenRateLimiter, updateFcmToken);
 router.delete(
   "/me",
   deleteAccountRateLimiter,

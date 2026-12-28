@@ -56,15 +56,56 @@ function matchesMediaMagicBytes(buffer: Buffer, normalizedMime: string): boolean
   if (
     normalizedMime === "audio/m4a" ||
     normalizedMime === "audio/mp4" ||
-    normalizedMime === "audio/x-m4a"
+    normalizedMime === "audio/x-m4a" ||
+    normalizedMime === "video/mp4"
   ) {
     return buffer.slice(4, 8).toString("ascii") === "ftyp";
+  }
+  if (normalizedMime === "audio/wav" || normalizedMime === "audio/x-wav") {
+    return (
+      buffer.slice(0, 4).toString("ascii") === "RIFF" &&
+      buffer.slice(8, 12).toString("ascii") === "WAVE"
+    );
+  }
+  if (normalizedMime === "audio/mpeg" || normalizedMime === "audio/mp3") {
+    return (
+      buffer.slice(0, 3).toString("ascii") === "ID3" ||
+      (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)
+    );
+  }
+  if (normalizedMime === "audio/webm" || normalizedMime === "video/webm") {
+    return (
+      buffer[0] === 0x1a &&
+      buffer[1] === 0x45 &&
+      buffer[2] === 0xdf &&
+      buffer[3] === 0xa3
+    );
   }
   if (normalizedMime === "audio/aac") {
     return buffer[0] === 0xff && (buffer[1] === 0xf1 || buffer[1] === 0xf9);
   }
+  if (normalizedMime === "image/heic" || normalizedMime === "image/heif") {
+    return buffer.slice(4, 8).toString("ascii") === "ftyp";
+  }
   return false;
 }
+
+const ALLOWED_HAZARD_MAGIC_MIMES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+];
+
+const ALLOWED_AUDIO_MAGIC_MIMES = [
+  "audio/wav",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/webm",
+  "audio/aac",
+];
 
 function detectAllowedAvatarMime(buffer: Buffer): string | null {
   for (const candidate of ALLOWED_AVATAR_MIME_TYPES) {
@@ -145,6 +186,15 @@ export class CloudinaryService {
     buffer: Buffer,
     filename = "hazard-evidence",
   ): Promise<{ url: string; publicId: string }> {
+    const isValidImage = ALLOWED_HAZARD_MAGIC_MIMES.some((m) =>
+      matchesMediaMagicBytes(buffer, m),
+    );
+    if (!isValidImage) {
+      throw new AppError(
+        "Invalid or unsupported image file content (expected JPEG, PNG, WEBP, HEIC, or HEIF)",
+        400,
+      );
+    }
     const safeBase = sanitizePublicId(filename);
     const uniqueSuffix = crypto.randomUUID();
     return new Promise((resolve, reject) => {
@@ -185,6 +235,15 @@ export class CloudinaryService {
     buffer: Buffer,
     _filename = "sos-evidence",
   ): Promise<{ url: string; publicId: string }> {
+    const isValidAudio = ALLOWED_AUDIO_MAGIC_MIMES.some((m) =>
+      matchesMediaMagicBytes(buffer, m),
+    );
+    if (!isValidAudio) {
+      throw new AppError(
+        "Invalid or unsupported audio file content (expected WAV, MP3, M4A/MP4, OGG, WEBM, or AAC)",
+        400,
+      );
+    }
     const audioUuid = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(

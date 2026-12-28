@@ -150,8 +150,9 @@ export interface AlertDeliveryStatusResponse {
 
 export const sosService = {
   // Fetch real citizen emergency alerts for operations staff queue
-  async getAdminAlerts(): Promise<AdminSosAlert[]> {
-    const response = await apiClient.get<{ success: boolean; alerts: any[] }>('/sos/alerts');
+  async getAdminAlerts(includeTests: boolean = false): Promise<AdminSosAlert[]> {
+    const query = includeTests ? '?includeTests=true' : '';
+    const response = await apiClient.get<{ success: boolean; alerts: any[] }>(`/sos/alerts${query}`);
     if (response.data.alerts) {
       return response.data.alerts.map((a) => ({
         id: a.id,

@@ -348,6 +348,20 @@ export class WatchdogService {
          LIMIT 50;`,
       );
 
+      // Prune stale due check-in IDs that are no longer active in DB so Neon can idle-sleep
+      if (res.rows.length < 50) {
+        const returnedIds = new Set(res.rows.map((r: any) => Number(r.id)));
+        for (const [checkinId, dueMs] of this.activeCheckins.entries()) {
+          if (
+            dueMs <= now + CHECKIN_REMINDER_MS - 60_000 &&
+            !returnedIds.has(checkinId) &&
+            this.activeCheckins.get(checkinId) === dueMs
+          ) {
+            this.activeCheckins.delete(checkinId);
+          }
+        }
+      }
+
       for (const c of res.rows) {
         const dueMs = new Date(c.due_at).getTime();
 
@@ -552,6 +566,14 @@ export class WatchdogService {
               );
               if (endRes.rows.length > 0) {
                 this.activeJourneys.delete(journeyId);
+                await db
+                  .query(
+                    `UPDATE threads
+                     SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours')
+                     WHERE kind = 'journey' AND ref_id = $1;`,
+                    [journeyId],
+                  )
+                  .catch(() => {});
                 broadcastJourneyEnded({
                   journeyId,
                   userId: endRes.rows[0].user_id,

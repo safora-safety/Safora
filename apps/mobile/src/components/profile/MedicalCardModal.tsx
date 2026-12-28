@@ -109,7 +109,9 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!saving) onClose();
+      }}
     >
       <KeyboardAvoidingView
         style={styles.backdrop}
@@ -142,7 +144,7 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
             emergency responders if you trigger an SOS.
           </Text>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <Text style={[styles.label, { color: colors.textSecondary }]}>
               Blood Group
             </Text>

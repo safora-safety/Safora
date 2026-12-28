@@ -8,6 +8,7 @@ import {
 } from '../services/abuseFlagService';
 import { StatCard } from '../components/common/StatCard';
 import { Badge, BadgeVariant } from '../components/common/Badge';
+import { formatSafeDate } from '../utils/coord';
 import {
   Flag,
   CheckCircle2,
@@ -347,7 +348,7 @@ export const FlaggedAccountsPage: React.FC = () => {
                       </span>
                       {flag.createdAt && (
                         <span>
-                          {new Date(flag.createdAt).toLocaleString(undefined, {
+                          {formatSafeDate(flag.createdAt, {
                             dateStyle: 'medium',
                             timeStyle: 'short',
                           })}
@@ -395,7 +396,7 @@ export const FlaggedAccountsPage: React.FC = () => {
                         Reviewed
                         {flag.reviewedByName ? ` by ${flag.reviewedByName}` : ''}
                         {flag.reviewedAt
-                          ? ` on ${new Date(flag.reviewedAt).toLocaleString(undefined, {
+                          ? ` on ${formatSafeDate(flag.reviewedAt, {
                               dateStyle: 'medium',
                               timeStyle: 'short',
                             })}`
@@ -403,7 +404,11 @@ export const FlaggedAccountsPage: React.FC = () => {
                       </span>
                     ) : (
                       <Link
-                        to="/users"
+                        to={
+                          flag.flaggedUserEmail
+                            ? `/users?search=${encodeURIComponent(flag.flaggedUserEmail)}`
+                            : '/users'
+                        }
                         className="text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1"
                       >
                         <span>Manage account suspension in User Directory</span>

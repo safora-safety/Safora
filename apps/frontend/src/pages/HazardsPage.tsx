@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { reportService } from '../services/reportService';
+import { useAuth } from '../context/AuthContext';
 import { HazardReport, HazardStatus } from '@safora/shared-types';
 import { StatCard } from '../components/common/StatCard';
 import { Modal } from '../components/common/Modal';
@@ -10,6 +11,7 @@ import { HazardResolutionModal } from '../components/hazards/HazardResolutionMod
 import { HazardDispatchModal } from '../components/hazards/HazardDispatchModal';
 import { HazardAuditModal } from '../components/hazards/HazardAuditModal';
 import { isValidCoord, formatSafeDate } from '../utils/coord';
+import { toSafeHttpUrl } from '../utils/safeUrl';
 import {
   AlertTriangle,
   CheckCircle,
@@ -27,6 +29,8 @@ import {
 } from 'lucide-react';
 
 export const HazardsPage: React.FC = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [searchParams] = useSearchParams();
   const initialCategory = searchParams.get('category') || 'all';
   const initialSearch = searchParams.get('search') || '';
@@ -80,6 +84,7 @@ export const HazardsPage: React.FC = () => {
   const [auditTarget, setAuditTarget] = useState<HazardReport | null>(null);
 
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reqIdRef = useRef(0);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -100,15 +105,20 @@ export const HazardsPage: React.FC = () => {
   }, []);
 
   const loadReports = async () => {
+    const reqId = ++reqIdRef.current;
     setIsLoading(true);
     try {
-      const data = await reportService.getReports(150);
+      const { reports: data } = await reportService.getReportsPaginated(1, 1000);
+      if (reqId !== reqIdRef.current) return;
       setReports(data);
     } catch (err) {
+      if (reqId !== reqIdRef.current) return;
       console.warn('Failed to load reports:', err);
       showToast('Failed to load latest reports');
     } finally {
-      setIsLoading(false);
+      if (reqId === reqIdRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -310,10 +320,19 @@ export const HazardsPage: React.FC = () => {
     });
   }, [reports, searchTerm, selectedCategory, selectedStatus]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredReports.length / pageSize));
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
   const paginatedReports = useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
+    const safePage = Math.min(currentPage, totalPages);
+    const startIndex = (safePage - 1) * pageSize;
     return filteredReports.slice(startIndex, startIndex + pageSize);
-  }, [filteredReports, currentPage, pageSize]);
+  }, [filteredReports, currentPage, totalPages, pageSize]);
 
   const allFilteredSelected =
     filteredReports.length > 0 &&
@@ -571,7 +590,8 @@ export const HazardsPage: React.FC = () => {
             </button>
             <button
               onClick={() => setSelectedIds(new Set())}
-              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white text-xs transition-colors"
+              disabled={moderatingId === 'batch'}
+              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white text-xs transition-colors disabled:opacity-50"
             >
               Deselect
             </button>
@@ -590,8 +610,11 @@ export const HazardsPage: React.FC = () => {
       />
 
       {/* High-Resolution Photo & Evidence Inspector Modal */}
+      {(() => {
+        const safeInspectedPhoto = toSafeHttpUrl(inspectedReport?.photoUrl);
+        return (
       <Modal
-        isOpen={Boolean(inspectedReport && inspectedReport.photoUrl)}
+        isOpen={Boolean(inspectedReport && safeInspectedPhoto)}
         onClose={() => {
           setRejectReasonPreset('');
           setInspectedReport(null);
@@ -603,12 +626,12 @@ export const HazardsPage: React.FC = () => {
         }
         maxWidth="4xl"
       >
-        {inspectedReport && inspectedReport.photoUrl && (
+        {inspectedReport && safeInspectedPhoto && (
           <div className="space-y-4">
             {/* High-res Image Preview */}
             <div className="relative group rounded-xl overflow-hidden border border-white/10 bg-black/70 flex items-center justify-center min-h-[300px] max-h-[60vh]">
               <img
-                src={inspectedReport.photoUrl}
+                src={safeInspectedPhoto}
                 alt={inspectedReport.title}
                 className="w-full max-h-[60vh] object-contain"
               />
@@ -678,7 +701,7 @@ export const HazardsPage: React.FC = () => {
                   <span>Category &amp; Severity</span>
                 </div>
                 <div className="text-gray-200 capitalize">
-                  {inspectedReport.category} • Level {inspectedReport.severity}/5
+                  {(inspectedReport.category || 'other').replace(/_/g, ' ')} • Level {inspectedReport.severity}/5
                 </div>
               </div>
             </div>
@@ -687,7 +710,7 @@ export const HazardsPage: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
               <div className="flex items-center gap-3 text-xs">
                 <a
-                  href={inspectedReport.photoUrl}
+                  href={safeInspectedPhoto}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
@@ -805,6 +828,8 @@ export const HazardsPage: React.FC = () => {
           </div>
         )}
       </Modal>
+        );
+      })()}
 
       {/* Manual Admin Hazard Pin Dispatch Modal */}
       <HazardDispatchModal
@@ -824,6 +849,7 @@ export const HazardsPage: React.FC = () => {
         description={newHazardDesc}
         onChangeDescription={setNewHazardDesc}
         isSubmitting={submittingHazard}
+        isAdmin={isAdmin}
       />
 
       {/* Community Confirmation & Reporter Audit Modal */}

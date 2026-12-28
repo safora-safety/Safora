@@ -163,6 +163,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   } | null>(null);
   const [travelMode, setTravelMode] = useState<RouteMode>('car');
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
+  const [routeCardHeight, setRouteCardHeight] = useState(205);
+  const [searchOverlayHeight, setSearchOverlayHeight] = useState(0);
   const [safePlaceMarkers, setSafePlaceMarkers] = useState<
     SafePlaceMarkerItem[]
   >([]);
@@ -807,12 +809,29 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const handleMapPress = (coord: { latitude: number; longitude: number }) => {
     if (isSearchFocused) {
       setIsSearchFocused(false);
+      return;
     }
-    plotRouteTo({
-      latitude: coord.latitude,
-      longitude: coord.longitude,
-      name: `Point (${coord.latitude.toFixed(4)}, ${coord.longitude.toFixed(4)})`,
-    });
+    if (selectedHazard) {
+      setSelectedHazard(null);
+      return;
+    }
+    Alert.alert(
+      'Route to Point?',
+      `Plot a safety route to (${coord.latitude.toFixed(4)}, ${coord.longitude.toFixed(4)})?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Plot Route',
+          onPress: () => {
+            plotRouteTo({
+              latitude: coord.latitude,
+              longitude: coord.longitude,
+              name: `Point (${coord.latitude.toFixed(4)}, ${coord.longitude.toFixed(4)})`,
+            });
+          },
+        },
+      ],
+    );
   };
 
   const recenterMap = () => {
@@ -1149,7 +1168,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                     : '#6366F1'
           }
           polylineDash={false}
-          layerSwitcherTop={topInset + (activeRoute ? 210 : 152)}
+          layerSwitcherTop={
+            searchOverlayHeight > 0
+              ? topInset + searchOverlayHeight + 14
+              : topInset + (activeRoute ? 210 : 152)
+          }
           onMapPress={handleMapPress}
           onMarkerPress={markerId => {
             const found = hazards.find(h => String(h.id) === String(markerId));
@@ -1164,6 +1187,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         <View
           style={[styles.searchOverlay, { top: topInset + 8 }]}
           pointerEvents="box-none"
+          onLayout={e => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            if (Math.abs(h - searchOverlayHeight) > 2) {
+              setSearchOverlayHeight(h);
+            }
+          }}
         >
           <FloatingSearchCapsule
             placeholder={t('map_search_placeholder')}
@@ -1599,11 +1628,9 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               </View>
             );
           })()}
-        </View>
-
         {/* Offline Queued Hazard Reports Sync Banner */}
         {pendingSyncCount > 0 && (
-          <View style={[styles.offlineSyncBanner, { top: topInset + 154 }]}>
+          <View style={styles.offlineSyncBanner}>
             <View
               style={{
                 flexDirection: 'row',
@@ -1645,7 +1672,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               style={[
                 styles.offlineSyncBanner,
                 {
-                  top: pendingSyncCount > 0 ? topInset + 206 : topInset + 154,
                   backgroundColor: '#7F1D1D',
                   borderColor: '#EF4444',
                 },
@@ -1687,60 +1713,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             </TouchableOpacity>
           )}
 
-        {/* Heatmap Toggle & Recenter GPS Floating Buttons (hidden while viewing a hazard card) */}
-        {!selectedHazard && (
-          <>
-            <TouchableOpacity
-              style={[
-                styles.heatmapFab,
-                {
-                  backgroundColor: showHeatmap ? '#EF4444' : colors.backgroundCard,
-                  borderColor: showHeatmap ? '#DC2626' : colors.border,
-                  bottom: activeRoute ? 215 : 24,
-                },
-              ]}
-              onPress={() => setShowHeatmap(prev => !prev)}
-              activeOpacity={0.85}
-            >
-              <Feather
-                name="activity"
-                size={16}
-                color={showHeatmap ? '#FFFFFF' : '#EF4444'}
-              />
-              <Text
-                style={[
-                  styles.heatmapFabText,
-                  { color: showHeatmap ? '#FFFFFF' : colors.textPrimary },
-                ]}
-              >
-                {showHeatmap ? 'Heatmap: ON' : 'Heatmap'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.recenterFab,
-                {
-                  backgroundColor: colors.backgroundCard,
-                  borderColor: colors.border,
-                  bottom: activeRoute ? 215 : 96,
-                },
-              ]}
-              onPress={recenterMap}
-              activeOpacity={0.85}
-            >
-              <Feather name="crosshair" size={18} color={colors.primary} />
-            </TouchableOpacity>
-          </>
-        )}
-
         {/* Loading Pill */}
         {loading && (
           <View
             style={[
               styles.loadingPill,
               {
-                top: topInset + (activeRoute ? 220 : 154),
                 backgroundColor: colors.backgroundCard,
                 borderColor: colors.border,
               },
@@ -1751,6 +1729,56 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               Scanning safety radar...
             </Text>
           </View>
+        )}
+        </View>
+
+        {/* Heatmap Toggle & Recenter GPS Floating Buttons (hidden while viewing a hazard card) */}
+        {!selectedHazard && (
+          <>
+            {!activeRoute && (
+              <TouchableOpacity
+                style={[
+                  styles.heatmapFab,
+                  {
+                    backgroundColor: showHeatmap ? '#EF4444' : colors.backgroundCard,
+                    borderColor: showHeatmap ? '#DC2626' : colors.border,
+                    bottom: 24,
+                  },
+                ]}
+                onPress={() => setShowHeatmap(prev => !prev)}
+                activeOpacity={0.85}
+              >
+                <Feather
+                  name="activity"
+                  size={16}
+                  color={showHeatmap ? '#FFFFFF' : '#EF4444'}
+                />
+                <Text
+                  style={[
+                    styles.heatmapFabText,
+                    { color: showHeatmap ? '#FFFFFF' : colors.textPrimary },
+                  ]}
+                >
+                  {showHeatmap ? 'Heatmap: ON' : 'Heatmap'}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={[
+                styles.recenterFab,
+                {
+                  backgroundColor: colors.backgroundCard,
+                  borderColor: colors.border,
+                  bottom: activeRoute ? routeCardHeight + 28 : 96,
+                },
+              ]}
+              onPress={recenterMap}
+              activeOpacity={0.85}
+            >
+              <Feather name="crosshair" size={18} color={colors.primary} />
+            </TouchableOpacity>
+          </>
         )}
       </View>
 
@@ -1840,7 +1868,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               >
                 <Feather name="camera" size={11} color="#FFFFFF" />
                 <Text style={styles.hazardPhotoBadgeText}>
-                  Cloudinary Evidence
+                  Photo Evidence
                 </Text>
               </View>
             </View>
@@ -1920,6 +1948,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       {/* Multi-Modal Path Routing Card (Car, 2-Wheeler, Walk) */}
       {activeRoute && !selectedHazard && (
         <View
+          onLayout={e => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            if (h > 0 && Math.abs(h - routeCardHeight) > 2) {
+              setRouteCardHeight(h);
+            }
+          }}
           style={[
             styles.routeCard,
             {
@@ -2039,7 +2073,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.closeRouteBtn,
-                { flexDirection: 'row', alignItems: 'center', gap: 4 },
+                {
+                  backgroundColor: colors.backgroundInput,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                },
               ]}
               onPress={() => {
                 routeSeqRef.current++;
@@ -2048,7 +2087,14 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               }}
             >
               <Feather name="x" size={12} color={colors.textSecondary} />
-              <Text style={styles.closeRouteBtnText}>Clear</Text>
+              <Text
+                style={[
+                  styles.closeRouteBtnText,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                Clear
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -2083,11 +2129,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                       styles.altRoutePill,
                       {
                         backgroundColor: isSelected
-                          ? 'rgba(79, 70, 229, 0.2)'
-                          : 'rgba(255, 255, 255, 0.04)',
-                        borderColor: isSelected
-                          ? badgeColor
-                          : 'rgba(255, 255, 255, 0.12)',
+                          ? isDark
+                            ? 'rgba(79, 70, 229, 0.24)'
+                            : 'rgba(79, 70, 229, 0.1)'
+                          : colors.backgroundInput,
+                        borderColor: isSelected ? badgeColor : colors.border,
                       },
                     ]}
                   >
@@ -2097,11 +2143,21 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                       >
                         {badgeLabel}
                       </Text>
-                      <Text style={styles.altRouteScore}>
+                      <Text
+                        style={[
+                          styles.altRouteScore,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
                         {opt.safety?.score ?? 100}
                       </Text>
                     </View>
-                    <Text style={styles.altRouteMeta}>
+                    <Text
+                      style={[
+                        styles.altRouteMeta,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
                       {formatDurationText(opt.durationS)} •{' '}
                       {formatDistance(Math.round(opt.distanceM))}
                     </Text>
@@ -2117,6 +2173,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.modeTab,
+                {
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.border,
+                },
                 travelMode === 'walk' && styles.modeTabActiveWalk,
               ]}
               onPress={() => {
@@ -2136,11 +2196,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <FontAwesome5
                 name="walking"
                 size={16}
-                color={travelMode === 'walk' ? '#6366F1' : '#94A3B8'}
+                color={travelMode === 'walk' ? '#FFFFFF' : colors.textSecondary}
               />
               <Text
                 style={[
                   styles.modeTabTitle,
+                  { color: colors.textSecondary },
                   travelMode === 'walk' && styles.modeTabTitleActive,
                 ]}
                 numberOfLines={1}
@@ -2151,6 +2212,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <Text
                 style={[
                   styles.modeTabEta,
+                  { color: colors.textPrimary },
                   travelMode === 'walk' && styles.modeTabEtaActive,
                 ]}
               >
@@ -2162,10 +2224,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.modeTab,
-                travelMode === 'bicycle' && {
-                  backgroundColor: 'rgba(20, 184, 166, 0.16)',
-                  borderColor: '#14B8A6',
+                {
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.border,
                 },
+                travelMode === 'bicycle' && styles.modeTabActiveBicycle,
               ]}
               onPress={() => {
                 if (activeRoute) {
@@ -2184,11 +2247,14 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <FontAwesome5
                 name="bicycle"
                 size={16}
-                color={travelMode === 'bicycle' ? '#14B8A6' : '#94A3B8'}
+                color={
+                  travelMode === 'bicycle' ? '#FFFFFF' : colors.textSecondary
+                }
               />
               <Text
                 style={[
                   styles.modeTabTitle,
+                  { color: colors.textSecondary },
                   travelMode === 'bicycle' && styles.modeTabTitleActive,
                 ]}
                 numberOfLines={1}
@@ -2199,6 +2265,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <Text
                 style={[
                   styles.modeTabEta,
+                  { color: colors.textPrimary },
                   travelMode === 'bicycle' && styles.modeTabEtaActive,
                 ]}
               >
@@ -2216,6 +2283,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.modeTab,
+                {
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.border,
+                },
                 travelMode === 'bike' && styles.modeTabActiveBike,
               ]}
               onPress={() => {
@@ -2235,11 +2306,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <FontAwesome5
                 name="motorcycle"
                 size={16}
-                color={travelMode === 'bike' ? '#10B981' : '#94A3B8'}
+                color={travelMode === 'bike' ? '#FFFFFF' : colors.textSecondary}
               />
               <Text
                 style={[
                   styles.modeTabTitle,
+                  { color: colors.textSecondary },
                   travelMode === 'bike' && styles.modeTabTitleActive,
                 ]}
                 numberOfLines={1}
@@ -2250,6 +2322,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <Text
                 style={[
                   styles.modeTabEta,
+                  { color: colors.textPrimary },
                   travelMode === 'bike' && styles.modeTabEtaActive,
                 ]}
               >
@@ -2261,6 +2334,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.modeTab,
+                {
+                  backgroundColor: colors.backgroundInput,
+                  borderColor: colors.border,
+                },
                 travelMode === 'car' && styles.modeTabActiveCar,
               ]}
               onPress={() => {
@@ -2280,11 +2357,12 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <FontAwesome5
                 name="car"
                 size={16}
-                color={travelMode === 'car' ? '#3B82F6' : '#94A3B8'}
+                color={travelMode === 'car' ? '#FFFFFF' : colors.textSecondary}
               />
               <Text
                 style={[
                   styles.modeTabTitle,
+                  { color: colors.textSecondary },
                   travelMode === 'car' && styles.modeTabTitleActive,
                 ]}
                 numberOfLines={1}
@@ -2295,6 +2373,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               <Text
                 style={[
                   styles.modeTabEta,
+                  { color: colors.textPrimary },
                   travelMode === 'car' && styles.modeTabEtaActive,
                 ]}
               >
@@ -2714,9 +2793,8 @@ const styles = StyleSheet.create({
   },
   recenterIcon: { fontSize: 20 },
   loadingPill: {
-    position: 'absolute',
-    top: 76,
     alignSelf: 'center',
+    marginTop: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -2992,6 +3070,11 @@ const styles = StyleSheet.create({
     borderColor: '#10B981',
     elevation: 4,
   },
+  modeTabActiveBicycle: {
+    backgroundColor: '#0D9488',
+    borderColor: '#14B8A6',
+    elevation: 4,
+  },
   modeTabActiveWalk: {
     backgroundColor: '#4F46E5',
     borderColor: '#6366F1',
@@ -3048,10 +3131,8 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   offlineSyncBanner: {
-    position: 'absolute',
-    top: 76,
-    left: 16,
-    right: 16,
+    marginTop: 8,
+    marginHorizontal: 16,
     backgroundColor: '#78350F',
     borderWidth: 1,
     borderColor: '#F59E0B',

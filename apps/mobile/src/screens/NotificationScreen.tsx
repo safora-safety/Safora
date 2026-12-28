@@ -41,6 +41,7 @@ export const NotificationScreen: React.FC = () => {
   const [notifications, setNotifications] = useState<SosNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Audio playback simulator state
   const [playingId, setPlayingId] = useState<string | number | null>(null);
@@ -117,9 +118,15 @@ export const NotificationScreen: React.FC = () => {
       const data = await SosService.getNotifications();
       if (seq === notifSeqRef.current) {
         setNotifications(data);
+        setLoadError(null);
       }
-    } catch {
-      // Fallback
+    } catch (err: any) {
+      if (seq === notifSeqRef.current) {
+        setLoadError(
+          err?.response?.data?.message ||
+            'Could not load safety alerts. Check your connection and try again.',
+        );
+      }
     } finally {
       if (seq === notifSeqRef.current) {
         setLoading(false);
@@ -314,7 +321,22 @@ export const NotificationScreen: React.FC = () => {
     if (!isoString) return 'Recent';
     try {
       const d = new Date(isoString);
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (Number.isNaN(d.getTime())) return 'Recent';
+      const now = new Date();
+      const sameDay =
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate();
+      const timeStr = d.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      if (sameDay) return `Today, ${timeStr}`;
+      const dateStr = d.toLocaleDateString([], {
+        day: 'numeric',
+        month: 'short',
+      });
+      return `${dateStr}, ${timeStr}`;
     } catch {
       return 'Recent';
     }
@@ -579,8 +601,13 @@ export const NotificationScreen: React.FC = () => {
                 ]}
                 onPress={() => togglePlayAudio(item.id, item.audioUrl)}
                 activeOpacity={0.8}
+                accessibilityLabel={isPlaying ? 'Pause audio' : 'Play audio'}
               >
-                <Text style={styles.playBtnIcon}>{isPlaying ? '⏸' : '▶'}</Text>
+                <Feather
+                  name={isPlaying ? 'pause' : 'play'}
+                  size={16}
+                  color="#FFFFFF"
+                />
               </TouchableOpacity>
 
               {/* Animated Waveform Visualizer */}
@@ -835,7 +862,10 @@ export const NotificationScreen: React.FC = () => {
           data={notifications}
           keyExtractor={item => String(item.id)}
           renderItem={renderNotificationCard}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 24) },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -843,25 +873,67 @@ export const NotificationScreen: React.FC = () => {
               tintColor={colors.accent}
             />
           }
-          ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <Feather
-                name="shield"
-                size={44}
-                color="#94A3B8"
-                style={{ marginBottom: 12 }}
-              />
-              <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-                All Safe & Clear
-              </Text>
-              <Text
-                style={[styles.emptySubtitle, { color: colors.textSecondary }]}
+          ListHeaderComponent={
+            loadError ? (
+              <View
+                style={[
+                  styles.errorBanner,
+                  {
+                    backgroundColor: isDark
+                      ? 'rgba(239, 68, 68, 0.14)'
+                      : '#FEF2F2',
+                    borderColor: isDark
+                      ? 'rgba(239, 68, 68, 0.4)'
+                      : '#FECACA',
+                  },
+                ]}
               >
-                No emergency SOS alerts or test drills received. When someone in
-                your trusted circle triggers SOS, high-priority alerts with live
-                GPS and dispatch coordinates will appear right here.
-              </Text>
-            </View>
+                <Feather
+                  name="alert-circle"
+                  size={16}
+                  color="#EF4444"
+                  style={{ marginRight: 8 }}
+                />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: isDark ? '#FCA5A5' : '#991B1B',
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                  }}
+                >
+                  {loadError}
+                </Text>
+                <TouchableOpacity
+                  onPress={handleRefresh}
+                  style={styles.retryBtn}
+                >
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null
+          }
+          ListEmptyComponent={
+            loadError ? null : (
+              <View style={styles.emptyState}>
+                <Feather
+                  name="shield"
+                  size={44}
+                  color="#94A3B8"
+                  style={{ marginBottom: 12 }}
+                />
+                <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                  All Safe & Clear
+                </Text>
+                <Text
+                  style={[styles.emptySubtitle, { color: colors.textSecondary }]}
+                >
+                  No emergency SOS alerts or test drills received. When someone in
+                  your trusted circle triggers SOS, high-priority alerts with live
+                  GPS and dispatch coordinates will appear right here.
+                </Text>
+              </View>
+            )
           }
         />
       )}
@@ -1070,15 +1142,38 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
-    gap: 10,
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 4,
   },
   actionBtn: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: '28%',
     borderWidth: 1,
     paddingVertical: 9,
+    paddingHorizontal: 10,
     borderRadius: 10,
     alignItems: 'center',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 4,
+  },
+  retryBtn: {
+    backgroundColor: '#EF4444',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    marginLeft: 8,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   actionBtnText: {
     fontSize: 12,

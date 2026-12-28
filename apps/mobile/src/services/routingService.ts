@@ -120,7 +120,7 @@ export interface MultiModalRouteResult {
 
 /**
  * Calculates realistic urban travel times:
- * - Walking: ~5.8 km/h (1.60 m/s) -> Exactly ~10 mins per 1 km (normal human brisk walk)
+ * - Walking: ~5.0 km/h (1.40 m/s, aligned with SafeWalkService.kt) -> ~11.9 mins per 1 km
  * - Bicycle: ~15 km/h (4.16 m/s + 15s buffer for urban cycling)
  * - 2-Wheeler (Bike): ~32 km/h (8.88 m/s + 20s buffer for agile traffic filtering)
  * - Scooter: ~28 km/h (7.78 m/s + 25s buffer for city scooter speed)
@@ -130,8 +130,8 @@ export const calculateTravelTimes = (
   distanceMeters: number,
 ): MultiModalTravelTimes => {
   const d = Math.max(distanceMeters, 50);
-  // 1,000m / 1.60 m/s = 625s = ~10.4 mins
-  const walkSeconds = Math.max(60, Math.round(d / 1.6));
+  // 1,000m / 1.40 m/s = 714s = ~11.9 mins
+  const walkSeconds = Math.max(60, Math.round(d / 1.4));
   // 1,000m / 4.16 m/s + 15s = 255s = ~4.3 mins
   const bicycleSeconds = Math.max(60, Math.round(d / 4.16) + 15);
   // 1,000m / 8.88 m/s + 20s = 132s = ~2.2 mins
@@ -450,12 +450,10 @@ const CAMPUS_PRESET_POIS = [
 ];
 
 /**
- * Highly Accurate Local Place Search Engine:
- * 1. Matches instant local campus landmarks with zero latency.
- * 2. Queries OpenStreetMap Photon API with user proximity coordinates (lat/lng bias).
- * 3. Falls back to backend geocoding proxy (/api/geo/search).
- * 4. Falls back to OpenStreetMap Nominatim.
- * 5. Generates local waypoint fallback so entered destination is never dropped.
+ * Place Search Engine:
+ * 1. Matches instant local campus landmarks (when near Dehradun) with zero latency.
+ * 2. Queries the backend geocoding proxy (/api/geo/search) with user proximity bias.
+ * 3. Falls back to local campus presets if offline or unreachable.
  */
 export const searchPlaces = async (
   query: string,

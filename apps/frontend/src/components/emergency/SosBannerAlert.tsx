@@ -15,7 +15,7 @@ export const SosBannerAlert: React.FC = () => {
     String(latestLiveAudioChunk.alertId) === String(activeEmergency.alertId);
 
   return (
-    <div className="bg-red-950/90 border-b-2 border-red-500 backdrop-blur-md px-6 py-3 flex items-center justify-between text-white sticky top-16 z-40 animate-pulse-slow shadow-red-900/40 shadow-xl">
+    <div className="bg-red-950/90 border-b-2 border-red-500 backdrop-blur-md px-6 py-3 flex items-center justify-between text-white animate-pulse-slow shadow-red-900/40 shadow-xl">
       <div className="flex items-center gap-4">
         <div className="p-2 rounded-xl bg-red-600 text-white animate-bounce">
           <AlertOctagon className="w-5 h-5" />

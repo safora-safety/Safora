@@ -3,10 +3,13 @@ package com.mobile
 import android.content.Context
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -50,7 +53,7 @@ object SecureTokenStore {
             val scheme = uri.scheme?.lowercase() ?: return false
             val host = uri.host?.lowercase() ?: return false
             if (scheme == "https") {
-                host in ALLOWED_HOSTS || host.endsWith(".onrender.com")
+                host in ALLOWED_HOSTS
             } else if (scheme == "http" && BuildConfig.DEBUG) {
                 host in DEBUG_HOSTS
             } else {
@@ -92,7 +95,14 @@ object SecureTokenStore {
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKeyLocked())
             encodeCipher(cipher, plain)
         } catch (e: Exception) {
-            Log.w(TAG, "Keystore encrypt failed, regenerating key once: ${e.message}")
+            val isPermanentInvalidation = e is KeyPermanentlyInvalidatedException ||
+                e is UnrecoverableKeyException ||
+                e is InvalidKeyException
+            if (!isPermanentInvalidation) {
+                Log.w(TAG, "Transient Keystore encrypt failure; preserving stored credentials: ${e.message}")
+                throw e
+            }
+            Log.w(TAG, "Keystore key permanently invalidated, regenerating key once: ${e.message}")
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .remove(KEY_TOKEN)
                 .remove(KEY_REFRESH_TOKEN)
@@ -116,7 +126,15 @@ object SecureTokenStore {
     }
 
     private fun decryptLocked(encoded: String, context: Context, prefKey: String): String {
-        val combined = Base64.decode(encoded, Base64.NO_WRAP)
+        val combined = try {
+            Base64.decode(encoded, Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            Log.w(TAG, "Invalid base64 ciphertext for $prefKey, removing entry")
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .remove(prefKey)
+                .commit()
+            return ""
+        }
         if (combined.size < 2) return ""
         val ivLen = combined[0].toInt() and 0xFF
         if (ivLen <= 0 || combined.size < 1 + ivLen + GCM_TAG_BYTES) return ""
@@ -128,6 +146,18 @@ object SecureTokenStore {
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         } catch (e: AEADBadTagException) {
             Log.w(TAG, "Corrupted ciphertext for $prefKey, removing entry")
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .remove(prefKey)
+                .commit()
+            ""
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            Log.w(TAG, "Keystore invalidated for $prefKey, removing entry")
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .remove(prefKey)
+                .commit()
+            ""
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Malformed GCM parameters for $prefKey, removing entry")
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .remove(prefKey)
                 .commit()

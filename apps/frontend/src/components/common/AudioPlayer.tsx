@@ -10,6 +10,7 @@ import {
   Sparkles,
   AlertCircle,
 } from 'lucide-react';
+import { toSafeHttpUrl } from '../../utils/safeUrl';
 
 interface AudioPlayerProps {
   audioUrl?: string;
@@ -28,6 +29,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [corsEnabled, setCorsEnabled] = useState(true);
+  const retriedWithoutCorsRef = useRef(false);
 
   // Web Audio Voice Clarity & Noise Reduction DSP
   const [isVoiceClarityEnabled, setIsVoiceClarityEnabled] = useState(() => {
@@ -43,6 +46,17 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const highPassNodeRef = useRef<BiquadFilterNode | null>(null);
   const peakingNodeRef = useRef<BiquadFilterNode | null>(null);
   const compressorNodeRef = useRef<DynamicsCompressorNode | null>(null);
+
+  const resetDsp = useCallback(() => {
+    if (playerAudioCtxRef.current) {
+      playerAudioCtxRef.current.close().catch(() => {});
+      playerAudioCtxRef.current = null;
+    }
+    mediaElementSourceRef.current = null;
+    highPassNodeRef.current = null;
+    peakingNodeRef.current = null;
+    compressorNodeRef.current = null;
+  }, []);
 
   const applyDspFilterParams = useCallback((enabled: boolean) => {
     const ctx = playerAudioCtxRef.current;
@@ -75,8 +89,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   const initWebAudioDsp = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || mediaElementSourceRef.current) {
-      if (playerAudioCtxRef.current && playerAudioCtxRef.current.state === 'suspended') {
+    if (!corsEnabled || !audio || mediaElementSourceRef.current) {
+      if (corsEnabled && playerAudioCtxRef.current && playerAudioCtxRef.current.state === 'suspended') {
         playerAudioCtxRef.current.resume().catch(() => {});
       }
       return;
@@ -123,7 +137,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       compressorNodeRef.current = null;
       console.warn('[AudioPlayer] Web Audio DSP initialization fallback to standard HTML5 audio:', err);
     }
-  }, [applyDspFilterParams, isVoiceClarityEnabled]);
+  }, [applyDspFilterParams, corsEnabled, isVoiceClarityEnabled]);
 
   const toggleVoiceClarity = () => {
     const nextVal = !isVoiceClarityEnabled;
@@ -180,18 +194,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const isSeekingRef = useRef(false);
   const seekTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanupDragListenersRef = useRef<(() => void) | null>(null);
-  const safeAudioUrl = React.useMemo(() => {
-    if (!audioUrl) return undefined;
-    try {
-      const parsed = new URL(audioUrl, window.location.origin);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        return parsed.toString();
-      }
-    } catch {
-      // Invalid URL
-    }
-    return undefined;
-  }, [audioUrl]);
+  const safeAudioUrl = React.useMemo(() => toSafeHttpUrl(audioUrl), [audioUrl]);
 
   const playbackSpeedRef = useRef(playbackSpeed);
   const volumeRef = useRef(volume);
@@ -260,6 +263,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   // Reset state when audioUrl changes
   useEffect(() => {
+    resetDsp();
     setIsPlaying(false);
     setProgress(0);
     setCurrentTime('00:00');
@@ -267,6 +271,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     setHoverTime(null);
     setHoverPosition(0);
     setLoadError(false);
+    setCorsEnabled(true);
+    retriedWithoutCorsRef.current = false;
     isSeekingRef.current = false;
 
     if (audioRef.current) {
@@ -279,12 +285,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audioRef.current.muted = isMutedRef.current;
       audioRef.current.load();
     }
-  }, [safeAudioUrl]);
+  }, [safeAudioUrl, resetDsp]);
 
   // Audio lifecycle event listeners
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+
+    audio.volume = volumeRef.current;
+    audio.muted = isMutedRef.current;
+    audio.playbackRate = playbackSpeedRef.current;
 
     const handleTimeUpdate = () => {
       // Do not overwrite progress while dispatcher is dragging the scrubber
@@ -321,6 +331,13 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     const handlePlay = () => setIsPlaying(true);
     const handlePause = () => setIsPlaying(false);
     const handleError = () => {
+      if (corsEnabled && !retriedWithoutCorsRef.current && audio.currentTime === 0) {
+        retriedWithoutCorsRef.current = true;
+        resetDsp();
+        setIsPlaying(false);
+        setCorsEnabled(false);
+        return;
+      }
       setIsPlaying(false);
       setLoadError(true);
     };
@@ -344,7 +361,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audio.removeEventListener('pause', handlePause);
       audio.removeEventListener('error', handleError);
     };
-  }, [getAudioDuration]);
+  }, [getAudioDuration, corsEnabled, resetDsp]);
 
   const togglePlay = () => {
     if (!audioRef.current) return;
@@ -553,28 +570,42 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     );
   }
 
+  if (!safeAudioUrl) {
+    return (
+      <div className="p-3.5 rounded-xl bg-amber-950/30 border border-amber-500/30 text-xs text-amber-300 font-mono flex items-center gap-2">
+        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+        <span>Invalid or unsupported audio evidence URL.</span>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 rounded-xl bg-obsidian-800/80 border border-white/10 space-y-3.5 shadow-xl">
       {/* Header with Title & Controls */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Volume2 className="w-4 h-4 text-red-400 animate-pulse" />
           <span className="text-xs font-semibold text-gray-200 tracking-wide">
             {title}
           </span>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={toggleVoiceClarity}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-all border ${
-              isVoiceClarityEnabled
+            disabled={!corsEnabled}
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-all border disabled:opacity-50 disabled:cursor-not-allowed ${
+              isVoiceClarityEnabled && corsEnabled
                 ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300 shadow-sm shadow-emerald-950/50'
                 : 'bg-white/5 border-white/10 text-gray-400 hover:text-gray-200'
             }`}
-            title="Voice Clarity Filter: High-pass (175Hz) cuts pocket friction/wind noise, Peaking (2.4kHz) clarifies speech"
+            title={
+              corsEnabled
+                ? 'Voice Clarity Filter: High-pass (175Hz) cuts pocket friction/wind noise, Peaking (2.4kHz) clarifies speech'
+                : 'DSP bypassed for compatibility with non-CORS audio host'
+            }
           >
-            <Sparkles className={`w-3 h-3 ${isVoiceClarityEnabled ? 'text-emerald-400' : 'text-gray-400'}`} />
-            <span>Clarity: {isVoiceClarityEnabled ? 'ON' : 'OFF'}</span>
+            <Sparkles className={`w-3 h-3 ${isVoiceClarityEnabled && corsEnabled ? 'text-emerald-400' : 'text-gray-400'}`} />
+            <span>Clarity: {!corsEnabled ? 'BYPASSED' : isVoiceClarityEnabled ? 'ON' : 'OFF'}</span>
           </button>
           <button
             onClick={togglePlaybackSpeed}
@@ -597,14 +628,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       </div>
 
       <audio
+        key={corsEnabled ? 'cors' : 'no-cors'}
         ref={audioRef}
         src={safeAudioUrl}
         preload="metadata"
-        crossOrigin="anonymous"
-        onError={() => {
-          setIsPlaying(false);
-          setLoadError(true);
-        }}
+        {...(corsEnabled ? { crossOrigin: 'anonymous' as const } : {})}
       />
 
       {loadError ? (
@@ -615,7 +643,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       ) : (
         <div className="space-y-2.5">
           {/* Main Controls Row */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {/* Play/Pause */}
             <button
               onClick={togglePlay}
@@ -650,7 +678,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
             </button>
 
             {/* Redesigned High-Precision Audio Scroll / Seek Bar */}
-            <div className="flex-1 space-y-1">
+            <div className="flex-1 min-w-[140px] space-y-1">
               <div
                 ref={trackRef}
                 onMouseDown={handleTrackMouseDown}
@@ -664,7 +692,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 {hoverTime && hoverPosition !== null && (
                   <div
                     className="absolute -top-6 px-1.5 py-0.5 rounded bg-black/95 border border-white/20 text-[10px] font-mono font-semibold text-gray-200 pointer-events-none transform -translate-x-1/2 shadow-lg"
-                    style={{ left: `${hoverPosition}%` }}
+                    style={{ left: `${Math.min(94, Math.max(6, hoverPosition))}%` }}
                   >
                     {hoverTime}
                   </div>

@@ -634,6 +634,7 @@ export class JourneyService {
       .catch(() => ({ rows: [] as any[] }));
 
     for (const s of linkedSos.rows) {
+      EscalationService.clearActiveLadder(Number(s.id));
       broadcastSosStatus({
         alertId: s.id,
         userId: s.user_id,

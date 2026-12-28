@@ -33,6 +33,65 @@ let pendingMasterUpload: { alertId: string | number; filePath: string } | null =
 
 const TOTAL_DURATION_SEC = 30;
 const MIC_PERMISSION_PROMPTED_KEY = '@safora_mic_permission_prompted';
+const PENDING_MASTER_AUDIO_KEY = '@safora_pending_master_audio';
+const MAX_PENDING_MASTER_AUDIO = 5;
+const MAX_PENDING_AUDIO_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_PENDING_AUDIO_RETRIES = 5;
+
+interface PendingMasterAudioEntry {
+  alertId: string | number;
+  filePath: string;
+  queuedAt: number;
+  retries?: number;
+}
+
+let isRecoveringEvidence = false;
+
+async function readPendingMasterAudioQueue(): Promise<PendingMasterAudioEntry[]> {
+  try {
+    const raw = await AsyncStorage.getItem(PENDING_MASTER_AUDIO_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function savePendingMasterAudioQueue(
+  queue: PendingMasterAudioEntry[],
+): Promise<void> {
+  try {
+    if (queue.length === 0) {
+      await AsyncStorage.removeItem(PENDING_MASTER_AUDIO_KEY);
+    } else {
+      await AsyncStorage.setItem(
+        PENDING_MASTER_AUDIO_KEY,
+        JSON.stringify(queue.slice(-MAX_PENDING_MASTER_AUDIO)),
+      );
+    }
+  } catch {}
+}
+
+async function persistFailedMasterAudio(
+  alertId: string | number,
+  filePath: string,
+): Promise<void> {
+  if (!alertId || !filePath) return;
+  const list = await readPendingMasterAudioQueue();
+  if (list.some(e => e.filePath === filePath && String(e.alertId) === String(alertId))) {
+    return;
+  }
+  list.push({ alertId, filePath, queuedAt: Date.now() });
+  await savePendingMasterAudioQueue(list);
+}
+
+async function deleteLocalAudioFileSafe(filePath: string): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    await NativeModules.SafeWalkService?.deleteLocalAudioFile?.(filePath);
+  } catch {}
+}
 
 export class AudioRecorderService {
   /**
@@ -266,6 +325,20 @@ export class AudioRecorderService {
               return;
             }
             isRecording = true;
+            if (pipelineIntervalTimer) {
+              clearTimeout(pipelineIntervalTimer);
+            }
+            pipelineIntervalTimer = setTimeout(async () => {
+              if (myGen !== pipelineGeneration) return;
+              if (isRecording) {
+                console.log(
+                  `[AudioRecorder] Fallback JS timer triggered after ${totalSeconds}s`,
+                );
+                await AudioRecorderService.stopAndUpload(currentPipelineAlertId);
+              } else {
+                AudioRecorderService.cleanupPipeline();
+              }
+            }, (totalSeconds + 1) * 1000);
           } catch (fallbackErr) {
             console.error(
               '[AudioRecorder] Fallback recorder failed too:',
@@ -475,6 +548,7 @@ export class AudioRecorderService {
   private static async uploadAndAttachMaster(
     alertId: string | number,
     filePath: string,
+    options?: { skipPersistOnFail?: boolean },
   ): Promise<string | null> {
     try {
       console.log(
@@ -490,6 +564,7 @@ export class AudioRecorderService {
           `[AudioRecorder] Master audio evidence successfully attached to alert ${alertId}:`,
           audioUrl,
         );
+        await deleteLocalAudioFileSafe(filePath);
       }
       return audioUrl;
     } catch (err) {
@@ -497,6 +572,9 @@ export class AudioRecorderService {
         '[AudioRecorder] Failed to upload master audio evidence:',
         err,
       );
+      if (!options?.skipPersistOnFail) {
+        await persistFailedMasterAudio(alertId, filePath);
+      }
       return null;
     }
   }
@@ -613,10 +691,89 @@ export class AudioRecorderService {
   }
 
   /**
-   * Cold start watchdog hook (no-op; pending evidence key removed as unused)
+   * Retry uploading any master WAV recordings that failed while offline or on transient error.
    */
   static async recoverPendingEvidence(): Promise<void> {
-    return;
+    if (isRecoveringEvidence) return;
+    isRecoveringEvidence = true;
+    try {
+      const queue = await readPendingMasterAudioQueue();
+      if (queue.length === 0) return;
+      const remaining: PendingMasterAudioEntry[] = [];
+      const now = Date.now();
+      let stopOnAuth = false;
+      for (const entry of queue) {
+        const retries = entry.retries ?? 0;
+        const ageMs = entry.queuedAt > 0 ? now - entry.queuedAt : 0;
+        if (
+          ageMs > MAX_PENDING_AUDIO_AGE_MS ||
+          retries >= MAX_PENDING_AUDIO_RETRIES
+        ) {
+          console.warn(
+            `[AudioRecorder] Dropping expired/exhausted pending master audio (ageMs=${ageMs}, retries=${retries}) for alert ${entry.alertId}`,
+          );
+          await deleteLocalAudioFileSafe(entry.filePath);
+          continue;
+        }
+        if (stopOnAuth) {
+          remaining.push(entry);
+          continue;
+        }
+        try {
+          const uri = entry.filePath.startsWith('file://')
+            ? entry.filePath
+            : `file://${entry.filePath}`;
+          const { audioUrl } = await SosService.uploadAudio(uri);
+          if (audioUrl && entry.alertId) {
+            await SosService.attachAudioToAlert(entry.alertId, audioUrl);
+            await deleteLocalAudioFileSafe(entry.filePath);
+            console.log(
+              `[AudioRecorder] Recovered pending master audio for alert ${entry.alertId}`,
+            );
+          } else {
+            const nextRetries = retries + 1;
+            if (nextRetries >= MAX_PENDING_AUDIO_RETRIES) {
+              console.warn(
+                `[AudioRecorder] Dropping pending master audio after ${nextRetries} retries for alert ${entry.alertId}`,
+              );
+              await deleteLocalAudioFileSafe(entry.filePath);
+            } else {
+              remaining.push({ ...entry, retries: nextRetries });
+            }
+          }
+        } catch (err: any) {
+          const status = err?.response?.status;
+          if (status === 401) {
+            stopOnAuth = true;
+            remaining.push(entry);
+          } else if (
+            status === 400 ||
+            status === 403 ||
+            status === 404 ||
+            status === 413 ||
+            status === 422
+          ) {
+            console.warn(
+              `[AudioRecorder] Dropping unrecoverable master audio (HTTP ${status}) for alert ${entry.alertId}`,
+            );
+            await deleteLocalAudioFileSafe(entry.filePath);
+          } else {
+            const nextRetries = retries + 1;
+            if (nextRetries >= MAX_PENDING_AUDIO_RETRIES) {
+              console.warn(
+                `[AudioRecorder] Dropping pending master audio after ${nextRetries} retries for alert ${entry.alertId}`,
+              );
+              await deleteLocalAudioFileSafe(entry.filePath);
+            } else {
+              remaining.push({ ...entry, retries: nextRetries });
+            }
+          }
+        }
+      }
+      await savePendingMasterAudioQueue(remaining);
+    } finally {
+      isRecoveringEvidence = false;
+    }
   }
 
   static isCurrentlyRecording(): boolean {

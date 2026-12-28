@@ -225,7 +225,7 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
   weather,
   isLoading = false,
 }) => {
-  const hour = new Date().getHours();
+  const [hour, setHour] = useState(() => new Date().getHours());
   const greeting = getGreeting(hour);
   const firstName = useMemo(() => {
     const clean = (userName || '').trim();
@@ -242,10 +242,21 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
   );
 
   useEffect(() => {
+    const interval = setInterval(() => {
+      const currentHour = new Date().getHours();
+      setHour(prev => (prev === currentHour ? prev : currentHour));
+    }, 60000);
     const sub = AppState.addEventListener('change', nextState => {
       setIsAppActive(nextState === 'active');
+      if (nextState === 'active') {
+        const currentHour = new Date().getHours();
+        setHour(prev => (prev === currentHour ? prev : currentHour));
+      }
     });
-    return () => sub.remove();
+    return () => {
+      clearInterval(interval);
+      sub.remove();
+    };
   }, []);
 
   // GPU-accelerated animated values per weather layer

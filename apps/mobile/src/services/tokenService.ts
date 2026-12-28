@@ -96,6 +96,8 @@ export function getJwtIssuedAtMs(token: string | null | undefined): number | nul
  * Prevents refresh-token reuse revocation after a background native SOS
  * (widget / tile / volume / guard) rotated the token while JS was closed.
  */
+let tokenGeneration = 0;
+
 let reconcilePromise: Promise<{
   adopted: boolean;
   token: string | null;
@@ -126,12 +128,16 @@ async function reconcileTokensWithNativeInner(): Promise<{
   if (typeof mod?.getNativeTokens !== 'function') {
     return { adopted: false, token: null, refreshToken: null };
   }
+  const startGen = tokenGeneration;
   try {
     const isGuest = (await AsyncStorage.getItem('@safora_is_guest')) === 'true';
-    if (isGuest) {
+    if (isGuest || startGen !== tokenGeneration) {
       return { adopted: false, token: null, refreshToken: null };
     }
     const native = await mod.getNativeTokens();
+    if (startGen !== tokenGeneration) {
+      return { adopted: false, token: null, refreshToken: null };
+    }
     const nativeToken =
       typeof native?.token === 'string' ? native.token.trim() : '';
     const nativeRefresh =
@@ -143,6 +149,9 @@ async function reconcileTokensWithNativeInner(): Promise<{
       getAccessToken(),
       getRefreshToken(),
     ]);
+    if (startGen !== tokenGeneration) {
+      return { adopted: false, token: null, refreshToken: null };
+    }
 
     if (!nativeRefresh && !nativeToken) {
       return { adopted: false, token: jsToken, refreshToken: jsRefresh };
@@ -160,6 +169,11 @@ async function reconcileTokensWithNativeInner(): Promise<{
       Boolean(nativeRefresh);
     const nativeIat = nativeValid ? (getJwtIssuedAtMs(nativeToken) ?? 0) : -1;
     const jsIat = jsToken ? (getJwtIssuedAtMs(jsToken) ?? 0) : -1;
+
+    // Never resurrect native tokens if logout cleared JS session or a write intervened
+    if (startGen !== tokenGeneration) {
+      return { adopted: false, token: null, refreshToken: null };
+    }
 
     // Native is strictly newer (e.g. rotated by background SOS while app was killed)
     if (nativeValid && nativeIat > jsIat) {
@@ -277,13 +291,30 @@ export async function setAuthTokens(
   accessToken: string,
   refreshToken?: string | null,
 ): Promise<boolean> {
+  tokenGeneration += 1;
+  // Snapshot previous refresh token so a failed access-token write can roll back cleanly
+  const prevRefresh = refreshToken ? await getRefreshToken().catch(() => null) : null;
   // Write refresh token BEFORE access token so a mid-write crash/race never leaves newAccess + oldRefresh
   const refreshOk = refreshToken ? await setRefreshToken(refreshToken) : true;
+  if (!refreshOk) {
+    console.warn('[tokenService] Failed to persist refresh token; aborting access token update');
+    return false;
+  }
   const accessOk = await setAccessToken(accessToken);
+  if (!accessOk && refreshToken) {
+    console.warn('[tokenService] Failed to persist access token after refresh token write; rolling back refresh token');
+    if (prevRefresh) {
+      await setRefreshToken(prevRefresh).catch(() => {});
+    } else {
+      await Keychain.resetGenericPassword({ service: REFRESH_TOKEN_SERVICE }).catch(() => {});
+    }
+    return false;
+  }
   return accessOk && refreshOk;
 }
 
 export async function clearAuthTokens(): Promise<void> {
+  tokenGeneration += 1;
   await Promise.all([
     Keychain.resetGenericPassword({ service: ACCESS_TOKEN_SERVICE }).catch(
       () => {},

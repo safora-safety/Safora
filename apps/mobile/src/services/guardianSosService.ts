@@ -66,7 +66,6 @@ class GuardianSosService {
   private listeners = new Set<StateListener>();
   private unsubscribers: (() => void)[] = [];
   private chunkSubscription: any = null;
-  private masterTimer: any = null;
   private chunkFallbackTimer: any = null;
   private gapSkipTimer: any = null;
   private isInitialized = false;
@@ -226,19 +225,6 @@ class GuardianSosService {
       String(this.state.activeEmergency.alertId) !== String(chunk.alertId)
     ) {
       return;
-    }
-
-    if (!this.state.activeEmergency) {
-      this.state.activeEmergency = {
-        alertId: chunk.alertId,
-        userId: 0,
-        userName: 'Companion in Distress',
-        latitude: 0,
-        longitude: 0,
-        audioUrl: null,
-        timestamp: chunk.timestamp || new Date().toISOString(),
-      };
-      joinSosAlertRoom(chunk.alertId);
     }
 
     const exists = this.state.chunks.some(c => c.seq === chunk.seq);
@@ -409,18 +395,45 @@ class GuardianSosService {
     ) {
       return;
     }
-    if (this.masterTimer) {
-      clearInterval(this.masterTimer);
-      this.masterTimer = null;
-    }
+    try {
+      Sound.removePlayBackListener();
+      Sound.removePlaybackEndListener();
+    } catch {}
 
     try {
+      Sound.addPlayBackListener(meta => {
+        if (myGen !== this.audioGeneration) return;
+        const posSec = Math.max(0, Math.floor((meta?.currentPosition || 0) / 1000));
+        if (posSec !== this.state.masterPlaybackSeconds) {
+          this.state = {
+            ...this.state,
+            masterPlaybackSeconds: posSec,
+          };
+          this.notify();
+        }
+        if (
+          meta &&
+          meta.duration > 0 &&
+          meta.currentPosition >= meta.duration
+        ) {
+          this.stopMasterAudio();
+        }
+      });
+      Sound.addPlaybackEndListener(() => {
+        if (myGen !== this.audioGeneration) return;
+        this.stopMasterAudio();
+      });
+
       await Sound.startPlayer(audioUrl);
       if (
         myGen !== this.audioGeneration ||
         !this.state.activeEmergency ||
         String(this.state.activeEmergency.alertId) !== String(expectedAlertId)
       ) {
+        try {
+          Sound.removePlayBackListener();
+          Sound.removePlaybackEndListener();
+        } catch {}
         Sound.stopPlayer().catch(() => {});
         return;
       }
@@ -430,24 +443,11 @@ class GuardianSosService {
         masterPlaybackSeconds: 0,
       };
       this.notify();
-
-      this.masterTimer = setInterval(() => {
-        if (myGen !== this.audioGeneration) {
-          clearInterval(this.masterTimer);
-          this.masterTimer = null;
-          return;
-        }
-        if (this.state.masterPlaybackSeconds >= 30) {
-          this.stopMasterAudio();
-        } else {
-          this.state = {
-            ...this.state,
-            masterPlaybackSeconds: this.state.masterPlaybackSeconds + 1,
-          };
-          this.notify();
-        }
-      }, 1000);
     } catch (err) {
+      try {
+        Sound.removePlayBackListener();
+        Sound.removePlaybackEndListener();
+      } catch {}
       console.warn(
         '[GuardianSosService] Failed to play master audio with native player:',
         err,
@@ -460,10 +460,10 @@ class GuardianSosService {
       this.audioGeneration++;
     }
     const myGen = this.audioGeneration;
-    if (this.masterTimer) {
-      clearInterval(this.masterTimer);
-      this.masterTimer = null;
-    }
+    try {
+      Sound.removePlayBackListener();
+      Sound.removePlaybackEndListener();
+    } catch {}
     try {
       await Sound.stopPlayer();
     } catch {}

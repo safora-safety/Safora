@@ -137,8 +137,25 @@ export async function requestLocationPermission(): Promise<boolean> {
   return false;
 }
 
-const saveLastKnown = async (loc: LocationCoordinates) => {
+const saveLastKnown = async (
+  loc: LocationCoordinates,
+  options?: { isCoarseFallback?: boolean },
+) => {
   try {
+    if (options?.isCoarseFallback) {
+      const existingRaw = await AsyncStorage.getItem(LAST_KNOWN_LOCATION_KEY);
+      if (existingRaw) {
+        const existing = JSON.parse(existingRaw);
+        if (
+          existing &&
+          Number.isFinite(existing.latitude) &&
+          Number.isFinite(existing.longitude) &&
+          (existing.isLive || (Number.isFinite(existing.accuracy) && existing.accuracy < 1000))
+        ) {
+          return;
+        }
+      }
+    }
     await AsyncStorage.setItem(LAST_KNOWN_LOCATION_KEY, JSON.stringify(loc));
   } catch {}
 };
@@ -171,7 +188,7 @@ async function fetchCoarseIpCoordinates(): Promise<LocationCoordinates | null> {
         areaName: area,
         isLive: false,
       };
-      saveLastKnown(loc);
+      await saveLastKnown(loc, { isCoarseFallback: true });
       return loc;
     }
   } catch {
@@ -257,7 +274,7 @@ export async function getCurrentCoordinates(options?: {
       resolve(loc);
     };
 
-    // 1. Fast check: retrieve system's cached position (maximumAge: 1 hr) so first install doesn't lag
+    // 1. Fast check: retrieve system's cached position (60s high-accuracy / 5 min coarse) so first install doesn't lag
     Geolocation.getCurrentPosition(
       cachedPos => {
         const lat = cachedPos.coords.latitude;
@@ -387,7 +404,11 @@ export function watchUserLocation(
           isLive: true,
         });
       },
-      () => {},
+      err => {
+        if (__DEV__) {
+          console.warn('[locationService] watchUserLocation error:', err);
+        }
+      },
       { enableHighAccuracy, distanceFilter: 5, interval: 3000 },
     );
   };

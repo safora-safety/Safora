@@ -29,12 +29,17 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
   const [isCompleted, setIsCompleted] = useState(false);
   const progressAnim = useRef(new Animated.Value(0)).current;
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const resetTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     return () => {
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
+      }
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = null;
       }
     };
   }, []);
@@ -44,6 +49,10 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
+    }
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
     }
     setIsHolding(true);
     Vibration.vibrate(40);
@@ -58,8 +67,13 @@ export const HoldToConfirmButton: React.FC<HoldToConfirmButtonProps> = ({
 
     timerRef.current = setTimeout(() => {
       setIsCompleted(true);
+      setIsHolding(false);
       Vibration.vibrate([0, 80, 50, 120]);
       onConfirmed();
+      resetTimerRef.current = setTimeout(() => {
+        setIsCompleted(false);
+        progressAnim.setValue(0);
+      }, 2500);
     }, holdDurationMs);
   };
 

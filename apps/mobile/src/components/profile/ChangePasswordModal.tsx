@@ -7,6 +7,7 @@ import {
   TextInput,
   TouchableOpacity,
   KeyboardAvoidingView,
+  ScrollView,
   Platform,
   ActivityIndicator,
   Alert,
@@ -143,7 +144,11 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           </View>
 
           {/* Form */}
-          <View style={styles.formContainer}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.formContainer}
+          >
             {formError && (
               <View
                 style={[
@@ -308,7 +313,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
                 )}
               </TouchableOpacity>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>

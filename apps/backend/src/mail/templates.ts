@@ -830,5 +830,36 @@ export function renderMailTemplate(
       );
       return { subject, text, html };
     }
+
+    case "email-changed": {
+      const name = sanitizePlainText(vars.name || "there", 80);
+      const newEmail = sanitizePlainText(vars.newEmail || "a new email address", 160);
+      const timestamp = formatDateReadable(vars.changedAt || new Date().toISOString());
+      const subject = "Your Safora account email was changed";
+      const text = [
+        `Hi ${name},`,
+        "",
+        `The email address on your Safora account was changed to ${newEmail} on ${timestamp}.`,
+        "",
+        "If you did not make this change, please contact Safora support immediately.",
+        "",
+        SAFETY_FOOTER_TEXT,
+      ].join("\n");
+      const html = wrapHtml(
+        "Account Email Changed",
+        `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">Hi ${escapeHtml(name)}, the email address on your Safora account was updated.</p>
+         ${renderDetailRows([
+           { label: "New Email", value: newEmail },
+           { label: "Changed At", value: timestamp },
+         ])}
+         ${renderCallout("If you did not make this change, contact Safora support immediately to secure your account.", "warning")}`,
+        {
+          tone: "warning",
+          badge: "Security Alert",
+          preheader: `Your Safora account email was changed to ${newEmail}.`,
+        },
+      );
+      return { subject, text, html };
+    }
   }
 }

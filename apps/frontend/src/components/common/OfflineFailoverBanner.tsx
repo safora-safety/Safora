@@ -55,7 +55,7 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
   return (
     <div
       role="alert"
-      className="bg-amber-500/15 border-b border-amber-500/40 px-4 py-2 text-amber-200 text-xs font-mono flex items-center justify-between sticky top-16 z-20 backdrop-blur-md animate-fade-in"
+      className="bg-amber-500/15 border-b border-amber-500/40 px-4 py-2 text-amber-200 text-xs font-mono flex items-center justify-between backdrop-blur-md animate-fade-in"
     >
       <div className="flex items-center gap-2.5">
         <WifiOff className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />

@@ -37,6 +37,8 @@ interface SaforaTriggersNative {
   isGuardModeRunning(): Promise<boolean>;
   isVolumeTriggerEnabled(): Promise<boolean>;
   openAccessibilitySettings(): Promise<boolean>;
+  canUseFullScreenIntent?(): Promise<boolean>;
+  openFullScreenIntentSettings?(): Promise<boolean>;
 }
 
 const DEFAULT_FLAVOR_INFO: NativeFlavorInfo = {
@@ -280,6 +282,28 @@ export async function openAccessibilitySettings(): Promise<boolean> {
     return Boolean(await mod.openAccessibilitySettings());
   } catch (err) {
     console.warn('[NativeTriggers] openAccessibilitySettings failed:', err);
+    return false;
+  }
+}
+
+export async function canUseFullScreenIntent(): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.canUseFullScreenIntent) return true;
+  try {
+    return Boolean(await mod.canUseFullScreenIntent());
+  } catch (err) {
+    console.warn('[NativeTriggers] canUseFullScreenIntent failed:', err);
+    return false;
+  }
+}
+
+export async function openFullScreenIntentSettings(): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.openFullScreenIntentSettings) return false;
+  try {
+    return Boolean(await mod.openFullScreenIntentSettings());
+  } catch (err) {
+    console.warn('[NativeTriggers] openFullScreenIntentSettings failed:', err);
     return false;
   }
 }

@@ -83,18 +83,6 @@ router.post(
       if (!req.user) throw new AppError("Unauthorized", 401);
       const { reason, durationMinutes, contactIds } = req.body;
 
-      // Cap concurrent active check-ins per user
-      const countRes = await db.query(
-        `SELECT COUNT(*) AS count FROM checkins WHERE user_id = $1 AND status = 'active';`,
-        [req.user.id],
-      );
-      if (parseInt(countRes.rows[0]?.count || "0", 10) >= MAX_ACTIVE_CHECKINS) {
-        throw new AppError(
-          `Maximum of ${MAX_ACTIVE_CHECKINS} active check-ins allowed at once`,
-          400,
-        );
-      }
-
       // Strictly validate supplied contactIds belong to the caller AND are accepted verified guardians
       let validContactIds: number[] = [];
       if (Array.isArray(contactIds) && contactIds.length > 0) {
@@ -114,14 +102,38 @@ router.post(
         validContactIds = requested;
       }
 
-      const result = await db.query(
-        `INSERT INTO checkins (user_id, reason, due_at, extensions, contact_ids, status)
-         VALUES ($1, $2, CURRENT_TIMESTAMP + make_interval(mins => $3::int), 0, $4::int[], 'active')
-         RETURNING *;`,
-        [req.user.id, reason || null, durationMinutes, validContactIds],
-      );
-
-      const row = result.rows[0];
+      // Atomically enforce MAX_ACTIVE_CHECKINS per user using a transaction-scoped advisory lock
+      const client = await db.connect();
+      let row: any;
+      try {
+        await client.query("BEGIN");
+        await client.query(`SELECT pg_advisory_xact_lock($1::bigint);`, [
+          9001000000 + Number(req.user.id),
+        ]);
+        const countRes = await client.query(
+          `SELECT COUNT(*) AS count FROM checkins WHERE user_id = $1 AND status = 'active';`,
+          [req.user.id],
+        );
+        if (parseInt(countRes.rows[0]?.count || "0", 10) >= MAX_ACTIVE_CHECKINS) {
+          throw new AppError(
+            `Maximum of ${MAX_ACTIVE_CHECKINS} active check-ins allowed at once`,
+            400,
+          );
+        }
+        const result = await client.query(
+          `INSERT INTO checkins (user_id, reason, due_at, extensions, contact_ids, status)
+           VALUES ($1, $2, CURRENT_TIMESTAMP + make_interval(mins => $3::int), 0, $4::int[], 'active')
+           RETURNING *;`,
+          [req.user.id, reason || null, durationMinutes, validContactIds],
+        );
+        row = result.rows[0];
+        await client.query("COMMIT");
+      } catch (txErr) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw txErr;
+      } finally {
+        client.release();
+      }
       WatchdogService.registerCheckin(Number(row.id), row.due_at);
 
       res.status(201).json({
@@ -164,20 +176,34 @@ router.post(
         [id, req.user.id],
       );
       const row = result.rows[0];
+      if (!row) {
+        throw new AppError("Check-in is already closed", 409);
+      }
       WatchdogService.unregisterCheckin(Number(row.id));
 
       // If check-in already triggered a watchdog SOS, resolve it & send idempotent all-clear
       if (row.sos_id) {
+        EscalationService.clearActiveLadder(Number(row.sos_id));
         const sosRes = await db
           .query(
             `UPDATE sos_alerts
-             SET status = 'resolved'
+             SET status = 'resolved',
+                 resolved_at = COALESCE(resolved_at, NOW())
              WHERE id = $1 AND user_id = $2 AND status <> 'resolved'
              RETURNING id, user_id, is_test;`,
             [row.sos_id, req.user.id],
           )
           .catch(() => ({ rows: [] as any[] }));
+        await db
+          .query(
+            `UPDATE threads
+             SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours')
+             WHERE kind = 'sos' AND ref_id = $1;`,
+            [Number(row.sos_id)],
+          )
+          .catch(() => {});
         for (const s of sosRes.rows) {
+          EscalationService.clearActiveLadder(Number(s.id));
           broadcastSosStatus({
             alertId: s.id,
             userId: s.user_id,

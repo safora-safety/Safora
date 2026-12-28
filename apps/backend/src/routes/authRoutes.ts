@@ -19,6 +19,8 @@ import {
 import { authMiddleware } from "../middleware/auth";
 import { validateBody } from "../middleware/validate";
 import {
+  createRateLimiter,
+  userOrIpKeyGenerator,
   registerIpRateLimiter,
   registerEmailRateLimiter,
   loginEmailRateLimiter,
@@ -46,6 +48,13 @@ import {
   resetPasswordSchema,
   deleteAccountSchema,
 } from "../validation/schemas";
+
+const profileUpdateRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many profile updates. Please try again later.",
+});
 
 const router = Router();
 
@@ -76,12 +85,18 @@ router.post(
   refresh,
 );
 router.post("/logout", logoutRateLimiter, validateBody(logoutSchema), logout);
-router.post("/logout-all", authMiddleware as any, logoutAll);
+router.post(
+  "/logout-all",
+  authMiddleware as any,
+  logoutRateLimiter,
+  logoutAll,
+);
 
 router.get("/me", authMiddleware as any, getMe);
 router.patch(
   "/profile",
   authMiddleware as any,
+  profileUpdateRateLimiter,
   validateBody(updateProfileSchema),
   updateProfile,
 );

@@ -25,10 +25,26 @@ import {
   batteryWarningSchema,
 } from "../validation/schemas";
 import {
+  createRateLimiter,
+  userOrIpKeyGenerator,
   journeyExtendRateLimiter,
   batteryWarningRateLimiter,
   journeyStatusReadRateLimiter,
 } from "../middleware/rateLimiter";
+
+const journeyStartRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many journey starts. Please try again shortly.",
+});
+
+const journeyLocationRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyGenerator: userOrIpKeyGenerator,
+  message: "Too many location updates. Please slow down.",
+});
 
 const router = Router();
 
@@ -39,9 +55,15 @@ router.patch("/config/corridor", requireAdmin as any, updateCorridorConfig);
 router.get("/escorting", getActiveEscort);
 router.get("/active", requireStaff as any, getActiveJourneys);
 router.get("/", requireStaff as any, getAllJourneys);
-router.post("/start", validateBody(startJourneySchema), startJourney);
+router.post(
+  "/start",
+  journeyStartRateLimiter,
+  validateBody(startJourneySchema),
+  startJourney,
+);
 router.patch(
   "/:id/location",
+  journeyLocationRateLimiter,
   validateBody(updateLocationSchema),
   updateLocation,
 );

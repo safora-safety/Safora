@@ -11,6 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import { useAuthStore } from '../store/authStore';
 import { colors } from '../theme/colors';
 import { Feather } from '../components/common/Icon';
@@ -29,6 +30,7 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
   );
+  const isFocused = useIsFocused();
   const { user, isGuest, updateProfile, isLoading } = useAuthStore();
 
   // Determine if we're in a mandatory flow (no back stack) vs opened from Settings
@@ -58,14 +60,14 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
   // Block hardware back button when Terms is mandatory (no back stack)
   // so the user cannot bypass the consent screen
   useEffect(() => {
-    if (canGoBack) return; // Allow back when opened from Settings
+    if (canGoBack || !isFocused) return; // Allow back when opened from Settings or not focused
 
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       // Return true to prevent default back behavior
       return true;
     });
     return () => handler.remove();
-  }, [canGoBack]);
+  }, [canGoBack, isFocused]);
 
   const handleSubmit = async () => {
     setErrorMsg(null);
@@ -180,8 +182,8 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
           <Text style={styles.bodyText}>
             • <Text style={styles.bold}>Community Reports:</Text> Hazard
             reports, categories, and photos you choose to submit to the
-            community safety radar. You can toggle Report Anonymously to hide
-            your profile name on the public map.
+            community safety radar. Reports are anonymous by default unless
+            you opt in with "Show my first name publicly".
           </Text>
           <Text style={styles.bodyText}>
             • <Text style={styles.bold}>Emergency Audio:</Text> Optional

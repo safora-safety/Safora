@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -108,9 +110,14 @@ export const PlaceAuditModal: React.FC<PlaceAuditModalProps> = ({
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!submitting) onClose();
+      }}
     >
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View
           style={[
             styles.sheet,
@@ -131,12 +138,17 @@ export const PlaceAuditModal: React.FC<PlaceAuditModalProps> = ({
                 {coordinates.longitude.toFixed(4)}°E
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} accessibilityLabel="Close place audit modal">
+            <TouchableOpacity
+              onPress={onClose}
+              disabled={submitting}
+              style={submitting ? { opacity: 0.4 } : undefined}
+              accessibilityLabel="Close place audit modal"
+            >
               <Feather name="x" size={20} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 14 }}>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 14 }}>
             {AUDIT_FACTORS.map(factor => {
               const current = scores[factor.key];
               return (
@@ -235,7 +247,7 @@ export const PlaceAuditModal: React.FC<PlaceAuditModalProps> = ({
             )}
           </TouchableOpacity>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

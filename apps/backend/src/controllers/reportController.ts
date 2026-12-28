@@ -46,6 +46,8 @@ export async function createReport(
 ): Promise<void> {
   try {
     const body = req.body || {};
+    const isStaff =
+      req.user && (req.user.role === "admin" || req.user.role === "moderator");
     const report = await ReportService.createReport({
       userId: req.user?.id || null,
       category: body.category,
@@ -69,14 +71,13 @@ export async function createReport(
           }
         : null,
       source:
-        body.source ||
-        (req.user?.role === "admin"
-          ? "admin_dispatch"
-          : "community_crowdsource"),
+        isStaff && body.source
+          ? body.source
+          : req.user?.role === "admin"
+            ? "admin_dispatch"
+            : "community_crowdsource",
     });
 
-    const isStaff =
-      req.user && (req.user.role === "admin" || req.user.role === "moderator");
     const formatted = isStaff
       ? ReportModel.toStaff(report)
       : ReportModel.toPublic(report);

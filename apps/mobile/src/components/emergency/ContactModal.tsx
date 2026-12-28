@@ -72,7 +72,6 @@ export const ContactModal: React.FC<ContactModalProps> = ({
   const [isCheckingEmail, setIsCheckingEmail] = useState(false);
   const [hasAccount, setHasAccount] = useState<boolean | null>(null);
   const [checkError, setCheckError] = useState(false);
-  const [guardianName, setGuardianName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const checkSeqRef = useRef(0);
 
@@ -108,7 +107,6 @@ export const ContactModal: React.FC<ContactModalProps> = ({
     setFormError(null);
     setHasAccount(null);
     setCheckError(false);
-    setGuardianName(null);
   }, [initialData, visible]);
 
   // Debounced email check against Safora DB
@@ -124,7 +122,6 @@ export const ContactModal: React.FC<ContactModalProps> = ({
       setIsCheckingEmail(false);
       setHasAccount(null);
       setCheckError(false);
-      setGuardianName(null);
       return;
     }
 
@@ -137,11 +134,9 @@ export const ContactModal: React.FC<ContactModalProps> = ({
           if (res.error) {
             setCheckError(true);
             setHasAccount(null);
-            setGuardianName(null);
           } else {
             setCheckError(false);
             setHasAccount(res.exists);
-            setGuardianName(res.name || null);
           }
         }
       } finally {
@@ -214,7 +209,9 @@ export const ContactModal: React.FC<ContactModalProps> = ({
       visible={visible}
       animationType="slide"
       transparent
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!isSaving) onClose();
+      }}
     >
       <KeyboardAvoidingView
         style={styles.modalOverlay}
@@ -241,7 +238,11 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                 Will receive priority SOS notifications and live GPS tracking
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              disabled={isSaving}
+              style={[styles.closeBtn, isSaving && { opacity: 0.4 }]}
+            >
               <Feather name="x" size={20} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -377,8 +378,8 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                     style={{ marginRight: 6 }}
                   />
                   <Text style={[styles.badgeWarningText, { flex: 1 }]}>
-                    Direct SMS Only • Guardian is not registered on Safora yet.
-                    They will receive cellular SMS text alerts.
+                    Manual SMS Only • Guardian is not registered on Safora yet.
+                    Use the manual SMS composer until they join Safora.
                   </Text>
                 </View>
               )}
@@ -562,9 +563,11 @@ export const ContactModal: React.FC<ContactModalProps> = ({
                 {
                   backgroundColor: colors.backgroundInput,
                   borderColor: colors.border,
+                  opacity: isSaving ? 0.5 : 1,
                 },
               ]}
               onPress={onClose}
+              disabled={isSaving}
             >
               <Text
                 style={[styles.cancelBtnText, { color: colors.textSecondary }]}

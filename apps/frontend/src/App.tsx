@@ -79,9 +79,11 @@ export class ErrorBoundary extends React.Component<
               <AlertTriangle className="w-5 h-5 text-red-400 inline" /> SAFORA Application Runtime Error
             </h2>
             <p className="text-xs text-red-200">{this.state.error?.message}</p>
-            <pre className="text-[11px] p-4 rounded-xl bg-black/60 overflow-x-auto text-red-300 max-h-60">
-              {this.state.error?.stack}
-            </pre>
+            {import.meta.env.DEV && this.state.error?.stack && (
+              <pre className="text-[11px] p-4 rounded-xl bg-black/60 overflow-x-auto text-red-300 max-h-60">
+                {this.state.error.stack}
+              </pre>
+            )}
             <button
               onClick={() => {
                 localStorage.removeItem(TOKEN_KEY);
@@ -143,24 +145,28 @@ const AdminLayout: React.FC = () => {
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
       />
-      <OfflineFailoverBanner />
-      <SosBannerAlert />
       <div className="flex-1 flex relative">
         <Sidebar
           isOpenMobile={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
         />
-        <main className="flex-1 overflow-x-hidden min-h-[calc(100vh-4rem)] w-full max-w-full">
-          <Suspense
-            fallback={
-              <div className="min-h-[400px] flex items-center justify-center text-indigo-400 font-mono text-xs">
-                Loading Operations Canvas...
-              </div>
-            }
-          >
-            <Outlet />
-          </Suspense>
-        </main>
+        <div className="flex-1 flex flex-col min-w-0">
+          <div className="sticky top-16 z-20 flex flex-col">
+            <OfflineFailoverBanner />
+            <SosBannerAlert />
+          </div>
+          <main className="flex-1 overflow-x-hidden min-h-[calc(100vh-4rem)] w-full max-w-full">
+            <Suspense
+              fallback={
+                <div className="min-h-[400px] flex items-center justify-center text-indigo-400 font-mono text-xs">
+                  Loading Operations Canvas...
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
+          </main>
+        </div>
       </div>
 
       <CommandPalette
@@ -271,7 +277,7 @@ const AppRoutes: React.FC = () => {
       </Route>
 
       {/* Fallback route */}
-      <Route path="*" element={<Navigate to="/login" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 };

@@ -3,6 +3,7 @@ import { User, UserRole } from '@safora/shared-types';
 import { Badge, BadgeVariant } from '../common/Badge';
 import { Pagination } from '../common/Pagination';
 import { UserAvatar } from '../common/UserAvatar';
+import { formatSafeDate } from '../../utils/coord';
 import { RefreshCw, Eye, Shield, UserX, UserCheck, Check, AlertTriangle, Flag, Clock } from 'lucide-react';
 
 type DirectoryUser = User & {
@@ -138,7 +139,7 @@ export const UserTable: React.FC<UserTableProps> = ({
                         </div>
                         {isDeletionPending && deletionScheduledFor && (
                           <span className="text-[10px] font-mono text-amber-300/90">
-                            Scheduled: {new Date(deletionScheduledFor).toLocaleDateString(undefined, {
+                            Scheduled: {formatSafeDate(deletionScheduledFor, {
                               month: 'short',
                               day: 'numeric',
                               year: 'numeric',
@@ -161,13 +162,11 @@ export const UserTable: React.FC<UserTableProps> = ({
 
                     {/* Created At */}
                     <td className="py-4 px-6 font-mono text-gray-400 text-[11px]">
-                      {user.createdAt
-                        ? new Date(user.createdAt).toLocaleDateString(undefined, {
-                            year: 'numeric',
-                            month: 'short',
-                            day: 'numeric',
-                          })
-                        : '—'}
+                      {formatSafeDate(user.createdAt, {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
                     </td>
 
                     {/* Actions */}

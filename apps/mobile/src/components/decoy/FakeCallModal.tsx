@@ -187,7 +187,7 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
                     <Feather
                       name="globe"
                       size={12}
-                      color={language === 'en' ? '#0F172A' : '#94A3B8'}
+                      color={language === 'en' ? '#FFFFFF' : '#94A3B8'}
                     />
                     <Text
                       style={[
@@ -218,7 +218,7 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
                     <Feather
                       name="globe"
                       size={12}
-                      color={language === 'hi' ? '#0F172A' : '#94A3B8'}
+                      color={language === 'hi' ? '#FFFFFF' : '#94A3B8'}
                     />
                     <Text
                       style={[
@@ -329,7 +329,12 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
                 </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.gridBtn}>
+              <TouchableOpacity
+                style={[styles.gridBtn, styles.gridBtnDisabled]}
+                disabled
+                accessibilityState={{ disabled: true }}
+                accessibilityLabel="Keypad unavailable in decoy call"
+              >
                 <Feather name="grid" size={22} color="#FFFFFF" />
                 <Text style={styles.gridBtnLabel}>Keypad</Text>
               </TouchableOpacity>
@@ -363,12 +368,22 @@ export const FakeCallModal: React.FC<FakeCallModalProps> = ({
                 </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.gridBtn}>
+              <TouchableOpacity
+                style={[styles.gridBtn, styles.gridBtnDisabled]}
+                disabled
+                accessibilityState={{ disabled: true }}
+                accessibilityLabel="FaceTime unavailable in decoy call"
+              >
                 <Feather name="video" size={22} color="#FFFFFF" />
                 <Text style={styles.gridBtnLabel}>FaceTime</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.gridBtn}>
+              <TouchableOpacity
+                style={[styles.gridBtn, styles.gridBtnDisabled]}
+                disabled
+                accessibilityState={{ disabled: true }}
+                accessibilityLabel="Contacts unavailable in decoy call"
+              >
                 <Feather name="users" size={22} color="#FFFFFF" />
                 <Text style={styles.gridBtnLabel}>Contacts</Text>
               </TouchableOpacity>
@@ -607,6 +622,9 @@ const styles = StyleSheet.create({
   },
   gridBtnActive: {
     backgroundColor: '#FFFFFF',
+  },
+  gridBtnDisabled: {
+    opacity: 0.4,
   },
   gridBtnEmoji: {
     fontSize: 24,

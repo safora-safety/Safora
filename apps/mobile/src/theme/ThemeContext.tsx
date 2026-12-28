@@ -23,7 +23,7 @@ interface ThemeContextType {
 const THEME_STORAGE_KEY = '@safora_theme_mode';
 
 const ThemeContext = createContext<ThemeContextType>({
-  themeMode: 'system',
+  themeMode: 'dark',
   isDark: true,
   colors: darkColors,
   setThemeMode: async () => {},
@@ -35,7 +35,6 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({
 }) => {
   const systemColorScheme = useColorScheme();
   const [themeMode, setThemeModeState] = useState<ThemeMode>('dark');
-  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -46,8 +45,6 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({
         }
       } catch {
         // Fallback to default
-      } finally {
-        setIsLoaded(true);
       }
     })();
   }, []);

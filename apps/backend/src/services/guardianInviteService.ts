@@ -359,8 +359,9 @@ export class GuardianInviteService {
       id: r.id,
       wardUserId: r.ward_user_id,
       wardName: r.ward_name,
-      wardEmail: r.ward_email,
-      wardPhone: r.ward_phone,
+      ...(r.status === "accepted"
+        ? { wardEmail: r.ward_email, wardPhone: r.ward_phone }
+        : {}),
       relationship: r.relationship || undefined,
       status: r.status,
       priorityTier: Number(r.priority_tier) || 1,
@@ -420,6 +421,15 @@ export class GuardianInviteService {
 
     const guardian = await UserRepository.findById(guardianUserId);
     const guardianName = guardian?.name || "A guardian";
+    ChatService.removeMutualContactForGuardian(
+      wardUserId,
+      guardianUserId,
+    ).catch((err) => {
+      console.warn(
+        "[GuardianInviteService] Failed to clean up mutual chat contact on leave:",
+        err instanceof Error ? err.message : String(err),
+      );
+    });
     await SosRepository.createNotification({
       userId: wardUserId,
       senderId: guardianUserId,

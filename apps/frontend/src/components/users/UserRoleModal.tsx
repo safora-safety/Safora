@@ -43,7 +43,9 @@ export const UserRoleModal: React.FC<UserRoleModalProps> = ({
   return (
     <Modal
       isOpen={Boolean(user)}
-      onClose={onClose}
+      onClose={() => {
+        if (!isLoading) onClose();
+      }}
       title={`Modify Role: ${user.name}`}
       maxWidth="sm"
     >
@@ -80,14 +82,17 @@ export const UserRoleModal: React.FC<UserRoleModalProps> = ({
 
         <div className="flex items-center justify-end gap-3 pt-2">
           <button
+            type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl bg-obsidian-700 hover:bg-obsidian-600 text-white text-xs font-semibold transition-colors"
+            disabled={isLoading}
+            className="px-3.5 py-2 rounded-xl bg-obsidian-700 hover:bg-obsidian-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={onSaveRole}
-            disabled={isLoading}
+            disabled={isLoading || selectedRole === user.role}
             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
           >
             {isLoading && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}

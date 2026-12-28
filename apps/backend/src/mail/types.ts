@@ -3,6 +3,7 @@ export type MailTemplateName =
   | "welcome"
   | "reset-password"
   | "password-changed"
+  | "email-changed"
   | "account-deleted"
   | "account-deletion-requested"
   | "account-deletion-cancelled"

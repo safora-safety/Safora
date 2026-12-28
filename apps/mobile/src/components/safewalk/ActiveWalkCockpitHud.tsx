@@ -123,16 +123,16 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
           {isDeviated ? (
             <Feather
               name="alert-triangle"
-              size={13}
+              size={12}
               color={colors.danger}
-              style={{ marginRight: 6 }}
+              style={{ marginRight: 4 }}
             />
           ) : (
             <Feather
               name="shield"
-              size={13}
+              size={12}
               color={colors.brandEmerald}
-              style={{ marginRight: 6 }}
+              style={{ marginRight: 4 }}
             />
           )}
           <Text
@@ -142,19 +142,13 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
                 color: isDeviated ? colors.danger : colors.brandEmerald,
               },
             ]}
+            numberOfLines={1}
           >
             {isDeviated
               ? `DEVIATION: ${deviationCountdown}s TO DISPATCH`
-              : `${corridorMeters}m SAFE CORRIDOR ACTIVE`}
+              : `${corridorMeters}m SAFE CORRIDOR`}
           </Text>
         </View>
-
-        <Text
-          style={[styles.destinationLabel, { color: colors.textSecondary }]}
-          numberOfLines={1}
-        >
-          To: {destinationName}
-        </Text>
 
         {showVoiceToggle && onToggleVoice && (
           <TouchableOpacity
@@ -187,6 +181,15 @@ export const ActiveWalkCockpitHud: React.FC<ActiveWalkCockpitHudProps> = ({
           </TouchableOpacity>
         )}
       </View>
+
+      {destinationName ? (
+        <Text
+          style={[styles.destinationLabel, { color: colors.textSecondary }]}
+          numberOfLines={1}
+        >
+          To: {destinationName}
+        </Text>
+      ) : null}
 
       {voiceTip ? (
         <Text
@@ -285,7 +288,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 4,
     gap: 8,
   },
   statusPill: {
@@ -295,7 +298,8 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 10,
     borderWidth: 1,
-    gap: 6,
+    gap: 4,
+    flexShrink: 1,
   },
   pulseDot: {
     width: 6,
@@ -305,13 +309,13 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 10,
     fontWeight: '900',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
+    flexShrink: 1,
   },
   destinationLabel: {
     fontSize: 11,
     fontWeight: '600',
-    flex: 1,
-    textAlign: 'right',
+    marginBottom: 8,
   },
   voiceToggleBtn: {
     width: 28,

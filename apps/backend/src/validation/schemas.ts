@@ -106,6 +106,15 @@ export const createReportSchema = z.object({
   latitude: z.coerce.number().min(-90).max(90),
   longitude: z.coerce.number().min(-180).max(180),
   photo_url: httpUrl.optional().nullable(),
+  source: z
+    .enum([
+      "campus_security",
+      "municipal_sync",
+      "police_liaison",
+      "admin_dispatch",
+      "community_crowdsource",
+    ])
+    .optional(),
   showReporterName: z.boolean().optional().default(false),
   exif: z
     .object({
@@ -233,6 +242,8 @@ export const sosAlertSchema = z.object({
   audioUrl: cloudinaryAudioUrl,
   is_test: z.boolean().optional(),
   isTest: z.boolean().optional(),
+  client_alert_id: z.string().trim().min(1).max(64).optional(),
+  clientAlertId: z.string().trim().min(1).max(64).optional(),
   source: z
     .enum([
       "user",

@@ -79,7 +79,10 @@ export class EnvironmentService {
         criticalUpdate: Boolean(res.data.criticalUpdate),
         releasesUrl: res.data.releasesUrl ?? null,
       };
-    } catch {
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[EnvironmentService] checkAppVersion failed:', err);
+      }
       return null;
     }
   }
@@ -174,7 +177,10 @@ export class EnvironmentService {
         attribution: 'Weather data by Open-Meteo.com (CC BY 4.0)',
         fetchedAt: new Date().toISOString(),
       };
-    } catch {
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[EnvironmentService] getWeather fallback failed:', err);
+      }
       return null;
     } finally {
       clearTimeout(timer);
@@ -191,7 +197,10 @@ export class EnvironmentService {
         advisories: AdvisoryItem[];
       }>('/advisories', { timeout: 6000 });
       return res.data.advisories || [];
-    } catch {
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[EnvironmentService] getAdvisories failed:', err);
+      }
       return [];
     }
   }
@@ -221,7 +230,10 @@ export class EnvironmentService {
         places: res.data.places || [],
         safeStops: res.data.safeStops || [],
       };
-    } catch {
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[EnvironmentService] getNearbySafePlaces failed:', err);
+      }
       return { places: [], safeStops: [] };
     }
   }

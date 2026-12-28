@@ -29,6 +29,7 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
   const insets = useSafeAreaInsets();
   const [contacts, setContacts] = useState<ChatContact[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [chatPeer, setChatPeer] = useState<{
     userId: number;
@@ -37,11 +38,15 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
 
   const loadContacts = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const list = await ChatService.listContacts();
       setContacts(list);
-    } catch {
-      setContacts([]);
+    } catch (err: any) {
+      setLoadError(
+        err?.response?.data?.message ||
+          'Could not load contacts. Check your connection and try again.',
+      );
     } finally {
       setLoading(false);
     }
@@ -140,6 +145,26 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
             {loading ? (
               <View style={styles.center}>
                 <ActivityIndicator color={colors.primary} />
+              </View>
+            ) : loadError ? (
+              <View style={[styles.center, { gap: 12, paddingHorizontal: 16 }]}>
+                <Feather name="alert-circle" size={26} color="#EF4444" />
+                <Text
+                  style={{
+                    color: colors.textSecondary,
+                    fontSize: 13,
+                    textAlign: 'center',
+                  }}
+                >
+                  {loadError}
+                </Text>
+                <TouchableOpacity
+                  style={[styles.btn, { backgroundColor: colors.primary }]}
+                  onPress={loadContacts}
+                >
+                  <Feather name="refresh-cw" size={13} color="#FFFFFF" />
+                  <Text style={styles.btnText}>Retry</Text>
+                </TouchableOpacity>
               </View>
             ) : (
               <ScrollView

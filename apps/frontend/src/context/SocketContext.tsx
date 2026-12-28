@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Socket } from 'socket.io-client';
 import { socketService } from '../services/socketService';
 import { sosService } from '../services/sosService';
@@ -902,6 +902,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveEmergency(null);
       setLatestLiveAudioChunk(null);
       setLiveAudioChunksByAlert({});
+      setLastSosStatusUpdate(null);
       setLastSosAcked(null);
       socketService.disconnect();
     };
@@ -912,23 +913,23 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     stopLiveAudioPlayback();
   };
 
-  const joinAlertRoom = (alertId: string | number) => {
+  const joinAlertRoom = useCallback((alertId: string | number) => {
     if (!alertId) return;
     const roomKey = String(alertId);
     joinedAlertRoomsRef.current.add(roomKey);
     if (socket) {
       socket.emit('sos:join', { alertId });
     }
-  };
+  }, [socket]);
 
-  const leaveAlertRoom = (alertId: string | number) => {
+  const leaveAlertRoom = useCallback((alertId: string | number) => {
     if (!alertId) return;
     const roomKey = String(alertId);
     joinedAlertRoomsRef.current.delete(roomKey);
     if (socket) {
       socket.emit('sos:leave', { alertId });
     }
-  };
+  }, [socket]);
 
   const unlockAudio = () => {
     try {

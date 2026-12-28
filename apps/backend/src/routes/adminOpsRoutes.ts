@@ -221,16 +221,34 @@ export function registerSosOpsRoutes(router: Router): void {
         }
 
         const reason = req.body.reason || "Marked as false alarm by staff";
+        if (alert.is_false_alarm) {
+          res.status(200).json({
+            success: true,
+            isFalseAlarm: true,
+            alreadyFalseAlarm: true,
+          });
+          return;
+        }
         const client = await db.connect();
         let eventRow: any;
         try {
           await client.query("BEGIN");
-          await client.query(
+          const markRes = await client.query(
             `UPDATE sos_alerts
              SET is_false_alarm = TRUE
-             WHERE id = $1;`,
+             WHERE id = $1 AND is_false_alarm = FALSE
+             RETURNING id;`,
             [sosId],
           );
+          if (markRes.rows.length === 0) {
+            await client.query("COMMIT");
+            res.status(200).json({
+              success: true,
+              isFalseAlarm: true,
+              alreadyFalseAlarm: true,
+            });
+            return;
+          }
           const ev = await client.query(
             `INSERT INTO sos_events (sos_id, actor_id, event_type, note, metadata)
              VALUES ($1, $2, 'false_alarm', $3, $4::jsonb)

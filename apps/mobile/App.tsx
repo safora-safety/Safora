@@ -26,15 +26,16 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMsg: string;
+  resetKey: number;
 }
 
 class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMsg: '' };
+    this.state = { hasError: false, errorMsg: '', resetKey: 0 };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return {
       hasError: true,
       errorMsg: error?.message || 'Unexpected application error',
@@ -46,7 +47,11 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   }
 
   handleRestart = () => {
-    this.setState({ hasError: false, errorMsg: '' });
+    this.setState(prev => ({
+      hasError: false,
+      errorMsg: '',
+      resetKey: prev.resetKey + 1,
+    }));
   };
 
   render() {
@@ -56,18 +61,23 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
           <Text style={styles.errorEmoji}>🛡️</Text>
           <Text style={styles.errorTitle}>SAFORA Safe Recovery</Text>
           <Text style={styles.errorText}>
-            A minor startup transition occurred, but your app data is safe.
+            Something unexpected happened. Your safety data and account are
+            unaffected.
           </Text>
           <TouchableOpacity
             style={styles.restartBtn}
             onPress={this.handleRestart}
           >
-            <Text style={styles.restartBtnText}>Continue to SAFORA</Text>
+            <Text style={styles.restartBtnText}>Restart SAFORA</Text>
           </TouchableOpacity>
         </View>
       );
     }
-    return this.props.children;
+    return (
+      <React.Fragment key={this.state.resetKey}>
+        {this.props.children}
+      </React.Fragment>
+    );
   }
 }
 
@@ -88,7 +98,10 @@ function AppContent(): React.JSX.Element {
     let cancelled = false;
     let startTimer: ReturnType<typeof setTimeout> | null = null;
     let gapTimer: ReturnType<typeof setTimeout> | null = null;
-    let hasRunSequence = false;
+    let hasRequestedNotif = !canReceiveAlerts;
+    let hasRequestedLocation = false;
+    let notifGranted = false;
+    let isRunningSequence = false;
 
     const delay = (ms: number) =>
       new Promise<void>(resolve => {
@@ -99,31 +112,39 @@ function AppContent(): React.JSX.Element {
     // Request OS runtime permissions sequentially with settle delays so Android 13-15
     // PermissionController finishes closing dialog #1 and returns window focus before dialog #2.
     const runStartupPermissions = async () => {
-      if (hasRunSequence || cancelled || AppState.currentState !== 'active') {
+      if (
+        isRunningSequence ||
+        (hasRequestedNotif && hasRequestedLocation) ||
+        cancelled ||
+        AppState.currentState !== 'active'
+      ) {
         return;
       }
-      hasRunSequence = true;
+      isRunningSequence = true;
+      try {
+        if (!hasRequestedNotif) {
+          hasRequestedNotif = true;
+          try {
+            notifGranted = await notificationService.requestUserPermission();
+          } catch {}
+          if (!cancelled) {
+            // Give Android's PermissionController time to dismiss and restore Activity focus
+            await delay(650);
+          }
+        }
 
-      let hasNotifPermission = false;
-      if (canReceiveAlerts) {
-        try {
-          hasNotifPermission = await notificationService.requestUserPermission();
-        } catch {}
-      }
+        if (!cancelled && !hasRequestedLocation && AppState.currentState === 'active') {
+          hasRequestedLocation = true;
+          try {
+            await requestLocationPermission();
+          } catch {}
+        }
 
-      if (!cancelled) {
-        // Give Android's PermissionController time to dismiss and restore Activity focus
-        await delay(650);
-      }
-
-      if (!cancelled && AppState.currentState === 'active') {
-        try {
-          await requestLocationPermission();
-        } catch {}
-      }
-
-      if (!cancelled && canReceiveAlerts && hasNotifPermission) {
-        notificationService.completeInitializationAfterPermission().catch(() => {});
+        if (!cancelled && canReceiveAlerts && notifGranted) {
+          notificationService.completeInitializationAfterPermission().catch(() => {});
+        }
+      } finally {
+        isRunningSequence = false;
       }
     };
 
@@ -133,13 +154,19 @@ function AppContent(): React.JSX.Element {
     }, 500);
 
     if (canReceiveAlerts) {
-      ensureSocketConnected().catch(() => {});
+      reconcileTokensWithNative()
+        .catch(() => null)
+        .finally(() => {
+          if (!cancelled) {
+            ensureSocketConnected().catch(() => {});
+          }
+        });
       syncSafetyCodesFromServer().catch(() => {});
     }
 
     const subscription = AppState.addEventListener('change', nextState => {
       if (nextState === 'active') {
-        if (!hasRunSequence) {
+        if (!hasRequestedNotif || !hasRequestedLocation) {
           runStartupPermissions();
         }
         if (canReceiveAlerts) {

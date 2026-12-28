@@ -31,7 +31,6 @@ import {
   clearSafetyCodesDirty,
   clearSafetyCodesOwnerAndData,
   getSafetyCodesOwnerId,
-  SAFETY_CODES_DIRTY_KEY,
   SAFETY_CODES_OWNER_KEY,
 } from '../services/safetyCodesSyncService';
 import { ChatService } from '../services/chatService';
@@ -262,7 +261,6 @@ const SESSION_DATA_KEYS = [
   '@safora_last_known_location',
   '@safora_custom_emergency_contacts',
   '@safora_recent_places',
-  '@safora_pref_guard_mode',
   '@safora_pref_shake_trigger',
 ];
 
@@ -372,7 +370,7 @@ async function clearUserSessionData(options?: {
     await Promise.allSettled([stopGuardMode(), clearNativeSosConfig()]);
   }
   try {
-    guardianSosService.dismissEmergency();
+    guardianSosService.cleanup();
   } catch {}
   try {
     useJourneyStore.getState().stopSession();
@@ -1017,7 +1015,7 @@ setUnauthorizedHandler(() => {
   if (state.isGuest || state.sessionExpired) {
     return;
   }
-  const gen = bumpAuthSessionGeneration();
+  bumpAuthSessionGeneration();
 
   const hasActiveEmergencyOrWalk =
     AudioRecorderService.isCurrentlyRecording() ||

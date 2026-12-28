@@ -1,10 +1,15 @@
 package com.mobile
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
 
 /**
  * TRG-4: Opt-in key-event-only AccessibilityService for Volume Up, Volume Up, Volume Down
@@ -24,6 +29,40 @@ class VolumePanicAccessibilityService : AccessibilityService() {
     }
 
     private val recentKeys = ArrayList<Pair<Int, Long>>()
+    private var screenOffReceiverRegistered = false
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                recentKeys.clear()
+            }
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        if (!screenOffReceiverRegistered) {
+            try {
+                ContextCompat.registerReceiver(
+                    this,
+                    screenOffReceiver,
+                    IntentFilter(Intent.ACTION_SCREEN_OFF),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                screenOffReceiverRegistered = true
+            } catch (_: Exception) {}
+        }
+    }
+
+    override fun onDestroy() {
+        recentKeys.clear()
+        if (screenOffReceiverRegistered) {
+            try {
+                unregisterReceiver(screenOffReceiver)
+            } catch (_: Exception) {}
+            screenOffReceiverRegistered = false
+        }
+        super.onDestroy()
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Deliberately unused: key-event filtering only

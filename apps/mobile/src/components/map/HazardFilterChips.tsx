@@ -30,20 +30,20 @@ const FILTER_OPTIONS: FilterChipOption[] = [
   },
   {
     key: 'lighting',
-    label: 'Well-Lit',
+    label: 'Poor Lighting',
     iconName: 'lightbulb',
     iconFamily: 'fa',
     regular: true,
   },
   {
     key: 'crowd',
-    label: 'Crowded Areas',
+    label: 'Isolated Areas',
     iconName: 'users',
     iconFamily: 'feather',
   },
   {
     key: 'police',
-    label: 'Police & Desks',
+    label: 'Police Alerts',
     iconName: 'shield',
     iconFamily: 'feather',
   },

@@ -9,7 +9,8 @@ import { StatCard } from '../components/common/StatCard';
 import { LiveCommandMap } from '../components/map/LiveCommandMap';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
-import { isValidCoord } from '../utils/coord';
+import { isValidCoord, formatSafeDate } from '../utils/coord';
+import { toSafeHttpUrl } from '../utils/safeUrl';
 import {
   Flame,
   Footprints,
@@ -159,8 +160,18 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     loadData(false);
-    const interval = setInterval(() => loadData(true), refreshIntervalMs);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (document.hidden) return;
+      loadData(true);
+    }, refreshIntervalMs);
+    const onVisibilityChange = () => {
+      if (!document.hidden) loadData(true);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [refreshIntervalMs]);
 
   const mapHazards = showResolvedOnRadar
@@ -298,7 +309,10 @@ export const DashboardPage: React.FC = () => {
             <LiveCommandMap
               hazards={mapHazards}
               sosAlerts={unresolvedSosAlerts}
-              onInspectPhoto={(url) => setInspectedPhoto(url)}
+              onInspectPhoto={(url) => {
+                const safe = toSafeHttpUrl(url);
+                if (safe) setInspectedPhoto(safe);
+              }}
               onSelectSos={() => navigate('/sos')}
             />
           </div>
@@ -324,7 +338,16 @@ export const DashboardPage: React.FC = () => {
             {activeEmergency && (
               <div className="p-4 rounded-xl bg-red-950/60 border-2 border-red-500 text-white space-y-2 animate-pulse-slow shadow-lg">
                 <div className="flex items-center justify-between">
-                  <Badge variant="danger" pulse>LIVE SOS BEACON</Badge>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={activeEmergency.isTest ? 'info' : 'danger'} pulse={!activeEmergency.isTest}>
+                      {activeEmergency.isTest ? 'DRILL SOS BEACON' : 'LIVE SOS BEACON'}
+                    </Badge>
+                    {activeEmergency.isTest && (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-600/30 border border-sky-400/50 text-[10px] font-mono font-bold text-sky-200">
+                        DRILL
+                      </span>
+                    )}
+                  </div>
                   <span className="text-[10px] font-mono text-red-300">NOW</span>
                 </div>
                 <div className="font-bold text-sm">{activeEmergency.userName || 'Citizen in Distress'}</div>
@@ -362,7 +385,9 @@ export const DashboardPage: React.FC = () => {
                     {sos.status.toUpperCase()}
                   </Badge>
                   <span className="text-[10px] font-mono text-gray-400">
-                    {sos.createdAt ? new Date(sos.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent'}
+                    {sos.createdAt
+                      ? formatSafeDate(sos.createdAt, { hour: '2-digit', minute: '2-digit' })
+                      : 'Recent'}
                   </span>
                 </div>
                 <div className="font-semibold text-sm text-white">{sos.userName || 'Citizen Beacon'}</div>
@@ -422,18 +447,22 @@ export const DashboardPage: React.FC = () => {
                   {h.description && (
                     <p className="text-xs text-gray-400 line-clamp-1">{h.description}</p>
                   )}
-                  {h.photoUrl && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setInspectedPhoto(h.photoUrl!);
-                      }}
-                      className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium pt-1"
-                    >
-                      <span>View Photo Evidence</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
-                  )}
+                  {(() => {
+                    const safeUrl = toSafeHttpUrl(h.photoUrl);
+                    if (!safeUrl) return null;
+                    return (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setInspectedPhoto(safeUrl);
+                        }}
+                        className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium pt-1"
+                      >
+                        <span>View Photo Evidence</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    );
+                  })()}
                 </div>
               ))}
           </div>
@@ -442,31 +471,35 @@ export const DashboardPage: React.FC = () => {
 
       {/* Photo Inspector Modal */}
       <Modal
-        isOpen={Boolean(inspectedPhoto)}
+        isOpen={Boolean(toSafeHttpUrl(inspectedPhoto))}
         onClose={() => setInspectedPhoto(null)}
         title="Hazard Evidence Photo"
         maxWidth="2xl"
       >
-        {inspectedPhoto && (
-          <div className="space-y-4">
-            <img
-              src={inspectedPhoto}
-              alt="Hazard Evidence"
-              className="w-full max-h-[65vh] object-contain rounded-xl border border-white/10 bg-black/50"
-            />
-            <div className="flex justify-between items-center text-xs text-gray-400">
-              <span>Verified Cloudinary Media Vault asset</span>
-              <a
-                href={inspectedPhoto}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
-              >
-                Open Original in New Tab <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+        {(() => {
+          const safePhoto = toSafeHttpUrl(inspectedPhoto);
+          if (!safePhoto) return null;
+          return (
+            <div className="space-y-4">
+              <img
+                src={safePhoto}
+                alt="Hazard Evidence"
+                className="w-full max-h-[65vh] object-contain rounded-xl border border-white/10 bg-black/50"
+              />
+              <div className="flex justify-between items-center text-xs text-gray-400">
+                <span>Verified Cloudinary Media Vault asset</span>
+                <a
+                  href={safePhoto}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-semibold"
+                >
+                  Open Original in New Tab <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
     </div>
   );

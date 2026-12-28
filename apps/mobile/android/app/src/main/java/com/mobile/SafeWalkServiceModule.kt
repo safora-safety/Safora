@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
@@ -70,6 +71,7 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
 
     private var previousAudioMode: Int? = null
     private var previousIsSpeakerphoneOn: Boolean? = null
+    private var fakeCallAudioFocusRequest: Any? = null
 
     private val enPhrases = listOf(
         "Hello? Can you hear me? Where are you right now?",
@@ -88,6 +90,7 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
     )
 
     companion object {
+        private const val MAX_LIVE_AUDIO_BASE64_CHARS = 2 * 1024 * 1024 // ~1.5 MB decoded cap
         private var reactContextRef: WeakReference<ReactApplicationContext>? = null
 
         fun emitEvent(eventName: String, params: Any?) {
@@ -261,6 +264,14 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                             }
                             setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
                             isLooping = true
+                            setOnErrorListener { mp, what, extra ->
+                                Log.w("SafeWalkServiceModule", "Siren playback error (what=$what, extra=$extra)")
+                                synchronized(sirenLock) {
+                                    try { mp.release() } catch (_: Exception) {}
+                                    if (sirenPlayer === mp) sirenPlayer = null
+                                }
+                                true
+                            }
                             prepare()
                             start()
                         }
@@ -316,26 +327,31 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
     fun playFakeCall(language: String, isSpeaker: Boolean, promise: Promise) {
         try {
             stopFakeCallInternal()
-            isFakeCallActive = true
-            pendingLanguage = language
-            pendingIsSpeaker = isSpeaker
-            currentPhraseIndex = 0
-            activePhrases = if (language.equals("hi", ignoreCase = true)) hiPhrases else enPhrases
+            val ttsReady: Boolean
+            synchronized(fakeCallLock) {
+                isFakeCallActive = true
+                pendingLanguage = language
+                pendingIsSpeaker = isSpeaker
+                currentPhraseIndex = 0
+                activePhrases = if (language.equals("hi", ignoreCase = true)) hiPhrases else enPhrases
 
-            val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (audioManager != null) {
-                if (previousAudioMode == null) {
-                    previousAudioMode = audioManager.mode
+                val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (audioManager != null) {
+                    if (previousAudioMode == null) {
+                        previousAudioMode = audioManager.mode
+                    }
+                    if (previousIsSpeakerphoneOn == null) {
+                        @Suppress("DEPRECATION")
+                        previousIsSpeakerphoneOn = audioManager.isSpeakerphoneOn
+                    }
+                    requestFakeCallAudioFocus(audioManager, isSpeaker)
+                    audioManager.mode = if (isSpeaker) AudioManager.MODE_NORMAL else AudioManager.MODE_IN_COMMUNICATION
+                    applySpeakerRouting(audioManager, isSpeaker)
                 }
-                if (previousIsSpeakerphoneOn == null) {
-                    @Suppress("DEPRECATION")
-                    previousIsSpeakerphoneOn = audioManager.isSpeakerphoneOn
-                }
-                audioManager.mode = if (isSpeaker) AudioManager.MODE_NORMAL else AudioManager.MODE_IN_COMMUNICATION
-                applySpeakerRouting(audioManager, isSpeaker)
+                ttsReady = isTtsInitialized && tts != null
             }
 
-            if (isTtsInitialized && tts != null) {
+            if (ttsReady) {
                 val started = startSpeakingPhrases(language, isSpeaker)
                 if (!started) {
                     promise.resolve(playFallbackAudio(language, isSpeaker))
@@ -348,6 +364,45 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
         } catch (e: Exception) {
             promise.reject("FAKECALL_ERROR", e.message, e)
         }
+    }
+
+    private fun requestFakeCallAudioFocus(audioManager: AudioManager, isSpeaker: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val usage = if (isSpeaker) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(usage)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                fakeCallAudioFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                val stream = if (isSpeaker) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(null, stream, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+        } catch (e: Exception) {
+            Log.w("SafeWalkServiceModule", "Unable to request fake call audio focus: ${e.message}")
+        }
+    }
+
+    private fun abandonFakeCallAudioFocus(audioManager: AudioManager) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                (fakeCallAudioFocusRequest as? AudioFocusRequest)?.let { req ->
+                    audioManager.abandonAudioFocusRequest(req)
+                }
+                fakeCallAudioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun applySpeakerRouting(audioManager: AudioManager, isSpeaker: Boolean) {
@@ -423,6 +478,7 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
     private fun playFallbackAudio(language: String, isSpeaker: Boolean): Boolean {
         return try {
             synchronized(fakeCallLock) {
+                if (!isFakeCallActive) return false
                 stopFakeCallPlayerOnly()
                 val resName = if (language.equals("hi", ignoreCase = true)) "fake_call_hi" else "fake_call_en"
                 var resId = reactContext.resources.getIdentifier(resName, "raw", reactContext.packageName)
@@ -453,6 +509,14 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                             }
                             setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
                             isLooping = true
+                            setOnErrorListener { mp, what, extra ->
+                                Log.w("SafeWalkServiceModule", "Fake call fallback playback error (what=$what, extra=$extra)")
+                                synchronized(fakeCallLock) {
+                                    try { mp.release() } catch (_: Exception) {}
+                                    if (fakeCallPlayer === mp) fakeCallPlayer = null
+                                }
+                                true
+                            }
                             prepare()
                             start()
                         }
@@ -489,29 +553,32 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
     }
 
     private fun stopFakeCallInternal() {
-        isFakeCallActive = false
-        fakeCallHandler.removeCallbacksAndMessages(null)
-        try {
-            tts?.stop()
-        } catch (_: Exception) {}
-        stopFakeCallPlayerOnly()
-        try {
-            val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-            if (audioManager != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    try { audioManager.clearCommunicationDevice() } catch (_: Exception) {}
+        synchronized(fakeCallLock) {
+            isFakeCallActive = false
+            fakeCallHandler.removeCallbacksAndMessages(null)
+            try {
+                tts?.stop()
+            } catch (_: Exception) {}
+            stopFakeCallPlayerOnly()
+            try {
+                val audioManager = reactContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (audioManager != null) {
+                    abandonFakeCallAudioFocus(audioManager)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        try { audioManager.clearCommunicationDevice() } catch (_: Exception) {}
+                    }
+                    previousAudioMode?.let { mode ->
+                        audioManager.mode = mode
+                    }
+                    previousIsSpeakerphoneOn?.let { wasSpeaker ->
+                        @Suppress("DEPRECATION")
+                        audioManager.isSpeakerphoneOn = wasSpeaker
+                    }
+                    previousAudioMode = null
+                    previousIsSpeakerphoneOn = null
                 }
-                previousAudioMode?.let { mode ->
-                    audioManager.mode = mode
-                }
-                previousIsSpeakerphoneOn?.let { wasSpeaker ->
-                    @Suppress("DEPRECATION")
-                    audioManager.isSpeakerphoneOn = wasSpeaker
-                }
-                previousAudioMode = null
-                previousIsSpeakerphoneOn = null
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
     }
 
     @ReactMethod
@@ -898,6 +965,10 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
     fun playLiveAudioChunk(base64Data: String, seq: Int, promise: Promise) {
         val gen = liveAudioGeneration.incrementAndGet()
         val promiseId = trackLiveAudioPromise(promise)
+        if (base64Data.length > MAX_LIVE_AUDIO_BASE64_CHARS) {
+            settleLiveAudioReject(promiseId, "CHUNK_TOO_LARGE", "Audio chunk exceeds maximum allowed size")
+            return
+        }
         try {
             liveAudioDecodeExecutor.execute {
                 var tempFile: File? = null
@@ -906,6 +977,10 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                         base64Data.substringAfter(",")
                     } else {
                         base64Data
+                    }
+                    if (cleanBase64.length > MAX_LIVE_AUDIO_BASE64_CHARS) {
+                        settleLiveAudioReject(promiseId, "CHUNK_TOO_LARGE", "Audio chunk exceeds maximum allowed size")
+                        return@execute
                     }
                     val audioBytes = Base64.decode(cleanBase64, Base64.DEFAULT)
                     val extension = detectAudioExtension(audioBytes)
@@ -943,6 +1018,37 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                                         setAudioStreamType(AudioManager.STREAM_MUSIC)
                                     }
                                     setDataSource(readyFile.absolutePath)
+                                    setOnPreparedListener { mp ->
+                                        var started = false
+                                        var startError: Exception? = null
+                                        var stale = false
+                                        synchronized(liveAudioLock) {
+                                            if (liveAudioGeneration.get() != gen || liveAudioPlayer !== mp) {
+                                                stale = true
+                                                try { mp.release() } catch (_: Exception) {}
+                                                if (liveAudioPlayer === mp) liveAudioPlayer = null
+                                                if (currentLiveAudioTempFile === readyFile) currentLiveAudioTempFile = null
+                                            } else {
+                                                try {
+                                                    mp.start()
+                                                    started = true
+                                                } catch (startEx: Exception) {
+                                                    startError = startEx
+                                                    releaseLiveAudioLocked()
+                                                    currentPlayingSeq = -1
+                                                }
+                                            }
+                                        }
+                                        if (stale) {
+                                            try { readyFile.delete() } catch (_: Exception) {}
+                                            settleLiveAudioResolve(promiseId, false)
+                                        } else if (started) {
+                                            settleLiveAudioResolve(promiseId, true)
+                                        } else {
+                                            try { readyFile.delete() } catch (_: Exception) {}
+                                            settleLiveAudioReject(promiseId, "CHUNK_PLAY_ERROR", startError?.message, startError)
+                                        }
+                                    }
                                     setOnCompletionListener { mp ->
                                         synchronized(liveAudioLock) {
                                             try { mp.release() } catch (_: Exception) {}
@@ -955,9 +1061,11 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                                         }
                                         try { readyFile.delete() } catch (_: Exception) {}
 
-                                        val map = Arguments.createMap()
-                                        map.putInt("seq", seq)
-                                        emitEvent("onLiveAudioChunkFinished", map)
+                                        if (liveAudioGeneration.get() == gen) {
+                                            val map = Arguments.createMap()
+                                            map.putInt("seq", seq)
+                                            emitEvent("onLiveAudioChunkFinished", map)
+                                        }
                                     }
                                     setOnErrorListener { mp, what, extra ->
                                         Log.w("SafeWalkServiceModule", "Live audio playback error for chunk #$seq (what=$what, extra=$extra)")
@@ -972,16 +1080,15 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                                         }
                                         try { readyFile.delete() } catch (_: Exception) {}
 
+                                        settleLiveAudioReject(promiseId, "CHUNK_PLAY_ERROR", "MediaPlayer error $what/$extra")
                                         val map = Arguments.createMap()
                                         map.putInt("seq", seq)
                                         emitEvent("onLiveAudioChunkFinished", map)
                                         true
                                     }
-                                    prepare()
-                                    start()
+                                    prepareAsync()
                                 }
                             }
-                            settleLiveAudioResolve(promiseId, true)
                         } catch (e: Exception) {
                             synchronized(liveAudioLock) {
                                 releaseLiveAudioLocked()
@@ -1034,6 +1141,27 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
             }
         }
         promise.resolve(playing)
+    }
+
+    @ReactMethod
+    fun deleteLocalAudioFile(filePath: String, promise: Promise) {
+        try {
+            val cleaned = filePath.removePrefix("file://").trim()
+            if (cleaned.isEmpty()) {
+                promise.resolve(false)
+                return
+            }
+            val target = File(cleaned).canonicalFile
+            val cacheRoot = reactContext.cacheDir.canonicalFile
+            if (!target.path.startsWith(cacheRoot.path + File.separator)) {
+                Log.w("SafeWalkServiceModule", "Refusing to delete audio file outside cacheDir")
+                promise.resolve(false)
+                return
+            }
+            promise.resolve(if (target.exists()) target.delete() else false)
+        } catch (_: Exception) {
+            promise.resolve(false)
+        }
     }
 
     @ReactMethod
