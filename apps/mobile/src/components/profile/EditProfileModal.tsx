@@ -210,7 +210,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                 Edit Profile
               </Text>
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                Update personal info & emergency medical details
+                Update your personal profile details
               </Text>
             </View>
             <TouchableOpacity
@@ -418,39 +418,6 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
               />
             </View>
 
-            {/* Encrypted Medical Card notice (replaces legacy plaintext fields) */}
-            <View
-              style={{
-                backgroundColor: 'rgba(16, 185, 129, 0.08)',
-                borderColor: 'rgba(16, 185, 129, 0.3)',
-                borderWidth: 1,
-                borderRadius: 12,
-                padding: 12,
-                marginTop: 6,
-              }}
-            >
-              <Text
-                style={{
-                  color: '#10B981',
-                  fontSize: 12,
-                  fontWeight: '800',
-                  marginBottom: 4,
-                }}
-              >
-                Medical Info Moved to Encrypted Card
-              </Text>
-              <Text
-                style={{
-                  color: colors.textSecondary,
-                  fontSize: 11.5,
-                  lineHeight: 16,
-                }}
-              >
-                Manage your blood group, allergies, conditions, and medications
-                from the Emergency Medical Card on your Profile screen (AES-256-GCM
-                encrypted).
-              </Text>
-            </View>
           </ScrollView>
 
           {/* Action Footer */}

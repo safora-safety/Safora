@@ -26,6 +26,7 @@ import {
 import { useTheme } from '../theme/ThemeContext';
 import {
   getCurrentCoordinates,
+  hasLocationPermission,
   watchUserLocation,
   LocationCoordinates,
   CAMPUS_COORDINATES,
@@ -56,6 +57,7 @@ import {
 import { SosService } from '../services/sosService';
 import { AudioRecorderService } from '../services/audioRecorderService';
 import { SirenService } from '../services/sirenService';
+import { getAccessToken } from '../services/tokenService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { joinJourneyRoom, leaveJourneyRoom } from '../services/socketService';
 import { useAuthStore } from '../store/authStore';
@@ -364,15 +366,45 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     storedRouteDurationSeconds,
   ]);
 
-  // Initialize live position
+  // Initialize live position and retry on focus if still on default fallback
+  const hasCenteredLiveRef = useRef<boolean>(false);
   useEffect(() => {
+    let cancelled = false;
+    let stopWatch: (() => void) | null = null;
+
     getCurrentCoordinates().then(c => {
+      if (cancelled) return;
       setUserPos(c);
-      if (c.isLive && mapRef.current) {
-        mapRef.current.recenter(c.latitude, c.longitude, 15);
+      if (c.isLive && !hasCenteredLiveRef.current && !destPos) {
+        hasCenteredLiveRef.current = true;
+        mapRef.current?.recenter(c.latitude, c.longitude, 15);
+      } else if (!c.isLive && isFocused) {
+        hasLocationPermission().then(granted => {
+          if (!granted || cancelled) return;
+          stopWatch = watchUserLocation(livePos => {
+            if (cancelled) return;
+            setUserPos(livePos);
+            if (!hasCenteredLiveRef.current && !destPos) {
+              hasCenteredLiveRef.current = true;
+              mapRef.current?.recenter(livePos.latitude, livePos.longitude, 15);
+            }
+            if (stopWatch) {
+              stopWatch();
+              stopWatch = null;
+            }
+          });
+        });
       }
     });
-  }, []);
+
+    return () => {
+      cancelled = true;
+      if (stopWatch) {
+        stopWatch();
+        stopWatch = null;
+      }
+    };
+  }, [isFocused, userPos.isLive]);
 
   // Keep voice direction language synced with saved preference
   useEffect(() => {
@@ -789,7 +821,11 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       if (deviationEscalatingRef.current) return;
       deviationEscalatingRef.current = true;
       currentState.setDeviation(false, null, null);
-      Vibration.vibrate([0, 1000, 500, 1000]);
+      AsyncStorage.getItem('@safora_pref_haptic_sos')
+        .then(h => {
+          if (h !== 'false') Vibration.vibrate([0, 1000, 500, 1000]);
+        })
+        .catch(() => Vibration.vibrate([0, 1000, 500, 1000]));
 
       const latestPos = userPosRef.current;
       const latestJourneyId = journeyIdRef.current;
@@ -981,7 +1017,17 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       setSelectedGuardianIds(initialIds);
       setShowPreWalkModal(true);
     } catch {
-      executeStartWalk(undefined);
+      Alert.alert(
+        'Could Not Load Guardians',
+        'Unable to fetch your trusted contacts right now. Please check your connection and try again, or continue without live guardian alerts.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Start Anyway',
+            onPress: () => executeStartWalk(undefined),
+          },
+        ],
+      );
     }
   };
 
@@ -1068,8 +1114,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
       joinJourneyRoom(journey.id);
 
-      // Start native foreground service with notification
+      // Start native foreground service with fresh Keychain token
       if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
+        const freshToken =
+          (await getAccessToken().catch(() => null)) || token || '';
         if (NativeModules.SafeWalkService.startWithDetails) {
           NativeModules.SafeWalkService.startWithDetails(
             String(journey.id),
@@ -1077,14 +1125,14 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             effectiveDest.longitude,
             effectiveDest.name,
             routeDistanceMeters || 0,
-            token || '',
+            freshToken,
           ).catch(() => {});
         } else {
           NativeModules.SafeWalkService.start(
             String(journey.id),
             effectiveDest.latitude,
             effectiveDest.longitude,
-            token || '',
+            freshToken,
           ).catch(() => {});
         }
       }
@@ -1259,7 +1307,12 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
   const handleEscalateDeviation = async () => {
     setDeviation(false, null, null);
-    Vibration.vibrate([0, 800, 300, 800]);
+    try {
+      const h = await AsyncStorage.getItem('@safora_pref_haptic_sos');
+      if (h !== 'false') Vibration.vibrate([0, 800, 300, 800]);
+    } catch {
+      Vibration.vibrate([0, 800, 300, 800]);
+    }
 
     let isLoudSiren = false;
     try {
@@ -1333,7 +1386,12 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           text: 'DISPATCH SOS',
           style: 'destructive',
           onPress: async () => {
-            Vibration.vibrate([0, 1000, 400, 1000]);
+            try {
+              const h = await AsyncStorage.getItem('@safora_pref_haptic_sos');
+              if (h !== 'false') Vibration.vibrate([0, 1000, 400, 1000]);
+            } catch {
+              Vibration.vibrate([0, 1000, 400, 1000]);
+            }
 
             let isLoudSiren = false;
             try {

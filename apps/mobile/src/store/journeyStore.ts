@@ -95,7 +95,9 @@ export const useJourneyStore = create<JourneySessionState>((set, get) => ({
       deviationCountdown: null,
       deviationDeadlineMs: null,
       guardianAlertDispatched: false,
-      selectedGuardianIds: data.selectedGuardianIds,
+      selectedGuardianIds: Array.isArray(data.selectedGuardianIds)
+        ? data.selectedGuardianIds
+        : [],
     };
     set(nextState);
     persistJourneyState({ ...nextState, startedAt: now });

@@ -143,8 +143,11 @@ function AppContent(): React.JSX.Element {
           runStartupPermissions();
         }
         if (canReceiveAlerts) {
-          reconcileTokensWithNative().catch(() => null);
-          ensureSocketConnected().catch(() => {});
+          reconcileTokensWithNative()
+            .catch(() => null)
+            .finally(() => {
+              ensureSocketConnected().catch(() => {});
+            });
         }
       }
     });

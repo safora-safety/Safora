@@ -28,12 +28,15 @@ const CHECKIN_MISS_GRACE_MS = 60 * 1000; // due_at + 60 s
 
 export class WatchdogService {
   private static activeJourneys = new Map<number, WatchdogState>();
+  private static activeCheckins = new Map<number, number>(); // checkinId -> dueAtMs
   private static tickInterval: NodeJS.Timeout | null = null;
   private static bootstrapped = false;
+  private static initRetryAfterMs = 0;
+  private static initBackoffMs = 30 * 1000;
   private static isScanning = false;
 
   /**
-   * Populate activeJourneys from PostgreSQL on server startup
+   * Populate activeJourneys, activeCheckins, and active escalation ladders from PostgreSQL on startup
    */
   static async initialize(): Promise<void> {
     try {
@@ -63,18 +66,55 @@ export class WatchdogService {
             : (existing?.expectedArrivalAt ?? null),
         });
       }
+
+      // Seed active safety check-ins so idle ticks never query Postgres
+      const checkinRes = await db
+        .query(`SELECT id, due_at FROM checkins WHERE status = 'active';`)
+        .catch(() => ({ rows: [] as any[] }));
+      this.activeCheckins.clear();
+      for (const c of checkinRes.rows || []) {
+        if (c?.id != null && c?.due_at) {
+          this.activeCheckins.set(Number(c.id), new Date(c.due_at).getTime());
+        }
+      }
+
+      // Seed active SOS escalation ladders so idle ticks never query Postgres
+      const ladderCount = await EscalationService.initializeActiveLadders();
+
       this.bootstrapped = true;
+      this.initRetryAfterMs = 0;
+      this.initBackoffMs = 30 * 1000;
       console.log(
-        `[Watchdog] Bootstrapped with ${this.activeJourneys.size} active journey(s) from database`,
+        `[Watchdog] Bootstrapped with ${this.activeJourneys.size} active journey(s), ${this.activeCheckins.size} check-in(s), ${ladderCount} ladder(s) from database`,
       );
     } catch (err) {
-      const msg = `Watchdog failed to bootstrap from database (will retry on next tick): ${err}`;
-      console.warn(
-        "[Watchdog] Failed to bootstrap from database (will retry on next tick):",
-        err,
-      );
+      this.initRetryAfterMs = Date.now() + this.initBackoffMs;
+      this.initBackoffMs = Math.min(this.initBackoffMs * 2, 15 * 60 * 1000);
+      const msg = `Watchdog failed to bootstrap from database (next retry in ${Math.round((this.initRetryAfterMs - Date.now()) / 1000)}s): ${err}`;
+      console.warn(`[Watchdog] ${msg}`);
       SystemLogService.recordLog("WARN", "watchdog.bootstrap", msg);
     }
+  }
+
+  static registerCheckin(checkinId: number, dueAt: Date | string): void {
+    const dueMs = new Date(dueAt).getTime();
+    if (Number.isFinite(dueMs)) {
+      this.activeCheckins.set(Number(checkinId), dueMs);
+    }
+  }
+
+  static unregisterCheckin(checkinId: number): void {
+    this.activeCheckins.delete(Number(checkinId));
+  }
+
+  private static hasDueCheckin(nowMs: number): boolean {
+    if (this.activeCheckins.size === 0) return false;
+    for (const dueMs of this.activeCheckins.values()) {
+      if (dueMs <= nowMs + CHECKIN_REMINDER_MS) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static registerJourney(
@@ -420,6 +460,7 @@ export class WatchdogService {
                   .catch(() => {});
               }
               escalated++;
+              this.activeCheckins.delete(Number(c.id));
               console.log(
                 `[Watchdog] Escalated missed check-in #${c.id} for user #${c.user_id}`,
               );
@@ -468,10 +509,26 @@ export class WatchdogService {
     }
     this.isScanning = true;
     try {
-      if (!this.bootstrapped) {
-        await this.initialize();
-      }
       const now = Date.now();
+      if (!this.bootstrapped) {
+        if (now < this.initRetryAfterMs) {
+          return {
+            scanned: this.activeJourneys.size,
+            escalated: 0,
+            laddersAdvanced: 0,
+            checkinsEscalated: 0,
+          };
+        }
+        await this.initialize();
+        if (!this.bootstrapped) {
+          return {
+            scanned: this.activeJourneys.size,
+            escalated: 0,
+            laddersAdvanced: 0,
+            checkinsEscalated: 0,
+          };
+        }
+      }
       let escalatedCount = 0;
 
       const entries = Array.from(this.activeJourneys.entries());
@@ -710,16 +767,21 @@ export class WatchdogService {
         }
       }
 
-      // 4. Safety Check-Ins (TRK-5)
-      const checkinResult = await this.scanCheckins();
+      // 4. Safety Check-Ins (TRK-5) — skip DB completely when no active check-in is within 5 min of due_at
+      let checkinResult = { reminded: 0, escalated: 0 };
+      if (this.hasDueCheckin(now)) {
+        checkinResult = await this.scanCheckins();
+      }
 
-      // 5. SOS Escalation Ladder advancement (TRK-11)
+      // 5. SOS Escalation Ladder advancement (TRK-11) — skip DB completely when no ladder is due
       let laddersAdvanced = 0;
-      try {
-        const ladderRes = await EscalationService.advanceLadders();
-        laddersAdvanced = ladderRes.advanced;
-      } catch (err) {
-        console.warn("[Watchdog] Ladder advancement error:", err);
+      if (EscalationService.hasDueLadder(now)) {
+        try {
+          const ladderRes = await EscalationService.advanceLadders();
+          laddersAdvanced = ladderRes.advanced;
+        } catch (err) {
+          console.warn("[Watchdog] Ladder advancement error:", err);
+        }
       }
 
       return {

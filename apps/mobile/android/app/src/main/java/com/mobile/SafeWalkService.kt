@@ -356,8 +356,13 @@ class SafeWalkService : Service(), LocationListener {
                     val startedPath = startLockScreenAudio(safeAlertId)
                     if (startedPath != null) {
                         NativeSosSender.cancelTapToRecordAudioNotification(applicationContext)
-                    } else if (fallbackPromptOnFail && !isRecordingAudio && isValidRealAlertId(safeAlertId)) {
-                        NativeSosSender.showTapToRecordAudioNotification(applicationContext, safeAlertId)
+                    } else {
+                        if (fallbackPromptOnFail && !isRecordingAudio && isValidRealAlertId(safeAlertId)) {
+                            NativeSosSender.showTapToRecordAudioNotification(applicationContext, safeAlertId)
+                        }
+                        if (isServiceRunning && !isRecordingAudio) {
+                            restoreSafeWalkNotification()
+                        }
                     }
                     if (startedPath == null && !isServiceRunning && !isRecordingAudio) {
                         return START_NOT_STICKY
@@ -366,6 +371,9 @@ class SafeWalkService : Service(), LocationListener {
                     Log.w(TAG, "Microphone foreground service unavailable; aborting native AudioRecord for alert=$safeAlertId")
                     if (fallbackPromptOnFail && isValidRealAlertId(safeAlertId)) {
                         NativeSosSender.showTapToRecordAudioNotification(applicationContext, safeAlertId)
+                    }
+                    if (isServiceRunning && !isRecordingAudio) {
+                        restoreSafeWalkNotification()
                     }
                     val failMap = Arguments.createMap().apply {
                         putString("alertId", safeAlertId)
@@ -677,7 +685,7 @@ class SafeWalkService : Service(), LocationListener {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("🚶‍♀️ SAFORA · $etaText")
             .setContentText("$distText · Route to $destName")
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -687,6 +695,16 @@ class SafeWalkService : Service(), LocationListener {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         contentIntent?.let { builder.setContentIntent(it) }
         return builder.build()
+    }
+
+    private fun restoreSafeWalkNotification() {
+        val hasFreshRoad = lastRoadRouteDistanceMeters >= 0.0 &&
+            (System.currentTimeMillis() - lastRoadRouteTimestamp) < 60000
+        if (hasFreshRoad) {
+            updateRouteProgressNatively(lastRoadRouteDistanceMeters, lastRoadRouteEtaSecs)
+        } else if (lastLat != 0.0 || lastLng != 0.0) {
+            updateProgress(lastLat, lastLng)
+        }
     }
 
     // Called by JS to sync exact road network distance and walking ETA to foreground notification
@@ -1290,79 +1308,8 @@ class SafeWalkService : Service(), LocationListener {
      * chunks once the real alert ID is returned by the backend.
      */
     private fun triggerEmergencySosNatively() {
-        createNotificationChannel()
-        val fgsReady = ensureAudioForegroundNotification()
-        val micStarted = fgsReady && (startLockScreenAudio("emergency") != null)
-
-        try {
-            val token = getStoredAuthToken()
-            val battery = getBatteryPercentage()
-            val json = JSONObject().apply {
-                put("latitude", lastLat)
-                put("longitude", lastLng)
-                val numericJourneyId = journeyId.toIntOrNull()
-                if (numericJourneyId != null && numericJourneyId > 0) {
-                    put("journey_id", numericJourneyId)
-                }
-                if (battery != null && battery in 0..100) put("battery_percentage", battery)
-                put("source", "lockscreen_notification")
-            }
-
-            val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-            val reqBuilder = Request.Builder()
-                .url("${apiBaseUrl()}/sos")
-                .post(body)
-
-            if (token.isNotEmpty()) {
-                reqBuilder.header("Authorization", "Bearer $token")
-            }
-
-            httpClient.newCall(reqBuilder.build()).enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    Log.w(TAG, "Native SOS dispatch network failed: ${e.message}")
-                }
-                override fun onResponse(call: Call, response: Response) {
-                    response.use { res ->
-                        if (res.code == 401) {
-                            Log.w(TAG, "Native SOS dispatch got HTTP 401; clearing stale cached authToken for reload")
-                            clearAuthTokenIfMatches(token)
-                            return
-                        }
-                        if (!res.isSuccessful) {
-                            Log.w(TAG, "Native SOS dispatch returned HTTP ${res.code}")
-                            return
-                        }
-                        val responseBody = try { res.body?.string() } catch (_: Exception) { null }
-                        if (!responseBody.isNullOrBlank()) {
-                            val realAlertId = parseAlertIdFromResponse(responseBody)
-                            if (realAlertId != null) {
-                                currentRecordingAlertId = realAlertId
-                                Log.i(TAG, "Native SOS created alert #$realAlertId; flushing pending audio chunks")
-                                flushPendingNativeAudioChunks(realAlertId)
-                            }
-                        }
-                    }
-                }
-            })
-
-            // Update notification to high-priority Emergency Alert state
-            val statusText = if (micStarted) {
-                "Emergency contacts alerted with live GPS. Audio recording."
-            } else {
-                "Emergency contacts alerted with live GPS."
-            }
-            val alertBuilder = NotificationCompat.Builder(this, EMERGENCY_CHANNEL_ID)
-                .setContentTitle("🚨 SAFORA · EMERGENCY SOS TRANSMITTED")
-                .setContentText(statusText)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setOngoing(true)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            createLaunchPendingIntent()?.let { alertBuilder.setContentIntent(it) }
-            notificationManager?.notify(NOTIFICATION_ID, alertBuilder.build())
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to trigger SOS natively: ${e.message}")
-        }
+        Log.i(TAG, "SafeWalk notification SOS tapped — routing through NativeSosSender")
+        NativeSosSender.triggerFromBackground(applicationContext, "lockscreen_notification")
     }
 
     data class AudioProbeResult(
@@ -1535,7 +1482,7 @@ class SafeWalkService : Service(), LocationListener {
                 "SafeWalkService::AudioRecordWakeLock"
             )?.apply {
                 setReferenceCounted(false)
-                acquire(60 * 1000L) // 60s covers 30s recording + final chunk encoding
+                acquire(120 * 1000L) // 120s covers 30s recording + final chunk encoding & drain
             }
             if (localWakeLock != null) {
                 activeAudioWakeLocks.add(localWakeLock)
@@ -1846,7 +1793,7 @@ class SafeWalkService : Service(), LocationListener {
                     val finalizeTask = Runnable {
                         val resolvedAlertId = resolveActiveAlertId(capturedStartAlertId)
                         val emitCompletion = { alreadyUploaded: Boolean ->
-                            if (audioFailureReason == null && (isCurrentGeneration || !alreadyUploaded)) {
+                            if (audioFailureReason == null && isCurrentGeneration) {
                                 val completionMap = Arguments.createMap().apply {
                                     putString("alertId", resolvedAlertId)
                                     putString("filePath", localFile.absolutePath)

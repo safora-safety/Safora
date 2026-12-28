@@ -8,6 +8,7 @@ import { AppError } from "../errors/AppError";
 import { SosRepository } from "../repositories/sosRepository";
 import { UserRepository } from "../repositories/userRepository";
 import { EscalationService } from "../services/escalationService";
+import { WatchdogService } from "../services/watchdogService";
 import { FirebaseService } from "../services/firebaseService";
 import { broadcastSosStatus } from "../sockets/journeySocket";
 import { SafetyCheckin } from "@safora/shared-types";
@@ -120,10 +121,13 @@ router.post(
         [req.user.id, reason || null, durationMinutes, validContactIds],
       );
 
+      const row = result.rows[0];
+      WatchdogService.registerCheckin(Number(row.id), row.due_at);
+
       res.status(201).json({
         success: true,
         message: "Safety Check-In started",
-        checkin: mapRow(result.rows[0]),
+        checkin: mapRow(row),
       });
     } catch (err) {
       next(err);
@@ -160,6 +164,7 @@ router.post(
         [id, req.user.id],
       );
       const row = result.rows[0];
+      WatchdogService.unregisterCheckin(Number(row.id));
 
       // If check-in already triggered a watchdog SOS, resolve it & send idempotent all-clear
       if (row.sos_id) {
@@ -270,10 +275,13 @@ router.post(
         );
       }
 
+      const updatedRow = result.rows[0];
+      WatchdogService.registerCheckin(Number(updatedRow.id), updatedRow.due_at);
+
       res.status(200).json({
         success: true,
         message: "Check-in extended by 15 minutes",
-        checkin: mapRow(result.rows[0]),
+        checkin: mapRow(updatedRow),
       });
     } catch (err) {
       next(err);
@@ -301,6 +309,7 @@ router.delete(
         throw new AppError("Active check-in not found", 404);
       }
 
+      WatchdogService.unregisterCheckin(id);
       res.status(200).json({
         success: true,
         message: "Check-in cancelled",

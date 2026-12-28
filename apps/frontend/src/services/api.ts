@@ -129,19 +129,24 @@ async function runLockedRefresh(failedToken?: string | null): Promise<RefreshRes
     return { status: 'ok', token: nextToken };
   } catch (err: any) {
     const status = err?.response?.status;
+    const code = err?.response?.data?.code;
+    // 10s grace retryable rotation race across tabs (409 new, 401 legacy): reuse latest token
+    if (status === 409 || code === 'TOKEN_ALREADY_ROTATED') {
+      for (const delayMs of [0, 180, 320, 500]) {
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        const latest = localStorage.getItem(TOKEN_KEY);
+        if (latest && (!failedToken || latest !== failedToken)) {
+          tokenRefreshedCallback?.(latest);
+          return { status: 'ok', token: latest };
+        }
+      }
+      return { status: 'transient' };
+    }
     if (status === 401 || status === 403) {
-      const code = err?.response?.data?.code;
-      // 10s grace retryable rotation race across tabs: reuse latest token if present
-      if (code === 'TOKEN_ALREADY_ROTATED') {
-        let latest = localStorage.getItem(TOKEN_KEY);
-        if (latest && (!failedToken || latest !== failedToken)) {
-          return { status: 'ok', token: latest };
-        }
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        latest = localStorage.getItem(TOKEN_KEY);
-        if (latest && (!failedToken || latest !== failedToken)) {
-          return { status: 'ok', token: latest };
-        }
+      // Do not invalidate if another tab already replaced this refresh token
+      if (localStorage.getItem(REFRESH_TOKEN_KEY) !== refreshToken) {
         return { status: 'transient' };
       }
       return { status: 'invalid' };
@@ -151,7 +156,7 @@ async function runLockedRefresh(failedToken?: string | null): Promise<RefreshRes
   }
 }
 
-async function performSingleFlightRefresh(
+export async function performSingleFlightRefresh(
   failedToken?: string | null
 ): Promise<RefreshResult> {
   if (refreshPromise) return refreshPromise;
@@ -208,7 +213,10 @@ apiClient.interceptors.response.use(
         }
       }
 
-      clearStoredSession();
+      const currentStored = localStorage.getItem(TOKEN_KEY);
+      if (!failedToken || currentStored === failedToken) {
+        clearStoredSession();
+      }
     }
     return Promise.reject(error);
   }

@@ -8,6 +8,7 @@ import {
 import { apiClient } from './apiClient';
 
 const OFFLINE_QUEUE_KEY = '@safora_chat_offline_queue';
+let isFlushingOfflineQueue = false;
 export const MAX_CHAT_IMAGE_BYTES = 500 * 1024;
 export const MAX_CHAT_VOICE_BYTES = 1024 * 1024;
 
@@ -213,17 +214,20 @@ export class ChatService {
   }
 
   static async flushOfflineQueue(): Promise<number> {
+    if (isFlushingOfflineQueue) return 0;
+    isFlushingOfflineQueue = true;
     try {
       const raw = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
       const list: QueuedChatMessage[] = raw ? JSON.parse(raw) : [];
       if (list.length === 0) return 0;
 
-      const remaining: QueuedChatMessage[] = [];
+      const attemptedIds = new Set<string>(list.map(m => m.clientId));
+      const retryItems: QueuedChatMessage[] = [];
       let sent = 0;
       let stoppedOnAuth = false;
       for (const item of list) {
         if (stoppedOnAuth) {
-          remaining.push(item);
+          retryItems.push(item);
           continue;
         }
         try {
@@ -233,22 +237,29 @@ export class ChatService {
           const status = err?.response?.status;
           if (status === 401) {
             stoppedOnAuth = true;
-            remaining.push(item);
+            retryItems.push(item);
           } else if (
             status == null ||
             status >= 500 ||
             status === 408 ||
             status === 429
           ) {
-            remaining.push(item);
+            retryItems.push(item);
           }
           // Drop permanent 4xx poison-pill failures (400/403/404/409)
         }
       }
-      await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
+      // Re-read queue so items enqueued while flushing are preserved
+      const latestRaw = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
+      const latestList: QueuedChatMessage[] = latestRaw ? JSON.parse(latestRaw) : [];
+      const newlyQueued = latestList.filter(m => !attemptedIds.has(m.clientId));
+      const merged = [...retryItems, ...newlyQueued].slice(-50);
+      await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(merged));
       return sent;
     } catch {
       return 0;
+    } finally {
+      isFlushingOfflineQueue = false;
     }
   }
 

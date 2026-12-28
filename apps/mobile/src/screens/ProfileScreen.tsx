@@ -675,7 +675,7 @@ export const ProfileScreen: React.FC = () => {
             ? '\n\nAccepted verified guardian — in-app alerts are active.'
             : hasAccount
               ? '\n\nVerified Safora account found! Invitation sent — live alerts activate once they accept.'
-              : '\n\nGuardian will receive direct cellular SMS alerts (invitation sent if email was provided).'
+              : '\n\nGuardian can be alerted via manual SMS composer (email invite sent if email was provided).'
         }`,
       );
     } else {
@@ -732,7 +732,7 @@ export const ProfileScreen: React.FC = () => {
         `${savedData.name} has been added to your emergency network.${
           hasAccount
             ? '\n\nVerified Safora account found! Invitation sent — live alerts activate once they accept.'
-            : '\n\nDirect SMS only until they join Safora with a verified email and accept your invite.'
+            : '\n\nManual SMS composer only until they join Safora with a verified email and accept your invite.'
         }`,
       );
     }
@@ -760,7 +760,7 @@ export const ProfileScreen: React.FC = () => {
     let locationText = 'Location unavailable (enable GPS)';
     try {
       const liveCoords = await Promise.race([
-        getCurrentCoordinates(),
+        getCurrentCoordinates({ skipGeocode: true }),
         new Promise<null>(resolve => setTimeout(() => resolve(null), 3500)),
       ]);
       if (
@@ -784,7 +784,7 @@ export const ProfileScreen: React.FC = () => {
         if (res.deliveredToApp) {
           Alert.alert(
             'Safety Drill Dispatched',
-            `${res.message}\n\nWould you also like to test direct cellular SMS to ${contact.name} (${contact.phone})?`,
+            `${res.message}\n\nWould you also like to open your SMS app to send a test message to ${contact.name} (${contact.phone})?`,
             [
               { text: 'Done', style: 'cancel' },
               {
@@ -1558,7 +1558,7 @@ export const ProfileScreen: React.FC = () => {
                               color="#94A3B8"
                             />
                             <Text style={styles.badgeNeutralText}>
-                              Direct Cellular SMS
+                              Manual SMS Fallback
                             </Text>
                           </View>
                         )}

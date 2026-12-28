@@ -14,6 +14,10 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import kotlin.math.sqrt
@@ -36,9 +40,12 @@ class GuardForegroundService : Service(), SensorEventListener {
         const val ACTION_SET_SHAKE = "com.mobile.action.GUARD_SET_SHAKE"
         const val EXTRA_SHAKE_ENABLED = "shake_enabled"
 
-        // Net linear acceleration threshold (excludes gravity ~1g; equivalent to ~3.6g total)
-        private const val SHAKE_LINEAR_THRESHOLD_G = 2.6f
-        private const val SHAKE_WINDOW_MS = 1200L
+        // High-pass filtered raw hardware accelerometer (dt-normalized, reliable across OEM ROMs)
+        private const val GRAVITY_FILTER_TAU_SEC = 0.10f
+        private const val SHAKE_THRESHOLD_G = 1.65f
+        private const val SHAKE_WINDOW_MS = 1800L
+        private const val SHAKE_MIN_PEAK_GAP_MS = 120L
+        private const val SHAKE_COOLDOWN_MS = 4000L
         private const val SHAKE_COUNT_REQUIRED = 3
 
         @Volatile
@@ -52,8 +59,11 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     private var sensorManager: SensorManager? = null
     private var shakeSensor: Sensor? = null
-    private var usesLinearAcceleration = false
+    private val gravity = FloatArray(3)
+    private var gravityInitialized = false
+    private var lastEventTimestampNs = 0L
     private val shakeTimestamps = ArrayList<Long>()
+    private var lastShakeTriggerMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,14 +71,9 @@ class GuardForegroundService : Service(), SensorEventListener {
         super.onCreate()
         createChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val linear = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-        if (linear != null) {
-            shakeSensor = linear
-            usesLinearAcceleration = true
-        } else {
-            shakeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            usesLinearAcceleration = false
-        }
+        // Prefer raw hardware TYPE_ACCELEROMETER with our own high-pass gravity filter
+        // (avoids software-fused TYPE_LINEAR_ACCELERATION lag/dropouts on budget/OEM ROMs)
+        shakeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,6 +91,7 @@ class GuardForegroundService : Service(), SensorEventListener {
                 if (isShakeEnabled) startShakeListener() else stopShakeListener()
                 START_STICKY
             } else {
+                SecureTokenStore.setGuardEnabled(applicationContext, false)
                 stopSelf()
                 START_NOT_STICKY
             }
@@ -109,11 +115,16 @@ class GuardForegroundService : Service(), SensorEventListener {
                 val enabled = intent.getBooleanExtra(EXTRA_SHAKE_ENABLED, false)
                 isShakeEnabled = enabled
                 SecureTokenStore.setShakeEnabled(applicationContext, enabled)
-                if (enabled && isRunning) startShakeListener() else stopShakeListener()
-                if (isRunning) updateNotification()
-                return if (isRunning) START_STICKY else START_NOT_STICKY
+                if (!isRunning) {
+                    stopShakeListener()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (enabled) startShakeListener() else stopShakeListener()
+                updateNotification()
+                return START_STICKY
             }
-            else -> {
+            ACTION_START -> {
                 val shake = intent.getBooleanExtra(
                     EXTRA_SHAKE_ENABLED,
                     SecureTokenStore.isShakeEnabled(applicationContext),
@@ -129,6 +140,11 @@ class GuardForegroundService : Service(), SensorEventListener {
                     stopSelf()
                     START_NOT_STICKY
                 }
+            }
+            else -> {
+                Log.w(TAG, "Ignoring unknown GuardForegroundService action: ${intent.action}")
+                if (!isRunning) stopSelf()
+                return if (isRunning) START_STICKY else START_NOT_STICKY
             }
         }
     }
@@ -175,30 +191,83 @@ class GuardForegroundService : Service(), SensorEventListener {
         val sm = sensorManager ?: return
         val sensor = shakeSensor ?: return
         sm.unregisterListener(this)
-        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+        // SENSOR_DELAY_GAME (~50Hz) reliably captures rapid panic shakes without missing peaks
+        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
     }
 
     private fun stopShakeListener() {
         sensorManager?.unregisterListener(this)
         shakeTimestamps.clear()
+        gravityInitialized = false
+        lastEventTimestampNs = 0L
+        gravity[0] = 0f
+        gravity[1] = 0f
+        gravity[2] = 0f
+    }
+
+    private fun tickHaptic(ms: Long) {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(ms)
+            }
+        } catch (_: Exception) {}
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (!isShakeEnabled || event == null) return
-        val gX = event.values[0] / SensorManager.GRAVITY_EARTH
-        val gY = event.values[1] / SensorManager.GRAVITY_EARTH
-        val gZ = event.values[2] / SensorManager.GRAVITY_EARTH
-        val totalG = sqrt(gX * gX + gY * gY + gZ * gZ)
-        val netG = if (usesLinearAcceleration) totalG else kotlin.math.abs(totalG - 1f)
-        if (netG < SHAKE_LINEAR_THRESHOLD_G) return
+        if (!isShakeEnabled || event == null || event.values.size < 3) return
+        val x = event.values[0]
+        val y = event.values[1]
+        val z = event.values[2]
 
-        val now = System.currentTimeMillis()
+        if (!gravityInitialized) {
+            gravity[0] = x
+            gravity[1] = y
+            gravity[2] = z
+            lastEventTimestampNs = event.timestamp
+            gravityInitialized = true
+            return
+        }
+
+        // dt-normalized low-pass filter isolates gravity consistently across sensor sampling rates
+        val dtSec = ((event.timestamp - lastEventTimestampNs) / 1_000_000_000f).coerceIn(0.005f, 0.2f)
+        lastEventTimestampNs = event.timestamp
+        val alpha = GRAVITY_FILTER_TAU_SEC / (GRAVITY_FILTER_TAU_SEC + dtSec)
+
+        gravity[0] = alpha * gravity[0] + (1f - alpha) * x
+        gravity[1] = alpha * gravity[1] + (1f - alpha) * y
+        gravity[2] = alpha * gravity[2] + (1f - alpha) * z
+
+        val lx = x - gravity[0]
+        val ly = y - gravity[1]
+        val lz = z - gravity[2]
+        val netG = sqrt(lx * lx + ly * ly + lz * lz) / SensorManager.GRAVITY_EARTH
+        if (netG < SHAKE_THRESHOLD_G) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastShakeTriggerMs < SHAKE_COOLDOWN_MS) return
+
         shakeTimestamps.removeAll { now - it > SHAKE_WINDOW_MS }
-        if (shakeTimestamps.isEmpty() || now - shakeTimestamps.last() > 180L) {
+        if (shakeTimestamps.isEmpty() || now - shakeTimestamps.last() > SHAKE_MIN_PEAK_GAP_MS) {
             shakeTimestamps.add(now)
+            Log.d(TAG, "Shake spike #${shakeTimestamps.size} (netG=${"%.2f".format(netG)})")
+            if (shakeTimestamps.size == SHAKE_COUNT_REQUIRED - 1) {
+                // Subtle confirmation tick so user feels the shake pattern registering
+                tickHaptic(20L)
+            }
         }
         if (shakeTimestamps.size >= SHAKE_COUNT_REQUIRED) {
             shakeTimestamps.clear()
+            lastShakeTriggerMs = now
             Log.i(TAG, "Shake panic detected — dispatching NativeSosSender")
             NativeSosSender.triggerFromBackground(applicationContext, "shake")
         }

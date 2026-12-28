@@ -9,8 +9,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.location.Location
 import android.location.LocationManager
+import android.media.AudioAttributes
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
@@ -18,6 +20,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -47,7 +50,9 @@ object NativeSosSender {
     private const val MAX_STALE_LOCATION_AGE_MS = 15L * 60L * 1000L
     private const val FAILURE_CHANNEL_ID = "emergency_sos"
     private const val FAILURE_NOTIFICATION_ID = 9003
-    private const val CHANNEL_ID_SOS_STATUS = "sos_status"
+    private const val LEGACY_CHANNEL_ID_SOS_STATUS = "sos_status"
+    private const val LEGACY_CHANNEL_ID_SOS_STATUS_V2 = "sos_audio_prompt_headsup_v2"
+    private const val CHANNEL_ID_SOS_STATUS = "sos_audio_prompt_headsup_v3"
     private const val AUDIO_PROMPT_NOTIFICATION_ID = 9004
     private const val AUDIO_PROMPT_REQUEST_CODE = 904
     private const val RETRY_PREFS_NAME = "safora_native_sos_retry_queue"
@@ -469,18 +474,20 @@ object NativeSosSender {
                                 Log.w(TAG, "Auth refresh succeeded without access token")
                                 RefreshResult.Rejected
                             } else {
-                                SecureTokenStore.saveTokenOnly(appCtx, newAccess)
+                                // Atomic commit so JS reconcileTokensWithNative() never reads newAccess + oldRefresh
+                                if (newRefresh.isNotBlank()) {
+                                    SecureTokenStore.saveTokenPair(appCtx, newAccess, newRefresh)
+                                } else {
+                                    SecureTokenStore.saveTokenOnly(appCtx, newAccess)
+                                }
                                 SafeWalkService.latestAuthToken = newAccess
                                 SafeWalkService.activeInstance?.get()?.setAuthToken(newAccess)
-                                if (newRefresh.isNotBlank()) {
-                                    SecureTokenStore.saveRefreshToken(appCtx, newRefresh)
-                                }
                                 Log.i(TAG, "Refreshed native access token successfully")
                                 RefreshResult.Success(newAccess)
                             }
                         }
-                        resp.code == 401 || resp.code == 403 -> {
-                            val errCode = if (resp.code == 401) {
+                        resp.code == 409 || resp.code == 401 || resp.code == 403 -> {
+                            val errCode = if (resp.code == 401 || resp.code == 409) {
                                 val errJson = try { JSONObject(respBody) } catch (_: Exception) { null }
                                 if (errJson != null && !errJson.isNull("code")) {
                                     errJson.optString("code", "").trim()
@@ -490,14 +497,23 @@ object NativeSosSender {
                             } else {
                                 ""
                             }
-                            if (errCode == "TOKEN_ALREADY_ROTATED") {
-                                Log.w(TAG, "Auth refresh returned TOKEN_ALREADY_ROTATED; keeping stored credentials")
+                            if (resp.code == 409 || errCode == "TOKEN_ALREADY_ROTATED") {
+                                Log.w(TAG, "Auth refresh returned TOKEN_ALREADY_ROTATED; checking for newer stored token")
+                                for (delayMs in longArrayOf(0L, 250L)) {
+                                    if (delayMs > 0L) {
+                                        try { Thread.sleep(delayMs) } catch (_: InterruptedException) { break }
+                                    }
+                                    val latest = SecureTokenStore.getToken(appCtx)
+                                    if (latest.isNotBlank() && latest != failedAccessToken) {
+                                        SafeWalkService.latestAuthToken = latest
+                                        SafeWalkService.activeInstance?.get()?.setAuthToken(latest)
+                                        return RefreshResult.Success(latest)
+                                    }
+                                }
                                 RefreshResult.TransientFailure
                             } else {
                                 Log.w(TAG, "Auth refresh rejected (HTTP ${resp.code}); clearing stored credentials")
-                                if (SecureTokenStore.getRefreshToken(appCtx) == refreshToken) {
-                                    SecureTokenStore.clearRefreshToken(appCtx)
-                                    SecureTokenStore.clearTokenIfMatches(appCtx, failedAccessToken)
+                                if (SecureTokenStore.clearTokensIfRefreshMatches(appCtx, refreshToken, failedAccessToken)) {
                                     if (SafeWalkService.latestAuthToken == failedAccessToken) {
                                         SafeWalkService.latestAuthToken = ""
                                     }
@@ -939,13 +955,33 @@ object NativeSosSender {
         try {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // Remove old channel IDs so Android doesn't retain cached silent/non-heads-up preferences
+                try {
+                    nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_SOS_STATUS)
+                    nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_SOS_STATUS_V2)
+                } catch (_: Exception) {}
+
+                val soundUri = Settings.System.DEFAULT_NOTIFICATION_URI
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+
                 val channel = NotificationChannel(
                     CHANNEL_ID_SOS_STATUS,
-                    "SOS Status & Audio Prompt",
+                    "SOS Audio Recording Banner",
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "SOS confirmation and quick-tap audio recording prompt"
+                    description = "Floating heads-up prompt to start live SOS ambient audio recording"
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
+                    enableLights(true)
+                    lightColor = Color.RED
+                    setShowBadge(true)
+                    if (soundUri != null) {
+                        setSound(soundUri, audioAttrs)
+                    }
                 }
                 nm.createNotificationChannel(channel)
             }
@@ -970,20 +1006,43 @@ object NativeSosSender {
                     pendingFlags,
                 )
             }
-            val body = "Guardians have been alerted. Tap to start live ambient audio recording."
+            val promptActivityIntent = Intent(context, SosAudioPromptActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(SafeWalkService.EXTRA_ALERT_ID, alertId)
+            }
+            val fullScreenPending = PendingIntent.getActivity(
+                context,
+                AUDIO_PROMPT_REQUEST_CODE + 1,
+                promptActivityIntent,
+                pendingFlags,
+            )
+            val body = "Guardians alerted with live GPS. Tap to start 30s ambient audio recording."
             val notif = NotificationCompat.Builder(context, CHANNEL_ID_SOS_STATUS)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle("SOS sent — tap to record audio")
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setColor(Color.parseColor("#EF4444"))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setVibrate(longArrayOf(0L, 180L, 90L, 180L))
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setShowWhen(true)
+                .setOnlyAlertOnce(false)
                 .setAutoCancel(true)
-                .setContentIntent(recordPending)
+                .setContentIntent(fullScreenPending)
+                .setFullScreenIntent(fullScreenPending, true)
+                .addAction(
+                    R.drawable.ic_notification,
+                    "Record Audio Now",
+                    recordPending,
+                )
                 .build()
             nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, notif)
-            Log.i(TAG, "Posted tap-to-record audio notification (alertId=$alertId)")
+            Log.i(TAG, "Posted heads-up tap-to-record audio notification (alertId=$alertId)")
         } catch (e: Exception) {
             Log.w(TAG, "Failed showing tap-to-record audio notification: ${e.message}")
         }

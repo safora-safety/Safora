@@ -15,12 +15,22 @@ export function errorHandler(
   };
 
   if (err instanceof AppError) {
+    const errCode = err.code ?? (err as any).code;
     if (err.statusCode >= 500) {
       SystemLogService.recordLog(
         "CRASH",
         "errorHandler",
         err.message,
         err.stack,
+        metadata,
+      );
+    } else if (errCode === "TOKEN_ALREADY_ROTATED") {
+      // Benign concurrent token refresh inside 10s grace window — log at INFO, not WARN
+      SystemLogService.recordLog(
+        "INFO",
+        "errorHandler",
+        err.message,
+        undefined,
         metadata,
       );
     } else {
@@ -36,6 +46,7 @@ export function errorHandler(
       success: false,
       error: err.message,
       message: err.message,
+      ...(typeof errCode === "string" && errCode ? { code: errCode } : {}),
       details: err.details || null,
       timestamp: new Date().toISOString(),
     });

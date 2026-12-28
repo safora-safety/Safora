@@ -12,6 +12,7 @@ import {
   Easing,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import { RouteMode } from '@safora/shared-types';
 import { useTheme } from '../theme/ThemeContext';
 import { Icon, IconFamily } from '../components/common/Icon';
@@ -78,6 +79,7 @@ function getTabCenterX(index: number, innerWidth: number): number {
 export const MainTabNavigator: React.FC = () => {
   const { t } = useLanguage();
   const { colors, isDark } = useTheme();
+  const isMainTabsFocused = useIsFocused();
   const isJourneyActive = useJourneyStore(state => state.isActive);
   const insets = useSafeAreaInsets();
   const bottomBarPadding =
@@ -177,6 +179,10 @@ export const MainTabNavigator: React.FC = () => {
     setSafeWalkMode(undefined);
   }, []);
 
+  const handleConsumeMapParams = useCallback(() => {
+    setMapParams(undefined);
+  }, []);
+
   const handleNavigateTab = (tab: TabKey, params?: any) => {
     if (tab === 'SafeWalk' && (params?.destination || params?.mode)) {
       if (params?.destination) {
@@ -218,8 +224,9 @@ export const MainTabNavigator: React.FC = () => {
     }).start();
   };
 
-  // Hardware Android Back Button Handler
+  // Hardware Android Back Button Handler — only intercept when MainTabs is the active top route
   useEffect(() => {
+    if (!isMainTabsFocused) return;
     const onBackPress = () => {
       if (tabHistory.length > 1) {
         const nextHistory = tabHistory.slice(0, tabHistory.length - 1);
@@ -256,7 +263,7 @@ export const MainTabNavigator: React.FC = () => {
     );
 
     return () => backSubscription.remove();
-  }, [tabHistory, activeTab]);
+  }, [isMainTabsFocused, tabHistory, activeTab]);
 
   const pulseScale = pulseAnim.interpolate({
     inputRange: [0, 1],
@@ -298,7 +305,8 @@ export const MainTabNavigator: React.FC = () => {
           <MapScreen
             onNavigateTab={handleNavigateTab}
             route={mapParams ? { params: mapParams } : undefined}
-            isFocused={activeTab === 'Map'}
+            onConsumeMapParams={handleConsumeMapParams}
+            isFocused={isMainTabsFocused && activeTab === 'Map'}
           />
         </View>
 
@@ -313,7 +321,7 @@ export const MainTabNavigator: React.FC = () => {
             initialMode={safeWalkMode}
             initialHandoffSeq={safeWalkHandoffSeq}
             onConsumeInitialParams={handleConsumeSafeWalkParams}
-            isFocused={activeTab === 'SafeWalk'}
+            isFocused={isMainTabsFocused && activeTab === 'SafeWalk'}
           />
         </View>
 
@@ -323,7 +331,7 @@ export const MainTabNavigator: React.FC = () => {
             activeTab === 'Chat' ? styles.visible : styles.hidden,
           ]}
         >
-          <ChatScreen isFocused={activeTab === 'Chat'} />
+          <ChatScreen isFocused={isMainTabsFocused && activeTab === 'Chat'} />
         </View>
 
         <View

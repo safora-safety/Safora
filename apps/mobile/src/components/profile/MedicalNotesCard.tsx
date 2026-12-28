@@ -48,7 +48,7 @@ export const MedicalNotesCard: React.FC<MedicalNotesCardProps> = ({
               <Text
                 style={{ color: '#10B981', fontSize: 9, fontWeight: '800' }}
               >
-                ENCRYPTED
+                PRIVATE
               </Text>
             </View>
           )}
@@ -70,7 +70,7 @@ export const MedicalNotesCard: React.FC<MedicalNotesCardProps> = ({
           {allergies
             ? `Allergies: ${allergies}${emergencyNotes ? ` · ${emergencyNotes}` : ''}`
             : emergencyNotes ||
-              'Tap to add encrypted allergies, conditions & responder notes'}
+              'Tap to add blood group, allergies & health notes'}
         </Text>
       </View>
     </TouchableOpacity>

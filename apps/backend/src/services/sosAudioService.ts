@@ -62,8 +62,8 @@ export async function processSosAudioChunk(
   }
 
   let alert = await SosRepository.findById(alertIdNum);
-  if (!alert) {
-    // Rapid DB commit grace retry (protects against sub-second timing differences between HTTP SOS creation and first chunk)
+  if (!alert && data.seq <= 1) {
+    // Rapid DB commit grace retry ONLY for initial chunks (prevents request pinning on unknown alert IDs)
     for (let i = 0; i < 4 && !alert; i++) {
       await new Promise((resolve) => setTimeout(resolve, 500));
       alert = await SosRepository.findById(alertIdNum);

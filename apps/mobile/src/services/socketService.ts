@@ -1,8 +1,10 @@
 import { io, Socket } from 'socket.io-client';
-import { API_BASE_URL } from './apiClient';
+import { API_BASE_URL, refreshAccessTokenSingleFlight } from './apiClient';
 import { getAccessToken } from './tokenService';
 
 let socket: Socket | null = null;
+let socketAuthRefreshInFlight = false;
+let lastSocketAuthRefreshAt = 0;
 const pendingAudioChunks: any[] = [];
 const MAX_PENDING_AUDIO_CHUNKS = 50;
 
@@ -138,7 +140,32 @@ export function connectSocket(jwt: string): Socket {
   });
 
   socket.on('connect_error', err => {
-    console.warn('[Socket.IO Mobile] Connection error:', err.message);
+    const msg = String(err?.message || '');
+    console.warn('[Socket.IO Mobile] Connection error:', msg);
+    const isAuthError = /auth|jwt|token|unauthori/i.test(msg);
+    const now = Date.now();
+    if (
+      isAuthError &&
+      !socketAuthRefreshInFlight &&
+      now - lastSocketAuthRefreshAt > 5000
+    ) {
+      socketAuthRefreshInFlight = true;
+      lastSocketAuthRefreshAt = now;
+      const failedToken = (socket?.auth as any)?.token ?? null;
+      refreshAccessTokenSingleFlight(failedToken)
+        .then(result => {
+          if (result.status === 'ok' && socket) {
+            (socket.auth as any) = { token: result.token };
+            if (!socket.connected) {
+              socket.connect();
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          socketAuthRefreshInFlight = false;
+        });
+    }
   });
 
   socket.on('disconnect', reason => {

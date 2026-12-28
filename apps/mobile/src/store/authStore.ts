@@ -1014,10 +1014,10 @@ setTokenRefreshedHandler((newToken: string, newRefreshToken?: string) => {
 
 setUnauthorizedHandler(() => {
   const state = useAuthStore.getState();
-  if (state.isGuest) {
+  if (state.isGuest || state.sessionExpired) {
     return;
   }
-  bumpAuthSessionGeneration();
+  const gen = bumpAuthSessionGeneration();
 
   const hasActiveEmergencyOrWalk =
     AudioRecorderService.isCurrentlyRecording() ||

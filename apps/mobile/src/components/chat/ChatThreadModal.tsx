@@ -31,6 +31,7 @@ import {
 import { matchesDuressCodeword } from '../../services/duressCodewordService';
 import { SosService } from '../../services/sosService';
 import { AudioRecorderService } from '../../services/audioRecorderService';
+import { guardianSosService } from '../../services/guardianSosService';
 import { getCurrentCoordinates } from '../../services/locationService';
 import {
   joinChatThreadRoom,
@@ -301,12 +302,14 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
             sound.stopRecorder?.().catch?.(() => {});
           } catch {}
         }
-        try {
-          sound.stopPlayer?.().catch?.(() => {});
-        } catch {}
-        try {
-          sound.removePlayBackListener?.();
-        } catch {}
+        if (!guardianSosService.getState().isMasterPlaying) {
+          try {
+            sound.stopPlayer?.().catch?.(() => {});
+          } catch {}
+          try {
+            sound.removePlayBackListener?.();
+          } catch {}
+        }
       }
       setIsRecordingVoice(false);
       setRecordingSeconds(0);
@@ -343,7 +346,9 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       let lng: number | null = null;
       let accuracy: number | undefined;
 
-      const coords = await getCurrentCoordinates().catch(() => null);
+      const coords = await getCurrentCoordinates({ skipGeocode: true }).catch(
+        () => null,
+      );
       if (
         coords &&
         Number.isFinite(coords.latitude) &&

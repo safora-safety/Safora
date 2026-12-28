@@ -616,7 +616,7 @@ export class JourneyService {
     }
   }
 
-  private static async resolveLinkedWatchdogSos(
+  static async resolveLinkedWatchdogSos(
     journeyId: number,
     reason: string,
   ): Promise<void> {

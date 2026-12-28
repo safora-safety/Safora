@@ -82,6 +82,7 @@
 -keep class com.mobile.SaforaTriggersPackage { *; }
 -keep class com.mobile.SaforaTtsModule { *; }
 -keep class com.mobile.GuardForegroundService { *; }
+-keep class com.mobile.SosAudioPromptActivity { *; }
 -keep class com.mobile.SaforaTileService { *; }
 -keep class com.mobile.SaforaSosWidgetProvider { *; }
 -keep class com.mobile.SaforaWidgetActionReceiver { *; }

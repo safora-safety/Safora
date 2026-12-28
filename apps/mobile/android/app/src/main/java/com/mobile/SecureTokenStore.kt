@@ -175,6 +175,38 @@ object SecureTokenStore {
     }
 
     @Synchronized
+    fun saveTokenPair(context: Context, accessToken: String, refreshToken: String): Boolean {
+        return try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            if (accessToken.isBlank()) {
+                prefs.remove(KEY_TOKEN)
+            } else {
+                prefs.putString(KEY_TOKEN, encryptLocked(accessToken.trim(), context))
+            }
+            if (refreshToken.isBlank()) {
+                prefs.remove(KEY_REFRESH_TOKEN)
+            } else {
+                prefs.putString(KEY_REFRESH_TOKEN, encryptLocked(refreshToken.trim(), context))
+            }
+            prefs.commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed saving native SOS token pair: ${e.message}")
+            false
+        }
+    }
+
+    @Synchronized
+    fun clearTokensIfRefreshMatches(context: Context, refreshToken: String, failedAccessToken: String): Boolean {
+        if (refreshToken.isBlank() || getRefreshToken(context) != refreshToken) return false
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        editor.remove(KEY_REFRESH_TOKEN)
+        if (failedAccessToken.isNotBlank() && getToken(context) == failedAccessToken) {
+            editor.remove(KEY_TOKEN)
+        }
+        return editor.commit()
+    }
+
+    @Synchronized
     fun saveTokenOnly(context: Context, token: String): Boolean {
         return try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()

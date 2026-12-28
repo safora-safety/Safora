@@ -1,6 +1,7 @@
 package com.mobile
 
 import android.accessibilityservice.AccessibilityService
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -41,7 +42,7 @@ class VolumePanicAccessibilityService : AccessibilityService() {
             return false
         }
 
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         recentKeys.removeAll { now - it.second > PATTERN_WINDOW_MS }
         recentKeys.add(code to now)
 

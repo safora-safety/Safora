@@ -69,6 +69,7 @@ export const RootNavigator: React.FC = () => {
   const needsTerms = isAuthenticated && !isGuest && userNeedsTerms(user);
 
   const prevAuthRef = useRef(isAuthenticated);
+  const prevIsGuestRef = useRef(isGuest);
   const prevNeedsTermsRef = useRef(needsTerms);
 
   // Handle auth state transitions and terms completion cleanly without double-reset races
@@ -83,17 +84,25 @@ export const RootNavigator: React.FC = () => {
 
       if (isAuthenticated) {
         const authJustChanged = prevAuthRef.current !== true;
+        const guestToMember = prevIsGuestRef.current === true && isGuest === false;
         const termsJustCompleted =
           prevNeedsTermsRef.current === true && needsTerms === false;
         const termsJustRequired =
           prevNeedsTermsRef.current === false && needsTerms === true;
 
-        if (needsTerms && (authJustChanged || termsJustRequired) && !onRecoveryRoute) {
+        if (
+          needsTerms &&
+          (authJustChanged || guestToMember || termsJustRequired) &&
+          !onRecoveryRoute
+        ) {
           navigationRef.reset({
             index: 0,
             routes: [{ name: 'Terms' }],
           });
-        } else if (!needsTerms && (authJustChanged || termsJustCompleted)) {
+        } else if (
+          !needsTerms &&
+          (authJustChanged || guestToMember || termsJustCompleted)
+        ) {
           navigationRef.reset({
             index: 0,
             routes: [{ name: 'MainTabs' }],
@@ -107,9 +116,10 @@ export const RootNavigator: React.FC = () => {
         });
       }
       prevAuthRef.current = isAuthenticated;
+      prevIsGuestRef.current = isGuest;
       prevNeedsTermsRef.current = needsTerms;
     }
-  }, [isAuthenticated, isHydrated, needsTerms, hasSeenOnboarding]);
+  }, [isAuthenticated, isGuest, isHydrated, needsTerms, hasSeenOnboarding]);
 
   // Show dark splash loader while rehydrating stored login session
   if (!isHydrated) {

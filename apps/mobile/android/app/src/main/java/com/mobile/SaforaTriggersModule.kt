@@ -59,6 +59,16 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
     fun clearNativeSosConfig(promise: Promise) {
         SafeWalkService.latestAuthToken = ""
         SafeWalkService.clearLegacyPlaintextToken(reactContext)
+        SecureTokenStore.setGuardEnabled(reactContext, false)
+        if (GuardForegroundService.isRunning) {
+            try {
+                val stopIntent = Intent(reactContext, GuardForegroundService::class.java).apply {
+                    action = GuardForegroundService.ACTION_STOP
+                }
+                reactContext.startService(stopIntent)
+            } catch (_: Exception) {}
+        }
+        NativeSosSender.cancelTapToRecordAudioNotification(reactContext)
         val cleared = SecureTokenStore.clear(reactContext)
         promise.resolve(cleared)
     }

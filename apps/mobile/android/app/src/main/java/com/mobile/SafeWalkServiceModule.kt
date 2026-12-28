@@ -621,7 +621,8 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
             if (token.isNotBlank()) {
                 SecureTokenStore.saveTokenOnly(reactContext, token)
             } else {
-                SecureTokenStore.clear(reactContext)
+                // Only clear the access token so contacts, refresh token, and preferences survive
+                SecureTokenStore.saveTokenOnly(reactContext, "")
             }
             SafeWalkService.clearLegacyPlaintextToken(reactContext)
             promise.resolve(true)
@@ -909,7 +910,6 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                     val audioBytes = Base64.decode(cleanBase64, Base64.DEFAULT)
                     val extension = detectAudioExtension(audioBytes)
                     tempFile = File.createTempFile("sos_live_chunk_${seq}_", extension, reactContext.cacheDir)
-                    tempFile.deleteOnExit()
                     FileOutputStream(tempFile).use { it.write(audioBytes) }
 
                     val readyFile = tempFile

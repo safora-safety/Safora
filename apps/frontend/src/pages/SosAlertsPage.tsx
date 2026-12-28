@@ -1451,10 +1451,13 @@ export const SosAlertsPage: React.FC = () => {
                         ? alertChunks[alertChunks.length - 1].totalChunksExpected || 6
                         : 6;
                     const expectedDurationSec = alertChunks.reduce(
-                      (max, c) =>
-                        c.durationSec && c.totalChunksExpected
-                          ? Math.max(max, c.durationSec * c.totalChunksExpected)
-                          : max,
+                      (max, c) => {
+                        const d = Number(c.durationSec);
+                        const total = Number(c.totalChunksExpected);
+                        return Number.isFinite(d) && d > 0 && Number.isFinite(total) && total > 0
+                          ? Math.max(max, d * total)
+                          : max;
+                      },
                       expectedTotalChunks * 5
                     );
                     const totalBufferedRaw = alertChunks.reduce(

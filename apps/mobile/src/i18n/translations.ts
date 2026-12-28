@@ -8,7 +8,7 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     safe_walk_start: 'Start Safe Walk',
     safe_walk_complete: 'Arrived Safely',
     safe_walk_active: 'Safe Walk Active',
-    medical_card_title: 'Encrypted Medical Card',
+    medical_card_title: 'Emergency Medical Card',
     settings_title: 'App Settings',
     language_label: 'Language',
     weather_caution_rain: 'Heavy rain expected — waterlogging risk is elevated.',
@@ -90,6 +90,7 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     settings_section_privacy: 'ANTI-COERCION & PRIVACY',
     settings_section_legal: 'LEGAL & SAFETY POLICIES',
     settings_section_storage: 'STORAGE & DATA',
+    settings_sign_out_all: 'Sign Out From All Devices',
 
     // Report Hazard
     report_show_name_label: 'Show my first name publicly',
@@ -109,10 +110,10 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     // Existing keys
     sos_title: 'आपातकालीन SOS',
     sos_call_112: '112 पर कॉल करें',
-    safe_walk_start: 'सेफ वॉक शुरू करें',
+    safe_walk_start: 'सेफ वॉक / राइड शुरू करें',
     safe_walk_complete: 'सुरक्षित पहुँच गए',
-    safe_walk_active: 'सेफ वॉक सक्रिय है',
-    medical_card_title: 'एन्क्रिप्टेड मेडिकल कार्ड',
+    safe_walk_active: 'सेफ वॉक / राइड सक्रिय है',
+    medical_card_title: 'आपातकालीन मेडिकल कार्ड',
     settings_title: 'ऐप सेटिंग्स',
     language_label: 'भाषा',
     weather_caution_rain: 'भारी बारिश की संभावना — जलभराव का खतरा बढ़ा है।',
@@ -139,7 +140,7 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     chat_search_placeholder: 'नाम या ईमेल से संपर्क खोजें...',
 
     // Home
-    home_search_placeholder: 'आप कहाँ पैदल जा रहे हैं?',
+    home_search_placeholder: 'आप कहाँ जाना चाहते हैं?',
     home_safety_index: 'सामुदायिक सुरक्षा सूचकांक',
     home_safety_tools: 'सुरक्षा टूल और सेवाएँ',
     home_instant_sos: 'तत्काल आपातकालीन SOS',
@@ -151,7 +152,7 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     home_panic_siren: 'पर्सनल पैनिक सायरन',
 
     // Map
-    map_search_placeholder: 'आप कहाँ पैदल जा रहे हैं?',
+    map_search_placeholder: 'आप कहाँ जाना चाहते हैं?',
     map_safe_stops: 'सुरक्षित स्थान',
     map_rate_area: 'क्षेत्र रेट करें',
     map_recent_searches: 'हाल की खोजें',
@@ -159,7 +160,7 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     map_voice_on: 'आवाज़ चालू',
 
     // Safe Walk
-    safe_walk_title: 'सेफ वॉक एस्कॉर्ट',
+    safe_walk_title: 'सेफ वॉक / राइड एस्कॉर्ट',
     safe_walk_subtitle: 'गंतव्य सेट करने के लिए खोजें या मैप पर टैप करें',
     safe_walk_set_destination: 'गंतव्य निर्धारित करें',
     safe_walk_search_placeholder:
@@ -185,15 +186,16 @@ const DICTIONARY: Record<AppLanguage, Record<string, string>> = {
     // Settings
     settings_back: '← वापस',
     settings_section_sos: 'आपातकालीन SOS नियंत्रण',
-    settings_section_native: 'लॉक-स्क्रीन और नेटिव ट्रिगर',
+    settings_section_native: 'लॉक-स्क्रीन और शॉर्टकट ट्रिगर',
     settings_section_battery: 'लॉक-स्क्रीन और बैटरी सुरक्षा',
-    settings_section_location: 'लोकेशन और रडार सटीकता',
+    settings_section_location: 'लोकेशन और मैप सटीकता',
     settings_section_notifications: 'सुरक्षा सूचनाएँ',
     settings_section_appearance: 'दिखावट और',
-    settings_section_security: 'सुरक्षा और क्रेडेंशियल',
-    settings_section_privacy: 'गोपनीयता और एंटी-कोअरशन',
+    settings_section_security: 'सुरक्षा और पासवर्ड',
+    settings_section_privacy: 'गोपनीयता और सुरक्षित मोड',
     settings_section_legal: 'कानूनी और सुरक्षा नीतियाँ',
     settings_section_storage: 'स्टोरेज और डेटा',
+    settings_sign_out_all: 'सभी डिवाइस से साइन आउट करें',
 
     // Report Hazard
     report_show_name_label: 'सार्वजनिक रूप से मेरा पहला नाम दिखाएँ',

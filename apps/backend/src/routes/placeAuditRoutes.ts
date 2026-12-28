@@ -78,10 +78,12 @@ function parseStrictCoords(
   return { lat, lng };
 }
 
-function serializeAudit(r: any) {
+function serializeAudit(r: any, includeUserId = false) {
   return {
     id: Number(r.id),
-    userId: r.user_id != null ? Number(r.user_id) : null,
+    ...(includeUserId
+      ? { userId: r.user_id != null ? Number(r.user_id) : null }
+      : {}),
     latitude: Number(r.latitude),
     longitude: Number(r.longitude),
     lighting: Number(r.lighting),
@@ -138,12 +140,14 @@ router.get(
         [lat, lng, radius],
       );
 
+      const callerRole = (req as any).user?.role;
+      const isStaff = callerRole === "admin" || callerRole === "moderator";
       res.status(200).json({
         success: true,
         center: { lat, lng },
         radiusMeters: radius,
         count: result.rows.length,
-        audits: result.rows.map(serializeAudit),
+        audits: result.rows.map((r: any) => serializeAudit(r, isStaff)),
       });
     } catch (err) {
       next(err);

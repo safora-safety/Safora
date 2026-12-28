@@ -46,6 +46,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { useAuthStore } from '../store/authStore';
 import {
   getCurrentCoordinates,
+  hasLocationPermission,
   watchUserLocation,
   LocationCoordinates,
   CAMPUS_COORDINATES,
@@ -91,12 +92,14 @@ export interface MapScreenProps {
       timestamp?: number;
     };
   };
+  onConsumeMapParams?: () => void;
   isFocused?: boolean;
 }
 
 export const MapScreen: React.FC<MapScreenProps> = ({
   onNavigateTab,
   route,
+  onConsumeMapParams,
   isFocused = true,
 }) => {
   const insets = useSafeAreaInsets();
@@ -180,6 +183,19 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [navLanguage, setNavLanguage] = useState<AppLanguage>('en');
   const navAnnouncedKeysRef = useRef<Set<string>>(new Set());
   const navOffRouteSinceRef = useRef<number | null>(null);
+  const hasCenteredOnLiveRef = useRef<boolean>(false);
+
+  const applyLiveLocationFix = (nextPos: LocationCoordinates) => {
+    setUserLivePos(nextPos);
+    setCoords(nextPos);
+    if (nextPos.isLive && !hasCenteredOnLiveRef.current) {
+      hasCenteredOnLiveRef.current = true;
+      mapRef.current?.recenter(nextPos.latitude, nextPos.longitude, 15);
+    }
+    ReportService.getSafetyScore(nextPos.latitude, nextPos.longitude)
+      .then(scoreRes => setSafetyScore(scoreRes.safetyScore))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     loadMapData();
@@ -197,6 +213,76 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       }
     };
   }, []);
+
+  // Retry live GPS whenever Map tab becomes focused if we are still stuck on the default/fallback location
+  useEffect(() => {
+    if (!isFocused || userLivePos.isLive) return;
+    let cancelled = false;
+    let stopWatch: (() => void) | null = null;
+
+    getCurrentCoordinates().then(pos => {
+      if (cancelled) return;
+      if (pos.isLive) {
+        applyLiveLocationFix(pos);
+        EnvironmentService.getNearbySafePlaces(
+          pos.latitude,
+          pos.longitude,
+          5000,
+        )
+          .then(({ places, safeStops }) => {
+            if (cancelled) return;
+            const combined: SafePlaceMarkerItem[] = [
+              ...safeStops.map(s => ({
+                id: `stop-${s.id}`,
+                name: s.name,
+                latitude: s.latitude,
+                longitude: s.longitude,
+                type: s.category || 'safe_stop',
+                isVerifiedStop: true,
+                phone: s.phone,
+                openingHours: s.openingHours,
+                distanceMeters: s.distanceMeters,
+              })),
+              ...places.map(p => ({
+                id: `place-${p.id}`,
+                name: p.name,
+                latitude: p.latitude,
+                longitude: p.longitude,
+                type: p.type,
+                isVerifiedStop: false,
+                phone: p.phone,
+                openingHours: p.openingHours,
+                distanceMeters: p.distanceMeters,
+              })),
+            ];
+            setSafePlaceMarkers(combined);
+          })
+          .catch(() => {});
+        return;
+      }
+
+      // If permission is granted but cold-start GPS lock hasn't arrived yet, wait for first live fix
+      hasLocationPermission().then(granted => {
+        if (!granted || cancelled) return;
+        stopWatch = watchUserLocation(livePos => {
+          if (cancelled) return;
+          applyLiveLocationFix(livePos);
+          if (stopWatch) {
+            stopWatch();
+            stopWatch = null;
+          }
+        });
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (stopWatch) {
+        stopWatch();
+        stopWatch = null;
+      }
+    };
+  }, [isFocused, userLivePos.isLive]);
 
   useEffect(() => {
     if (!isFocused) return;
@@ -363,16 +449,21 @@ export const MapScreen: React.FC<MapScreenProps> = ({
 
   // Handle incoming deep navigation route params (e.g. Report Hazard from Home or Heatmap trigger)
   useEffect(() => {
-    if (route?.params?.openReport) {
+    const hasOpenReport = Boolean(route?.params?.openReport);
+    const hasShowHeatmap = route?.params?.showHeatmap !== undefined;
+    if (!hasOpenReport && !hasShowHeatmap) return;
+    if (hasOpenReport) {
       handlePinHazardPress();
     }
-    if (route?.params?.showHeatmap !== undefined) {
+    if (hasShowHeatmap) {
       setShowHeatmap(Boolean(route?.params?.showHeatmap));
     }
+    onConsumeMapParams?.();
   }, [
     route?.params?.openReport,
     route?.params?.showHeatmap,
     route?.params?.timestamp,
+    onConsumeMapParams,
     isGuest,
   ]);
 
@@ -421,6 +512,10 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       const userPos = await getCurrentCoordinates();
       setUserLivePos(userPos);
       setCoords(userPos);
+      if (userPos.isLive) {
+        hasCenteredOnLiveRef.current = true;
+        mapRef.current?.recenter(userPos.latitude, userPos.longitude, 15);
+      }
 
       // Load all active hazard reports across the city and map (no range cutoff)
       const data = await ReportService.getAll(500);
@@ -1890,7 +1985,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                           },
                         ]}
                       >
-                        Safety {activeRoute.safetyScore}/100
+                        Path Safety {activeRoute.safetyScore}/100
                       </Text>
                     </View>
                   )}
@@ -2366,8 +2461,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         </View>
       </Modal>
 
-      {/* Persistent Safety FAB & Sliding Quick Action Drawer (hidden while viewing a hazard card) */}
-      {!selectedHazard && (
+      {/* Persistent Safety FAB & Sliding Quick Action Drawer (hidden while viewing a hazard card or route options card) */}
+      {!selectedHazard && !activeRoute && (
         <SafetyFabDrawer
           onTriggerFakeCall={() => setShowFakeCall(true)}
           onToggleSiren={handleToggleSiren}
@@ -2376,7 +2471,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           onPinHazard={handlePinHazardPress}
           onOpenCalculatorDecoy={() => setShowDecoyCalculator(true)}
           onCall112={handleCall112}
-          bottomOffset={activeRoute ? 280 : 24}
+          bottomOffset={24}
         />
       )}
 

@@ -462,4 +462,12 @@ describe("V2 Phase 8 — WX-1..3 Environmental Hazards & Admin Ops", () => {
     expect(csv.text).toContain("hour_21,4");
     expect(csv.text).toContain("dow_5,3");
   });
+
+  it("Routes: GET /api/ping returns 200 without querying Postgres", async () => {
+    const dbSpy = jest.spyOn(db, "query");
+    const res = await apiFetch("/api/ping");
+    expect(res.status).toBe(200);
+    expect(res.json?.status).toBe("ok");
+    expect(dbSpy).not.toHaveBeenCalled();
+  });
 });
