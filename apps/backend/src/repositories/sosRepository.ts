@@ -3,6 +3,7 @@ import { SosAlertRow } from "../models/SosAlert";
 import { TrustedContactRow } from "../models/TrustedContact";
 import { NotificationRow } from "../models/Notification";
 import { UserRepository } from "./userRepository";
+import { ChatService } from "../services/chatService";
 
 export interface CreateAlertData {
   userId: string | number;
@@ -64,7 +65,7 @@ export class SosRepository {
   ): Promise<any[]> {
     const result = await db.query(
       `SELECT tc.id, tc.user_id as ward_user_id, tc.relationship, tc.priority_tier, tc.created_at, tc.status,
-              u.name as ward_name, u.email as ward_email, u.phone as ward_phone
+              u.name as ward_name
        FROM trusted_contacts tc
        JOIN users u ON tc.user_id = u.id
        WHERE tc.guardian_user_id = $1 AND tc.status = 'pending'
@@ -254,6 +255,10 @@ export class SosRepository {
           [userId, Number(deletedGuardianId)],
         )
         .catch(() => {});
+      await ChatService.removeMutualContactForGuardian(
+        userId,
+        deletedGuardianId,
+      ).catch(() => {});
     }
 
     return true;
@@ -641,22 +646,25 @@ export class SosRepository {
     status: string,
     expectedCurrentStatus?: string,
   ): Promise<SosAlertRow | null> {
+    const isResolved = status === "resolved";
     if (expectedCurrentStatus) {
       const result = await db.query(
         `UPDATE sos_alerts
-         SET status = $1
+         SET status = $1,
+             resolved_at = CASE WHEN $4::boolean THEN COALESCE(resolved_at, NOW()) ELSE resolved_at END
          WHERE id = $2 AND status = $3
          RETURNING *;`,
-        [status, alertId, expectedCurrentStatus],
+        [status, alertId, expectedCurrentStatus, isResolved],
       );
       return result.rows[0] || null;
     }
     const result = await db.query(
       `UPDATE sos_alerts
-       SET status = $1
+       SET status = $1,
+           resolved_at = CASE WHEN $3::boolean THEN COALESCE(resolved_at, NOW()) ELSE resolved_at END
        WHERE id = $2
        RETURNING *;`,
-      [status, alertId],
+      [status, alertId, isResolved],
     );
     return result.rows[0] || null;
   }

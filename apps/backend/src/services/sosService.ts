@@ -24,6 +24,30 @@ import { AudioStitcherService } from "./audioStitcherService";
 import { EscalationService } from "./escalationService";
 
 export class SosService {
+  private static readonly CLIENT_ALERT_DEDUP_TTL_MS = 10 * 60 * 1000;
+  private static readonly CLIENT_ALERT_DEDUP_MAX = 2000;
+  private static clientAlertCache = new Map<
+    string,
+    { alert: SosAlert; contactsNotified: number; expiresAt: number }
+  >();
+  private static clientAlertInFlight = new Map<
+    string,
+    Promise<{ alert: SosAlert; contactsNotified: number; duplicate?: boolean }>
+  >();
+
+  private static pruneClientAlertCache(now = Date.now()): void {
+    for (const [k, v] of this.clientAlertCache.entries()) {
+      if (v.expiresAt <= now) {
+        this.clientAlertCache.delete(k);
+      }
+    }
+    while (this.clientAlertCache.size >= this.CLIENT_ALERT_DEDUP_MAX) {
+      const oldest = this.clientAlertCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.clientAlertCache.delete(oldest);
+    }
+  }
+
   static async triggerSOS(data: {
     userId: string | number;
     latitude: number;
@@ -37,64 +61,116 @@ export class SosService {
     source?: string | null;
     escalationReason?: string | null;
     allowedContactIds?: number[] | null;
-  }): Promise<{ alert: SosAlert; contactsNotified: number }> {
-    const finalAudioUrl = data.audioUrl || null;
-    const isTest = Boolean(data.isTest);
-    const source = data.source || (isTest ? "test" : "user");
-
-    // Verify caller owns journeyId when provided
-    if (data.journeyId != null) {
-      const journey = await JourneyRepository.findById(data.journeyId);
-      if (!journey) {
-        throw new AppError("Journey not found", 404);
+    clientAlertId?: string | null;
+  }): Promise<{ alert: SosAlert; contactsNotified: number; duplicate?: boolean }> {
+    const dedupId =
+      typeof data.clientAlertId === "string" && data.clientAlertId.trim()
+        ? `${data.userId}:${data.clientAlertId.trim()}`
+        : null;
+    if (dedupId) {
+      const cached = this.clientAlertCache.get(dedupId);
+      if (cached && cached.expiresAt > Date.now()) {
+        return {
+          alert: cached.alert,
+          contactsNotified: cached.contactsNotified,
+          duplicate: true,
+        };
       }
-      if (String(journey.user_id) !== String(data.userId)) {
-        throw new AppError(
-          "Forbidden: You do not own the referenced journey",
-          403,
-        );
+      if (cached) {
+        this.clientAlertCache.delete(dedupId);
+      }
+      const inFlight = this.clientAlertInFlight.get(dedupId);
+      if (inFlight) {
+        const result = await inFlight;
+        return { ...result, duplicate: true };
       }
     }
 
-    const row = await SosRepository.createAlert({
-      userId: data.userId,
-      journeyId: data.journeyId,
-      latitude: data.latitude,
-      longitude: data.longitude,
-      accuracy: data.accuracy,
-      batteryPercentage: data.batteryPercentage,
-      audioUrl: finalAudioUrl,
-      isTest,
-      source,
-      escalationReason: data.escalationReason ?? null,
-    });
+    const execute = async (): Promise<{
+      alert: SosAlert;
+      contactsNotified: number;
+      duplicate?: boolean;
+    }> => {
+      const finalAudioUrl = data.audioUrl || null;
+      const isTest = Boolean(data.isTest);
+      const source = data.source || (isTest ? "test" : "user");
 
-    // Fetch user details for notification message
-    const userRow = await UserRepository.findById(data.userId);
-    const userName = userRow?.name || "SAFORA Citizen";
-    const userPhone = userRow?.phone || undefined;
+      // Verify caller owns journeyId when provided
+      if (data.journeyId != null) {
+        const journey = await JourneyRepository.findById(data.journeyId);
+        if (!journey) {
+          throw new AppError("Journey not found", 404);
+        }
+        if (String(journey.user_id) !== String(data.userId)) {
+          throw new AppError(
+            "Forbidden: You do not own the referenced journey",
+            403,
+          );
+        }
+      }
 
-    // TRK-11: Dispatch via priority escalation ladder (drills use the same ladder labeled [DRILL], never paging staff)
-    const { contactsNotified } = await EscalationService.dispatchInitialTier({
-      sosId: Number(row.id),
-      userId: data.userId,
-      userName,
-      userPhone,
-      latitude: data.latitude,
-      longitude: data.longitude,
-      hasLocation: data.hasLocation,
-      batteryPercentage: data.batteryPercentage,
-      audioUrl: finalAudioUrl,
-      isTest,
-      source: row.source || source,
-      escalationReason: data.escalationReason ?? null,
-      allowedContactIds: data.allowedContactIds ?? null,
-    });
+      const row = await SosRepository.createAlert({
+        userId: data.userId,
+        journeyId: data.journeyId,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        accuracy: data.accuracy,
+        batteryPercentage: data.batteryPercentage,
+        audioUrl: finalAudioUrl,
+        isTest,
+        source,
+        escalationReason: data.escalationReason ?? null,
+      });
 
-    return {
-      alert: SosAlertModel.fromRow(row),
-      contactsNotified,
+      // Fetch user details for notification message
+      const userRow = await UserRepository.findById(data.userId);
+      const userName = userRow?.name || "SAFORA Citizen";
+      const userPhone = userRow?.phone || undefined;
+
+      // TRK-11: Dispatch via priority escalation ladder (drills use the same ladder labeled [DRILL], never paging staff)
+      const { contactsNotified } = await EscalationService.dispatchInitialTier({
+        sosId: Number(row.id),
+        userId: data.userId,
+        userName,
+        userPhone,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        hasLocation: data.hasLocation,
+        batteryPercentage: data.batteryPercentage,
+        audioUrl: finalAudioUrl,
+        isTest,
+        source: row.source || source,
+        escalationReason: data.escalationReason ?? null,
+        allowedContactIds: data.allowedContactIds ?? null,
+      });
+
+      const alert = SosAlertModel.fromRow(row);
+      if (dedupId) {
+        this.pruneClientAlertCache();
+        this.clientAlertCache.set(dedupId, {
+          alert,
+          contactsNotified,
+          expiresAt: Date.now() + this.CLIENT_ALERT_DEDUP_TTL_MS,
+        });
+      }
+
+      return {
+        alert,
+        contactsNotified,
+      };
     };
+
+    const promise = execute();
+    if (dedupId) {
+      this.clientAlertInFlight.set(dedupId, promise);
+    }
+    try {
+      return await promise;
+    } finally {
+      if (dedupId) {
+        this.clientAlertInFlight.delete(dedupId);
+      }
+    }
   }
 
   static async getContacts(userId: string | number): Promise<TrustedContact[]> {
@@ -294,6 +370,7 @@ export class SosService {
         latitude: data.latitude,
         longitude: data.longitude,
         batteryPercentage: undefined,
+        isTest: true,
       }).catch((e) => console.log("[WARN] Test FCM error:", e));
     }
 
@@ -488,11 +565,26 @@ export class SosService {
       throw new AppError("SOS alert not found", 404);
     }
     const alert = SosAlertModel.fromRow(row);
+    const guardianRes = await db
+      .query(
+        `SELECT DISTINCT tc.guardian_user_id
+         FROM alert_deliveries ad
+         JOIN trusted_contacts tc ON tc.id = ad.contact_id
+         WHERE ad.sos_id = $1
+           AND tc.status = 'accepted'
+           AND tc.guardian_user_id IS NOT NULL;`,
+        [Number(alert.id)],
+      )
+      .catch(() => ({ rows: [] as any[] }));
+    const guardianUserIds = (guardianRes?.rows || [])
+      .map((r: any) => Number(r.guardian_user_id))
+      .filter((n: number) => Number.isInteger(n) && n > 0);
     broadcastSosStatus({
       alertId: alert.id,
       userId: alert.userId,
       status: alert.status,
       isTest: Boolean(alert.isTest),
+      guardianUserIds,
     });
 
     if (status === "acknowledged") {
@@ -599,7 +691,8 @@ export class SosService {
       throw new AppError("Guardian request not found", 404);
     }
 
-    // Non-blocking: auto-link accepted guardian & ward as mutual 1:1 chat contacts
+    // Non-blocking: auto-link accepted guardian & ward as mutual 1:1 chat contacts,
+    // or remove auto-linked contact on decline (preserving any explicit 'blocked' row).
     if (action === "accept") {
       ChatService.ensureMutualContactForGuardian(
         updated.user_id,
@@ -607,6 +700,16 @@ export class SosService {
       ).catch((err) => {
         console.warn(
           "[SosService] Failed to sync mutual chat contact:",
+          err instanceof Error ? err.message : String(err),
+        );
+      });
+    } else {
+      ChatService.removeMutualContactForGuardian(
+        updated.user_id,
+        guardianUserId,
+      ).catch((err) => {
+        console.warn(
+          "[SosService] Failed to clean up mutual chat contact on decline:",
           err instanceof Error ? err.message : String(err),
         );
       });

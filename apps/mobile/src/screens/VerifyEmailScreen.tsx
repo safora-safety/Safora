@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
+  ScrollView,
   Platform,
   StatusBar,
   Alert,
@@ -100,14 +101,16 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
       style={styles.container}
     >
       <StatusBar barStyle="light-content" />
-      <View
-        style={[
+      <ScrollView
+        contentContainerStyle={[
           styles.inner,
           {
             paddingTop: topInset + 14,
             paddingBottom: Math.max(insets.bottom, 24),
           },
         ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <TouchableOpacity
           style={styles.backBtn}
@@ -182,7 +185,7 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
             Codes expire after 10 minutes. Safora does not replace calling 112.
           </Text>
         </View>
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 };

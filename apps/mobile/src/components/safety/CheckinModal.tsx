@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -34,6 +36,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<'timer' | 'scheduled'>('timer');
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // TRK-5 Check-in Timer state
@@ -49,13 +52,19 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [cList, sList] = await Promise.all([
-        CheckinService.listCheckins().catch(() => []),
-        CheckinService.listScheduledWalks().catch(() => []),
+        CheckinService.listCheckins(),
+        CheckinService.listScheduledWalks(),
       ]);
       setCheckins(cList);
       setScheduledWalks(sList);
+    } catch (err: any) {
+      setLoadError(
+        err?.response?.data?.message ||
+          'Could not load check-ins. Check your connection and try again.',
+      );
     } finally {
       setLoading(false);
     }
@@ -238,9 +247,14 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!busy) onClose();
+      }}
     >
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View
           style={[
             styles.sheet,
@@ -260,7 +274,12 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                 Set safety timers or recurring commute reminders
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} accessibilityLabel="Close check-in modal">
+            <TouchableOpacity
+              onPress={onClose}
+              disabled={busy}
+              style={busy ? { opacity: 0.4 } : undefined}
+              accessibilityLabel="Close check-in modal"
+            >
               <Feather name="x" size={20} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -318,8 +337,28 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
             <View style={styles.center}>
               <ActivityIndicator color={colors.primary} />
             </View>
+          ) : loadError ? (
+            <View style={[styles.center, { gap: 12, paddingHorizontal: 16 }]}>
+              <Feather name="alert-circle" size={26} color="#EF4444" />
+              <Text
+                style={{
+                  color: colors.textSecondary,
+                  fontSize: 13,
+                  textAlign: 'center',
+                }}
+              >
+                {loadError}
+              </Text>
+              <TouchableOpacity
+                style={[styles.primaryBtn, { backgroundColor: colors.primary, paddingHorizontal: 18 }]}
+                onPress={loadData}
+              >
+                <Feather name="refresh-cw" size={14} color="#FFFFFF" />
+                <Text style={styles.primaryBtnText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
           ) : activeTab === 'timer' ? (
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
               <View
                 style={[
                   styles.card,
@@ -470,7 +509,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
               )}
             </ScrollView>
           ) : (
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
               <View
                 style={[
                   styles.card,
@@ -611,7 +650,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
             </ScrollView>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

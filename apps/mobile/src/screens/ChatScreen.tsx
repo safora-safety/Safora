@@ -24,7 +24,7 @@ interface ChatScreenProps {
 }
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const { isGuest } = useAuthStore();
@@ -226,6 +226,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
             Create an account or sign in to chat safely with accepted guardians
             and share photos or voice notes.
           </Text>
+          <TouchableOpacity
+            style={[
+              styles.guestCtaBtn,
+              { backgroundColor: colors.primary },
+            ]}
+            onPress={() => {
+              const nav: any = require('../navigation/RootNavigator').navigationRef;
+              if (nav?.isReady?.()) {
+                nav.navigate('AccountSelect');
+              }
+            }}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.guestCtaBtnText}>Sign In</Text>
+          </TouchableOpacity>
         </View>
       ) : (
         <>
@@ -280,10 +295,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
 
           {error && (
             <View style={styles.errorBanner}>
-              <Text style={styles.errorText} numberOfLines={2}>
+              <Text
+                style={[
+                  styles.errorText,
+                  { color: isDark ? '#FCA5A5' : '#991B1B' },
+                ]}
+                numberOfLines={2}
+              >
                 {error}
               </Text>
-              <TouchableOpacity onPress={() => loadContacts()}>
+              <TouchableOpacity
+                onPress={() => loadContacts()}
+                style={styles.retryBtn}
+              >
                 <Text style={styles.retryText}>{t('common_retry')}</Text>
               </TouchableOpacity>
             </View>
@@ -639,7 +663,24 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   errorText: { flex: 1, color: '#FCA5A5', fontSize: 12, fontWeight: '600' },
+  retryBtn: {
+    backgroundColor: '#EF4444',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
   retryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  guestCtaBtn: {
+    marginTop: 14,
+    paddingHorizontal: 26,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  guestCtaBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
   scrollContent: { padding: 16, gap: 16, paddingBottom: 28 },
   section: { gap: 8 },
   sectionTitle: {

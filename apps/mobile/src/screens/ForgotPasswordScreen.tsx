@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
+  ScrollView,
   Platform,
   StatusBar,
 } from 'react-native';
@@ -57,14 +58,16 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
       style={styles.container}
     >
       <StatusBar barStyle="light-content" />
-      <View
-        style={[
+      <ScrollView
+        contentContainerStyle={[
           styles.inner,
           {
             paddingTop: topInset + 14,
             paddingBottom: Math.max(insets.bottom, 24),
           },
         ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <TouchableOpacity
           style={styles.backBtn}
@@ -124,7 +127,7 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
             <Text style={styles.linkText}>Already have a 6-digit code?</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 };

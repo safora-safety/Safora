@@ -75,18 +75,19 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   const rawInitLoc = route?.params?.initialLocation;
   const initLat = parseStrictCoord(rawInitLoc?.latitude, -90, 90);
   const initLng = parseStrictCoord(rawInitLoc?.longitude, -180, 180);
-  const initialCoords =
-    initLat !== null && initLng !== null
-      ? {
-          latitude: initLat,
-          longitude: initLng,
-        }
-      : {
-          latitude: 30.3165,
-          longitude: 78.0322,
-        };
+  const hasRealInitialCoords = initLat !== null && initLng !== null;
+  const initialCoords = hasRealInitialCoords
+    ? {
+        latitude: initLat,
+        longitude: initLng,
+      }
+    : {
+        latitude: 30.3165,
+        longitude: 78.0322,
+      };
   const endedHandledRef = useRef(false);
   const sawActiveEscortRef = useRef(false);
+  const autoCenteredOnceRef = useRef(false);
 
   const [walkerName, setWalkerName] = useState(initialName);
   const walkerNameRef = useRef(initialName);
@@ -95,6 +96,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   const journeyModeRef = useRef<string>('walk');
   journeyModeRef.current = journeyMode;
   const [coords, setCoords] = useState(initialCoords);
+  const [hasLiveSignal, setHasLiveSignal] = useState(hasRealInitialCoords);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [isDeviated, setIsDeviated] = useState(false);
   const [speed, setSpeed] = useState<number | null>(null);
@@ -114,9 +116,10 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
 
   // Fetch planned route and origin/destination on mount
   useEffect(() => {
+    let mounted = true;
     JourneyService.getActiveEscort()
       .then(escort => {
-        if (!escort) return;
+        if (!mounted || !escort) return;
         if (
           initialJourneyId &&
           String(escort.id) !== String(initialJourneyId)
@@ -165,6 +168,9 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
         }
       })
       .catch(() => {});
+    return () => {
+      mounted = false;
+    };
   }, [initialJourneyId]);
 
   useEffect(() => {
@@ -225,7 +231,12 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
             const lng = Number(loc.longitude);
             if (Number.isFinite(lat) && Number.isFinite(lng)) {
               setCoords({ latitude: lat, longitude: lng });
+              setHasLiveSignal(true);
               setLastUpdated(new Date());
+              if (!autoCenteredOnceRef.current && mapRef.current) {
+                autoCenteredOnceRef.current = true;
+                mapRef.current.recenter(lat, lng, 16);
+              }
             }
           }
           if (escort.status) {
@@ -266,9 +277,11 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
         if (Number.isFinite(lat) && Number.isFinite(lng)) {
           const nextCoords = { latitude: lat, longitude: lng };
           setCoords(nextCoords);
+          setHasLiveSignal(true);
           setLastUpdated(new Date());
 
-          if (mapRef.current) {
+          if (!autoCenteredOnceRef.current && mapRef.current) {
+            autoCenteredOnceRef.current = true;
             mapRef.current.recenter(
               nextCoords.latitude,
               nextCoords.longitude,
@@ -496,8 +509,32 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           polyline={plannedRoute.length >= 2 ? plannedRoute : undefined}
           polylineColor={isDeviated ? '#EF4444' : '#6366F1'}
           showLayerSwitcher={true}
-          layerSwitcherTop={topInset + 64}
+          layerSwitcherTop={12}
         />
+        {!hasLiveSignal && (
+          <View
+            style={{
+              position: 'absolute',
+              top: 12,
+              left: 16,
+              right: 120,
+              backgroundColor: 'rgba(15, 23, 42, 0.9)',
+              borderWidth: 1,
+              borderColor: 'rgba(245, 158, 11, 0.5)',
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <Feather name="radio" size={14} color="#F59E0B" />
+            <Text style={{ color: '#FEF3C7', fontSize: 11.5, fontWeight: '700', flex: 1 }}>
+              Waiting for first live GPS signal...
+            </Text>
+          </View>
+        )}
       </View>
 
       {/* Telemetry HUD Bottom Card */}

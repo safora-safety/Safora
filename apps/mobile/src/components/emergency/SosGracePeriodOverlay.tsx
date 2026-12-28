@@ -146,7 +146,7 @@ export const SosGracePeriodOverlay: React.FC<SosGracePeriodOverlayProps> = ({
               <Feather
                 name="shield"
                 size={28}
-                color="#FFFFFF"
+                color="#991B1B"
                 style={{ marginRight: 12 }}
               />
               <View style={styles.cancelButtonTextCol}>

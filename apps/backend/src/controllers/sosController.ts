@@ -75,6 +75,7 @@ export async function triggerSOS(
       audioUrl: body.audio_url || body.audioUrl,
       isTest,
       source,
+      clientAlertId: body.client_alert_id ?? body.clientAlertId ?? null,
     });
 
     res.status(201).json({

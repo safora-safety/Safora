@@ -1,7 +1,10 @@
 package com.mobile
 
+import android.app.NotificationManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -69,6 +72,7 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
             } catch (_: Exception) {}
         }
         NativeSosSender.cancelTapToRecordAudioNotification(reactContext)
+        NativeSosSender.clearRetryQueue(reactContext)
         val cleared = SecureTokenStore.clear(reactContext)
         promise.resolve(cleared)
     }
@@ -130,7 +134,11 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
                 val intent = Intent(reactContext, GuardForegroundService::class.java).apply {
                     action = GuardForegroundService.ACTION_STOP
                 }
-                reactContext.startService(intent)
+                try {
+                    reactContext.startService(intent)
+                } catch (_: IllegalStateException) {
+                    reactContext.stopService(intent)
+                }
             }
             promise.resolve(true)
         } catch (e: Exception) {
@@ -168,5 +176,46 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun openAccessibilitySettings(promise: Promise) {
         promise.resolve(FlavorCapabilities.openAccessibilitySettings(reactContext))
+    }
+
+    @ReactMethod
+    fun canUseFullScreenIntent(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val nm = reactContext.getSystemService(NotificationManager::class.java)
+                promise.resolve(nm?.canUseFullScreenIntent() ?: false)
+            } else {
+                promise.resolve(true)
+            }
+        } catch (_: Exception) {
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun openFullScreenIntentSettings(promise: Promise) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                    data = Uri.parse("package:${reactContext.packageName}")
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                reactContext.startActivity(intent)
+                promise.resolve(true)
+            } else {
+                promise.resolve(false)
+            }
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, reactContext.packageName)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                reactContext.startActivity(fallback)
+                promise.resolve(true)
+            } catch (_: Exception) {
+                promise.resolve(false)
+            }
+        }
     }
 }

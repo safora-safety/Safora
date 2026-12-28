@@ -33,7 +33,7 @@ import { AppError } from "../errors/AppError";
 const router = Router();
 
 // Public / Authenticated read routes (Identity stripped unless staff)
-router.get("/", optionalAuth as any, getReports);
+router.get("/", optionalAuth as any, spatialReadRateLimiter, getReports);
 router.get("/clusters", spatialReadRateLimiter, getDbscanClusters);
 router.get(
   "/analytics/summary",
@@ -44,6 +44,7 @@ router.get(
 router.get(
   "/nearby",
   optionalAuth as any,
+  spatialReadRateLimiter,
   validateQuery(nearbyReportsQuerySchema),
   getNearbyReports,
 );

@@ -14,6 +14,7 @@ import {
   sendMessageSchema,
 } from "../validation/schemas";
 import { ChatService, CHT1_QUICK_REPLIES } from "../services/chatService";
+import { db } from "../config/database";
 import {
   chatMediaUploadMiddleware,
   CloudinaryService,
@@ -105,8 +106,24 @@ contactsRouter.post(
       if (!req.user) throw new AppError("Unauthorized", 401);
       const targetId = parsePosInt(req.params.userId);
       await ChatService.blockContact(req.user.id, targetId);
-      // C3: Evict blocked user from active chat socket rooms immediately
-      evictUserFromChatRooms(targetId).catch(() => {});
+      // C3: Evict blocked user ONLY from chat rooms shared with the blocker
+      const minId = Math.min(Number(req.user.id), targetId);
+      const maxId = Math.max(Number(req.user.id), targetId);
+      const sharedThreadsRes = await db
+        .query(
+          `SELECT id FROM threads
+           WHERE (kind = 'direct' AND LEAST(user_a, user_b) = $1 AND GREATEST(user_a, user_b) = $2)
+              OR (kind = 'journey' AND ref_id IN (SELECT id FROM journeys WHERE user_id = $3))
+              OR (kind = 'sos' AND ref_id IN (SELECT id FROM sos_alerts WHERE user_id = $3));`,
+          [minId, maxId, Number(req.user.id)],
+        )
+        .catch(() => ({ rows: [] as any[] }));
+      const sharedThreadIds = (sharedThreadsRes?.rows || []).map((r: any) =>
+        String(r.id),
+      );
+      if (sharedThreadIds.length > 0) {
+        evictUserFromChatRooms(targetId, sharedThreadIds).catch(() => {});
+      }
       res.status(200).json({ success: true, blocked: true });
     } catch (err) {
       next(err);
@@ -211,8 +228,14 @@ threadsRouter.post(
         .toLowerCase()
         .startsWith("image/");
       let seconds: number | null = null;
-      if (!isImageMime && req.body?.seconds != null) {
-        const parsedSec = Number(req.body.seconds);
+      const rawSeconds = req.body?.seconds;
+      if (
+        !isImageMime &&
+        rawSeconds !== undefined &&
+        rawSeconds !== null &&
+        String(rawSeconds).trim() !== ""
+      ) {
+        const parsedSec = Number(rawSeconds);
         if (!Number.isFinite(parsedSec) || parsedSec < 0 || parsedSec > 120) {
           throw new AppError("Voice notes must be between 0 and 120 seconds.", 400);
         }

@@ -1,6 +1,6 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Pool } = require("pg");
-import { execFileSync } from "child_process";
+import dns from "dns";
 import dotenv from "dotenv";
 import { seedRealAdminData } from "./seedService";
 import { SystemLogService } from "../services/systemLogService";
@@ -24,45 +24,44 @@ function parseConnectionString(connStr: string) {
   }
 }
 
-function resolveHost(host: string): string {
+const publicDnsResolver =
+  process.env.USE_PUBLIC_DNS_FALLBACK === "true" &&
+  process.env.NODE_ENV !== "test" &&
+  !process.env.JEST_WORKER_ID
+    ? (() => {
+        const resolver = new dns.promises.Resolver();
+        resolver.setServers(["8.8.8.8", "1.1.1.1", "8.8.4.4"]);
+        return resolver;
+      })()
+    : null;
+
+export async function resolveHostWithFallback(host: string): Promise<string> {
   if (
+    !publicDnsResolver ||
     !host ||
     host === "localhost" ||
     host === "127.0.0.1" ||
-    /^\d+\.\d+\.\d+\.\d+$/.test(host)
+    /^\d+\.\d+\.\d+\.\d+$/.test(host) ||
+    !/^[a-zA-Z0-9.-]+$/.test(host)
   ) {
     return host;
   }
 
-  // Validate hostname strictly before passing to external lookup tool
-  if (!/^[a-zA-Z0-9.-]+$/.test(host)) {
-    return host;
-  }
-
-  if (process.env.NODE_ENV === "test" || Boolean(process.env.JEST_WORKER_ID)) {
-    return host;
-  }
-
-  // Attempt resolving IPv4 via public DNS (Google 8.8.8.8) to bypass ISP DNS restrictions
+  let timeoutId: NodeJS.Timeout | undefined;
   try {
-    const output = execFileSync("nslookup", ["-type=A", host, "8.8.8.8"], {
-      timeout: 5000,
-      encoding: "utf8",
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-
-    const matches = output.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g);
-    if (matches && matches.length > 0) {
-      const resolved = matches.filter((ip) => ip !== "8.8.8.8");
-      if (resolved.length > 0) {
-        console.log(
-          `[INFO] Resolved ${host} -> ${resolved[0]} via Google DNS fallback`,
-        );
-        return resolved[0];
-      }
+    const addresses = await Promise.race([
+      publicDnsResolver.resolve4(host),
+      new Promise<string[]>((_resolve, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("DNS timeout")), 3000);
+      }),
+    ]);
+    if (addresses.length > 0) {
+      return addresses[0];
     }
   } catch {
-    // If nslookup is restricted or fails, fall back to original hostname
+    // Fall back to system DNS resolution
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 
   return host;
@@ -75,10 +74,9 @@ function createDatabasePool(): InstanceType<typeof Pool> {
 
   if (parsed && parsed.host) {
     const originalHost = parsed.host;
-    const targetHost = resolveHost(originalHost);
 
     return new Pool({
-      host: targetHost,
+      host: originalHost,
       port: parsed.port,
       user: parsed.user,
       password: parsed.password,

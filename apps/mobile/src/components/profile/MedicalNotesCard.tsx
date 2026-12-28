@@ -33,9 +33,14 @@ export const MedicalNotesCard: React.FC<MedicalNotesCardProps> = ({
       activeOpacity={0.8}
     >
       <View style={styles.medicalHeader}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View style={styles.medicalHeaderLeft}>
           <Feather name="activity" size={15} color="#EF4444" />
-          <Text style={styles.medicalTitle}>Emergency Medical Card</Text>
+          <Text
+            style={styles.medicalTitle}
+            numberOfLines={1}
+          >
+            Emergency Medical Card
+          </Text>
           {isEncrypted && (
             <View
               style={{
@@ -43,6 +48,7 @@ export const MedicalNotesCard: React.FC<MedicalNotesCardProps> = ({
                 paddingHorizontal: 6,
                 paddingVertical: 2,
                 borderRadius: 6,
+                flexShrink: 0,
               }}
             >
               <Text
@@ -88,15 +94,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+  },
+  medicalHeaderLeft: {
+    flex: 1,
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   medicalTitle: {
     fontSize: 14,
     fontWeight: '800',
     color: '#EF4444',
+    flexShrink: 1,
   },
   medicalActionText: {
     fontSize: 12,
     fontWeight: '700',
+    flexShrink: 0,
   },
   medicalContent: {
     flexDirection: 'row',

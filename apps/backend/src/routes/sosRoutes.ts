@@ -95,8 +95,12 @@ router.get(
   deliveriesReadRateLimiter,
   async (req: any, res, next) => {
     try {
-      const sosId = Number(req.params.id);
-      if (!Number.isInteger(sosId) || sosId <= 0) {
+      const rawSosId = String(req.params.id || "").trim();
+      if (!/^\d+$/.test(rawSosId)) {
+        throw new AppError("Invalid SOS alert ID", 400);
+      }
+      const sosId = Number(rawSosId);
+      if (!Number.isSafeInteger(sosId) || sosId <= 0) {
         throw new AppError("Invalid SOS alert ID", 400);
       }
       if (!req.user) throw new AppError("Unauthorized", 401);
@@ -166,7 +170,11 @@ router.post(
 // Guardian Handshake & Escalation
 router.get("/guardians/pending", getPendingGuardianRequests);
 router.get("/guardians/wards", getWardsForGuardian);
-router.post("/guardians/requests/:id/respond", respondToGuardianRequest);
+router.post(
+  "/guardians/requests/:id/respond",
+  contactCreateRateLimiter,
+  respondToGuardianRequest,
+);
 
 // Trusted Contacts
 router.get("/contacts", getContacts);
@@ -182,7 +190,19 @@ router.post(
   guardianResendRateLimiter,
   resendContactInvite,
 );
-router.put("/contacts/:id", validateBody(trustedContactSchema), updateContact);
+router.put(
+  "/contacts/:id",
+  contactCreateRateLimiter,
+  (req, res, next) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+    if (email) {
+      return guardianInviteDailyRateLimiter(req, res, next);
+    }
+    return next();
+  },
+  validateBody(trustedContactSchema),
+  updateContact,
+);
 router.delete("/contacts/:id", deleteContact);
 
 // ADM-1 & ADM-4: Staff SOS operational timeline, responder assignment & evidence packet

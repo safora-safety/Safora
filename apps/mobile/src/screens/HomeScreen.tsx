@@ -69,13 +69,17 @@ function isNewerVersion(remote: string, current: string): boolean {
 }
 
 interface HomeScreenProps {
+  isFocused?: boolean;
   onNavigateTab?: (
     tab: 'Home' | 'Map' | 'SafeWalk' | 'Profile',
     params?: any,
   ) => void;
 }
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
+export const HomeScreen: React.FC<HomeScreenProps> = ({
+  isFocused = true,
+  onNavigateTab,
+}) => {
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
     insets.top,
@@ -111,6 +115,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const activeTrackedWalkerRef = useRef(activeTrackedWalker);
   activeTrackedWalkerRef.current = activeTrackedWalker;
   const weatherSeqRef = useRef(0);
+  const scoreSeqRef = useRef(0);
+  const isFocusedRef = useRef(isFocused);
+  isFocusedRef.current = isFocused;
   const isDispatchingSosRef = useRef(false);
   const sosCancelledRef = useRef(false);
   const [sosHapticsEnabled, setSosHapticsEnabled] = useState(true);
@@ -124,6 +131,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     new Set(),
   );
 
+  // Clear tracked walker immediately if guest mode turns on
+  useEffect(() => {
+    if (isGuest) {
+      lastAlertedJourneyIdRef.current = null;
+      setActiveTrackedWalker(null);
+    }
+  }, [isGuest]);
+
   const checkActiveEscort = async () => {
     if (isGuest || !user) return;
     try {
@@ -131,7 +146,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       if (escort && escort.id) {
         const isNewWalk =
           String(escort.id) !== String(lastAlertedJourneyIdRef.current);
-        if (isNewWalk) {
+        if (isNewWalk && isFocusedRef.current) {
           lastAlertedJourneyIdRef.current = escort.id;
           Vibration.vibrate([0, 400, 200, 400]);
           const walker = escort.walkerName || `Walker #${escort.userId}`;
@@ -182,12 +197,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
 
   // Realtime guardian tracking listener
   useEffect(() => {
-    checkActiveEscort();
-
-    // Auto-fetch active escort every 8 seconds so Device B detects new walks immediately
-    const pollTimer = setInterval(() => {
+    if (isFocused) {
       checkActiveEscort();
-    }, 8000);
+    }
+
+    // Auto-fetch active escort every 8 seconds only while Home tab is focused
+    const pollTimer = isFocused
+      ? setInterval(() => {
+          checkActiveEscort();
+        }, 8000)
+      : null;
 
     const unsubLoc = onJourneyLocation((payload: any) => {
       if (isGuest || !user) return;
@@ -271,17 +290,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     });
 
     return () => {
-      clearInterval(pollTimer);
+      if (pollTimer) clearInterval(pollTimer);
       unsubLoc();
       unsubStart();
       unsubEnd();
     };
-  }, [user, isGuest]);
+  }, [user, isGuest, isFocused]);
 
   const loadSafetyScore = (lat: number, lng: number) => {
+    const seq = ++scoreSeqRef.current;
     setScoreStatus('loading');
     ReportService.getSafetyScore(lat, lng)
       .then(res => {
+        if (seq !== scoreSeqRef.current) return;
         if (res && typeof res.safetyScore === 'number') {
           setSafetyScore(res);
           setScoreStatus('success');
@@ -290,6 +311,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         }
       })
       .catch(() => {
+        if (seq !== scoreSeqRef.current) return;
         setScoreStatus('error');
       });
   };
@@ -726,7 +748,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             ) : (
               <Feather name="shield" size={11} color="#10B981" />
             )}
-            <Text style={styles.badgeText}>
+            <Text
+              style={[
+                styles.badgeText,
+                { color: isGuest ? '#F59E0B' : colors.primary },
+              ]}
+            >
               {isGuest
                 ? 'GUEST MODE'
                 : (user?.name?.split(' ')[0] || 'MEMBER').toUpperCase()}
@@ -1108,7 +1135,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                       : 'HIGH RISK AREA'}
                 </Text>
               </View>
-              <Text style={styles.scoreNearbyText}>
+              <Text
+                style={[
+                  styles.scoreNearbyText,
+                  { color: colors.textSecondary, flex: 1, textAlign: 'right' },
+                ]}
+                numberOfLines={2}
+              >
                 {safetyScore.factors?.totalHazardsNearby || 0} active community
                 hazards nearby
               </Text>
@@ -1245,6 +1278,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 Alert.alert(
                   'Sign In Required',
                   'Sign in to start safety check-in timers and scheduled walks.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Sign In',
+                      onPress: () => {
+                        if (navigationRef.isReady()) {
+                          (navigationRef as any).navigate('AccountSelect');
+                        }
+                      },
+                    },
+                  ],
                 );
                 return;
               }
@@ -1285,6 +1329,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 Alert.alert(
                   'Sign In Required',
                   'Sign in to view mutual contacts and start 1:1 chats.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Sign In',
+                      onPress: () => {
+                        if (navigationRef.isReady()) {
+                          (navigationRef as any).navigate('AccountSelect');
+                        }
+                      },
+                    },
+                  ],
                 );
                 return;
               }
@@ -1350,13 +1405,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             <TouchableOpacity
               style={[
                 styles.escapeBtnDelay,
-                { flexDirection: 'row', justifyContent: 'center', gap: 6 },
+                {
+                  flexDirection: 'row',
+                  justifyContent: 'center',
+                  gap: 6,
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.08)'
+                    : colors.backgroundInput,
+                  borderColor: colors.border,
+                },
               ]}
               onPress={() => triggerFakeCallWithDelay(15)}
               activeOpacity={0.8}
             >
-              <Feather name="clock" size={13} color="#F8FAFC" />
-              <Text style={styles.escapeBtnDelayText}>In 15s</Text>
+              <Feather name="clock" size={13} color={colors.textPrimary} />
+              <Text
+                style={[
+                  styles.escapeBtnDelayText,
+                  { color: colors.textPrimary },
+                ]}
+              >
+                In 15s
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1655,7 +1725,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#38BDF8',
   },
-  badgeText: { fontSize: 11, fontWeight: '800', color: '#F8FAFC' },
+  badgeText: { fontSize: 11, fontWeight: '800', color: '#38BDF8' },
   gpsBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1782,6 +1852,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   riskPill: { paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8 },
   riskPillText: { fontSize: 10, fontWeight: '800' },
@@ -1984,7 +2055,8 @@ const styles = StyleSheet.create({
   },
   gridContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   gridCard: {
-    width: '48%',
+    flexBasis: '46%',
+    flexGrow: 1,
     borderWidth: 1,
     borderRadius: 16,
     padding: 14,
@@ -2035,11 +2107,11 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 16,
     borderRadius: 12,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
     marginTop: 8,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
+    borderColor: 'rgba(148, 163, 184, 0.2)',
   },
   persistentSafetyNoteText: {
     fontSize: 11,

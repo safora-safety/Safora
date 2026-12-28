@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { createPortal } from 'react-dom';
-import { X, Command, Keyboard, Zap, Volume2, Shield } from 'lucide-react';
+import { X, Command, Keyboard, Zap, Volume2 } from 'lucide-react';
+import { useModalRegistration } from './Modal';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
@@ -11,14 +12,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useModalRegistration(isOpen, onClose);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -30,37 +24,20 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
         { key: 'Ctrl + K / ⌘K', desc: 'Open Command Palette & Search' },
         { key: '?', desc: 'Show / Hide Keyboard Shortcuts' },
         { key: 'Esc', desc: 'Close Modal, Drawer, or Active Inspector' },
-        { key: '/', desc: 'Quick Filter Focus in Tables' },
       ],
     },
     {
       title: 'Incident Queue & Triage',
       icon: Zap,
       items: [
-        { key: 'J / ↓', desc: 'Highlight Next Incident in Queue' },
-        { key: 'K / ↑', desc: 'Highlight Previous Incident in Queue' },
-        { key: 'Space', desc: 'Quick-Peek Incident Details' },
-        { key: 'Enter', desc: 'Open Full Incident Dossier' },
+        { key: 'Shift + Click', desc: 'Select continuous range of hazard reports' },
       ],
     },
     {
       title: 'Tactical Audio Player Controls',
       icon: Volume2,
       items: [
-        { key: 'P', desc: 'Play / Pause Emergency Ambient Audio' },
-        { key: 'C', desc: 'Toggle Voice Clarity DSP (175Hz HPF + Peaking EQ)' },
-        { key: 'M', desc: 'Mute / Unmute Player Sound' },
-        { key: '← / →', desc: 'Skip 5 Seconds Backward / Forward' },
-      ],
-    },
-    {
-      title: 'Dispatcher Actions & Batch Moderation',
-      icon: Shield,
-      items: [
-        { key: 'Shift + Click', desc: 'Select continuous range of hazard reports' },
-        { key: 'A', desc: 'Approve Selected Hazard Reports' },
-        { key: 'D', desc: 'Mark Reports as Duplicate / Cluster' },
-        { key: 'Alt + S', desc: 'Trigger Simulated Emergency Drill' },
+        { key: 'M', desc: 'Mute / Unmute Alert Chimes' },
       ],
     },
   ];

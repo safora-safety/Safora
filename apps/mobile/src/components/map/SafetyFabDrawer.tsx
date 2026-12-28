@@ -439,7 +439,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   toolCard: {
-    width: '48%',
+    flexBasis: '46%',
+    flexGrow: 1,
     padding: 14,
     borderRadius: 16,
     borderWidth: 1,

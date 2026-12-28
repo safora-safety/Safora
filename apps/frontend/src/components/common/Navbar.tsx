@@ -93,7 +93,12 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         )}
 
-        <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => navigate('/')}>
+        <button
+          type="button"
+          className="flex items-center gap-2.5 cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-indigo-500/50 rounded-xl pr-1"
+          onClick={() => navigate('/')}
+          aria-label="Go to Operations Command dashboard"
+        >
           <div className="p-2 rounded-xl bg-indigo-600/20 border border-indigo-500/40 text-indigo-400 shadow-indigo-950/50 shadow-md">
             <Shield className="w-5 h-5 text-indigo-400" />
           </div>
@@ -103,39 +108,52 @@ export const Navbar: React.FC<NavbarProps> = ({
               Operations Command
             </span>
           </div>
-        </div>
+        </button>
 
         <div className="h-6 w-px bg-white/10 mx-2 hidden sm:block"></div>
 
         {/* Backend & Socket Health Beacon */}
-        <button
-          type="button"
-          onClick={() => {
-            if (user?.role === 'admin') navigate('/diagnostics');
-          }}
-          className={`hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-obsidian-700/60 border border-white/5 text-xs font-mono transition-colors ${
-            user?.role === 'admin' ? 'hover:bg-obsidian-700 cursor-pointer' : 'cursor-default'
-          }`}
-          title={
-            user?.role === 'admin'
-              ? 'Click to view live server telemetry & diagnostics'
-              : 'Live WebSocket Dispatch Connection Status'
-          }
-        >
-          <span className="relative flex h-2 w-2">
-            {isConnected ? (
-              <>
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-              </>
-            ) : (
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
-            )}
-          </span>
-          <span className="text-gray-300">
-            {isConnected ? 'LIVE DISPATCH WSS' : 'CONNECTING...'}
-          </span>
-        </button>
+        {user?.role === 'admin' ? (
+          <button
+            type="button"
+            onClick={() => navigate('/diagnostics')}
+            className="hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-obsidian-700/60 hover:bg-obsidian-700 border border-white/5 text-xs font-mono transition-colors cursor-pointer"
+            title="Click to view live server telemetry & diagnostics"
+          >
+            <span className="relative flex h-2 w-2">
+              {isConnected ? (
+                <>
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                </>
+              ) : (
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+              )}
+            </span>
+            <span className="text-gray-300">
+              {isConnected ? 'LIVE DISPATCH WSS' : 'CONNECTING...'}
+            </span>
+          </button>
+        ) : (
+          <div
+            className="hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-obsidian-700/60 border border-white/5 text-xs font-mono cursor-default"
+            title="Live WebSocket Dispatch Connection Status"
+          >
+            <span className="relative flex h-2 w-2">
+              {isConnected ? (
+                <>
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                </>
+              ) : (
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+              )}
+            </span>
+            <span className="text-gray-300">
+              {isConnected ? 'LIVE DISPATCH WSS' : 'CONNECTING...'}
+            </span>
+          </div>
+        )}
 
         {/* Command Palette Quick Launcher */}
         {onOpenCommandPalette && (
@@ -224,7 +242,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={logout}
+            aria-label="Sign out of Command Center"
             className="p-2 rounded-xl bg-obsidian-700/60 hover:bg-red-500/20 border border-white/10 hover:border-red-500/30 text-gray-400 hover:text-red-400 transition-colors"
             title="Sign out of Command Center"
           >

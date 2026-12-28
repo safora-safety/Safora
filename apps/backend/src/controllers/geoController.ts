@@ -555,7 +555,11 @@ export async function searchGeocode(
     }
 
     const normalizedQ = normalizeSearchQuery(q);
-    const searchQuery = normalizedQ || q;
+    if (!normalizedQ) {
+      res.status(200).json({ success: true, results: [], provider: "none" });
+      return;
+    }
+    const searchQuery = normalizedQ;
     const proxKey =
       lat !== undefined && lng !== undefined
         ? `${lat.toFixed(2)}_${lng.toFixed(2)}`
@@ -627,7 +631,11 @@ export async function searchGeocode(
             });
         if (filtered.length > 0) {
           results = mergeDedup(results, filtered);
-          provider = provider === "curated" ? "curated+photon" : "photon";
+          if (provider === "none") {
+            provider = "photon";
+          } else if (!provider.includes("photon")) {
+            provider = `${provider}+photon`;
+          }
         }
       }
     }
@@ -668,7 +676,11 @@ export async function searchGeocode(
           }));
         if (mtResults.length > 0) {
           results = mergeDedup(results, mtResults);
-          provider = provider === "curated" ? "curated+maptiler" : "maptiler";
+          if (provider === "none") {
+            provider = "maptiler";
+          } else if (!provider.includes("maptiler")) {
+            provider = `${provider}+maptiler`;
+          }
         }
       }
     }

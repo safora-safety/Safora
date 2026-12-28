@@ -35,7 +35,9 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={() => {
+        if (!isLoading) onClose();
+      }}
       title="Register New Citizen or Staff Member"
       maxWidth="md"
     >
@@ -115,7 +117,8 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl bg-obsidian-700 hover:bg-obsidian-600 text-white text-xs font-semibold transition-colors"
+            disabled={isLoading}
+            className="px-3.5 py-2 rounded-xl bg-obsidian-700 hover:bg-obsidian-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
           >
             Cancel
           </button>

@@ -4,6 +4,7 @@ import { AppError } from "../errors/AppError";
 import { CloudinaryService } from "./cloudinaryService";
 import { MailService } from "../mail/mailService";
 import { WatchdogService } from "./watchdogService";
+import { EscalationService } from "./escalationService";
 import { JourneyService } from "./journeyService";
 import { UserRepository } from "../repositories/userRepository";
 import { RefreshTokenService } from "./refreshTokenService";
@@ -297,31 +298,40 @@ export class AccountDeletionService {
       await this.verifyUserDeletionCredentials(user, options);
     }
 
-    // Snapshot active journeys, SOS audio URLs, and chat media assets before deleting/anonymizing
-    const [activeRes, sosAudioRes, notifAudioRes, chatMediaRes] = await Promise.all([
-      db.query(
-        `SELECT id FROM journeys WHERE user_id = $1 AND status IN ('active', 'deviated');`,
-        [userId],
-      ),
-      db.query(
-        `SELECT id, audio_url FROM sos_alerts WHERE user_id = $1 AND audio_url IS NOT NULL;`,
-        [userId],
-      ),
-      db.query(
-        `SELECT audio_url FROM notifications WHERE sender_id = $1 AND audio_url IS NOT NULL;`,
-        [userId],
-      ),
-      db.query(
-        `SELECT media_public_id, media_resource_type
-         FROM messages
-         WHERE (sender_id = $1 AND media_public_id IS NOT NULL)
-            OR (thread_id IN (
-              SELECT id FROM threads
-              WHERE kind = 'direct' AND (user_a = $1 OR user_b = $1)
-            ) AND media_public_id IS NOT NULL);`,
-        [userId],
-      ),
-    ]);
+    // Snapshot active journeys, active check-ins, open SOS alerts, SOS audio URLs, and chat media assets before deleting/anonymizing
+    const [activeRes, activeCheckinsRes, openSosRes, sosAudioRes, notifAudioRes, chatMediaRes] =
+      await Promise.all([
+        db.query(
+          `SELECT id FROM journeys WHERE user_id = $1 AND status IN ('active', 'deviated');`,
+          [userId],
+        ),
+        db.query(
+          `SELECT id FROM checkins WHERE user_id = $1 AND status = 'active';`,
+          [userId],
+        ),
+        db.query(
+          `SELECT id FROM sos_alerts WHERE user_id = $1 AND status <> 'resolved';`,
+          [userId],
+        ),
+        db.query(
+          `SELECT id, audio_url FROM sos_alerts WHERE user_id = $1 AND audio_url IS NOT NULL;`,
+          [userId],
+        ),
+        db.query(
+          `SELECT audio_url FROM notifications WHERE sender_id = $1 AND audio_url IS NOT NULL;`,
+          [userId],
+        ),
+        db.query(
+          `SELECT media_public_id, media_resource_type
+           FROM messages
+           WHERE (sender_id = $1 AND media_public_id IS NOT NULL)
+              OR (thread_id IN (
+                SELECT id FROM threads
+                WHERE kind = 'direct' AND (user_a = $1 OR user_b = $1)
+              ) AND media_public_id IS NOT NULL);`,
+          [userId],
+        ),
+      ]);
 
     const chatMediaAssets: Array<{ publicId: string; resourceType: "image" | "video" }> =
       (chatMediaRes?.rows || [])
@@ -331,7 +341,9 @@ export class AccountDeletionService {
           resourceType: r.media_resource_type === "video" ? "video" : "image",
         }));
 
-    const activeJourneyIds = activeRes.rows.map((r: any) => Number(r.id));
+    const activeJourneyIds = (activeRes?.rows || []).map((r: any) => Number(r.id));
+    const activeCheckinIds = (activeCheckinsRes?.rows || []).map((r: any) => Number(r.id));
+    const openSosIds = (openSosRes?.rows || []).map((r: any) => Number(r.id));
     const audioUrls = new Set<string>();
     for (const row of sosAudioRes.rows) {
       if (row.audio_url) audioUrls.add(String(row.audio_url));
@@ -521,10 +533,16 @@ export class AccountDeletionService {
       );
     }
 
-    // Cleanup runtime watchdog & sockets
+    // Cleanup runtime watchdog, escalation ladders & sockets
     for (const jId of activeJourneyIds) {
       JourneyService.clearDeviationSnooze(jId);
       WatchdogService.unregisterJourney(jId);
+    }
+    for (const cId of activeCheckinIds) {
+      WatchdogService.unregisterCheckin(cId);
+    }
+    for (const sId of openSosIds) {
+      EscalationService.clearActiveLadder(sId);
     }
     disconnectUserSockets(userId);
 

@@ -18,7 +18,7 @@ import { ForgotPasswordScreen } from '../screens/ForgotPasswordScreen';
 import { ResetPasswordScreen } from '../screens/ResetPasswordScreen';
 import { MainTabNavigator } from './MainTabNavigator';
 import { LanguageProvider } from '../i18n/LanguageContext';
-import { colors } from '../theme/colors';
+import { useTheme } from '../theme/ThemeContext';
 import { userNeedsTerms } from '../utils/authHelpers';
 
 export type RootStackParamList = {
@@ -52,6 +52,7 @@ export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export const RootNavigator: React.FC = () => {
+  const { colors } = useTheme();
   const {
     user,
     isAuthenticated,
@@ -121,10 +122,15 @@ export const RootNavigator: React.FC = () => {
     }
   }, [isAuthenticated, isGuest, isHydrated, needsTerms, hasSeenOnboarding]);
 
-  // Show dark splash loader while rehydrating stored login session
+  // Show splash loader while rehydrating stored login session
   if (!isHydrated) {
     return (
-      <View style={styles.loaderContainer}>
+      <View
+        style={[
+          styles.loaderContainer,
+          { backgroundColor: colors.background },
+        ]}
+      >
         <ActivityIndicator size="large" color={colors.accent} />
       </View>
     );

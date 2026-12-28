@@ -17,6 +17,7 @@ const MAX_RATE_LIMIT_ENTRIES = 5000;
 
 export function createRateLimiter(options: RateLimiterOptions) {
   const hits = new Map<string, RateLimitRecord>();
+  const boundSkipResponses = new WeakMap<Response, Set<string>>();
 
   // Periodically clean up expired entries every 5 minutes
   const cleanupTimer = setInterval(
@@ -40,24 +41,23 @@ export function createRateLimiter(options: RateLimiterOptions) {
     const record = hits.get(key);
 
     const setupSkipSuccess = (trackedRecord: RateLimitRecord) => {
-      if (
-        options.skipSuccessfulRequests &&
-        !res.locals?.[`_rateLimitSkipBound_${key}`]
-      ) {
-        if (!res.locals) {
-          res.locals = {};
-        }
-        res.locals[`_rateLimitSkipBound_${key}`] = true;
-        res.on("finish", () => {
-          if (res.statusCode < 400) {
-            // Only decrement if the map still points to the same window record
-            const current = hits.get(key);
-            if (current === trackedRecord) {
-              current.count = Math.max(0, current.count - 1);
-            }
-          }
-        });
+      if (!options.skipSuccessfulRequests) return;
+      let boundKeys = boundSkipResponses.get(res);
+      if (!boundKeys) {
+        boundKeys = new Set<string>();
+        boundSkipResponses.set(res, boundKeys);
       }
+      if (boundKeys.has(key)) return;
+      boundKeys.add(key);
+      res.on("finish", () => {
+        if (res.statusCode < 400) {
+          // Only decrement if the map still points to the same window record
+          const current = hits.get(key);
+          if (current === trackedRecord) {
+            current.count = Math.max(0, current.count - 1);
+          }
+        }
+      });
     };
 
     if (!record || now > record.resetTime) {
@@ -311,8 +311,8 @@ export const forgotPasswordEmailRateLimiter = createRateLimiter({
 });
 
 export const forgotPasswordIpRateLimiter = createRateLimiter({
-  windowMs: 60 * 60 * 1000, // 10 per hour per IP
-  max: 10,
+  windowMs: 60 * 60 * 1000, // 30 per hour per IP (CGNAT-friendly alongside strict per-email cap)
+  max: 30,
   keyGenerator: loginIpKeyGenerator,
   message:
     "Too many password reset requests from this network. Please try again later.",
@@ -320,14 +320,21 @@ export const forgotPasswordIpRateLimiter = createRateLimiter({
 
 export const resetPasswordRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 10,
-  keyGenerator: loginIpKeyGenerator,
+  max: 15,
+  keyGenerator: (req: Request) => {
+    const rawEmail =
+      typeof req.body?.email === "string"
+        ? req.body.email.trim().toLowerCase()
+        : "";
+    const ip = loginIpKeyGenerator(req);
+    return rawEmail ? `reset:${ip}:${rawEmail}` : `reset:${ip}`;
+  },
   message: "Too many password reset attempts. Please try again later.",
 });
 
 export const refreshTokenRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 60,
+  max: 180,
   keyGenerator: loginIpKeyGenerator,
   message: "Too many token refresh requests. Please try again later.",
 });

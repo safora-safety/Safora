@@ -31,10 +31,25 @@ let onTokenRefreshedCallback:
 let handling401Generation: number | null = null;
 let refreshPromise: Promise<RefreshResult> | null = null;
 let authSessionGeneration = 0;
+let cachedIsGuest: { value: boolean; ts: number } | null = null;
+const GUEST_CACHE_TTL_MS = 2000;
+
+async function readIsGuestCached(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedIsGuest && now - cachedIsGuest.ts < GUEST_CACHE_TTL_MS) {
+    return cachedIsGuest.value;
+  }
+  const value =
+    (await AsyncStorage.getItem('@safora_is_guest').catch(() => null)) ===
+    'true';
+  cachedIsGuest = { value, ts: now };
+  return value;
+}
 
 export function bumpAuthSessionGeneration(): number {
   authSessionGeneration += 1;
   handling401Generation = null;
+  cachedIsGuest = null;
   return authSessionGeneration;
 }
 
@@ -57,9 +72,7 @@ export function refreshAccessTokenSingleFlight(
 
   // Assign refreshPromise SYNCHRONOUSLY before any await so concurrent 401s never send duplicate /auth/refresh POSTs
   refreshPromise = (async (): Promise<RefreshResult> => {
-    const isGuest =
-      (await AsyncStorage.getItem('@safora_is_guest').catch(() => null)) ===
-      'true';
+    const isGuest = await readIsGuestCached();
     if (isGuest) return { status: 'invalid' };
 
     // Snapshot staleToken BEFORE adopting any newer native token
@@ -173,7 +186,7 @@ export function refreshAccessTokenSingleFlight(
 // Attach JWT Bearer token from Keychain if present
 apiClient.interceptors.request.use(async config => {
   try {
-    const isGuest = (await AsyncStorage.getItem('@safora_is_guest')) === 'true';
+    const isGuest = await readIsGuestCached();
     const headers = AxiosHeaders.from(config.headers as any);
     if (!isGuest) {
       const token = await getAccessToken();
@@ -199,8 +212,6 @@ const EXCLUDED_AUTH_PATHS = [
   '/auth/logout',
   '/auth/forgot-password',
   '/auth/reset-password',
-  '/auth/otp',
-  '/auth/verify-otp',
   '/auth/change-password',
   '/auth/account',
 ];
@@ -224,8 +235,7 @@ apiClient.interceptors.response.use(
 
     if (error.response?.status === 401 && originalRequest) {
       try {
-        const isGuest =
-          (await AsyncStorage.getItem('@safora_is_guest')) === 'true';
+        const isGuest = await readIsGuestCached();
         if (isGuest) {
           return Promise.reject(error);
         }

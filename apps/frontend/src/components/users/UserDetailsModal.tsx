@@ -3,6 +3,7 @@ import { Modal } from '../common/Modal';
 import { Badge, BadgeVariant } from '../common/Badge';
 import { UserAvatar } from '../common/UserAvatar';
 import { User, UserRole } from '@safora/shared-types';
+import { formatSafeDate } from '../../utils/coord';
 import {
   Phone,
   HeartPulse,
@@ -82,7 +83,7 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
               </div>
               <div className="text-[11px] text-amber-200/80">
                 {deletionScheduledFor
-                  ? `Scheduled permanent deletion: ${new Date(deletionScheduledFor).toLocaleDateString(undefined, {
+                  ? `Scheduled permanent deletion: ${formatSafeDate(deletionScheduledFor, {
                       year: 'numeric',
                       month: 'short',
                       day: 'numeric',
@@ -115,7 +116,7 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
               <Calendar className="w-3.5 h-3.5 text-cyan-400" /> Registered Since:
             </span>
             <span className="text-white">
-              {user.createdAt ? new Date(user.createdAt).toLocaleString() : '—'}
+              {formatSafeDate(user.createdAt)}
             </span>
           </div>
 
@@ -126,7 +127,13 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
             {user.termsAcceptedAt || user.terms_accepted_at ? (
               <span className="text-emerald-400 font-mono text-[11px] font-bold flex items-center gap-1">
                 <Check className="w-3.5 h-3.5 inline text-emerald-400" />
-                <span>Signed ({new Date(user.termsAcceptedAt || user.terms_accepted_at!).toLocaleDateString()})</span>
+                <span>
+                  Signed ({formatSafeDate(user.termsAcceptedAt || user.terms_accepted_at, {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  })})
+                </span>
               </span>
             ) : (
               <span className="text-amber-400 font-mono text-[11px] font-bold flex items-center gap-1">

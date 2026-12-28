@@ -42,7 +42,7 @@ import {
   mapEligibleSmsContacts,
   syncNativeSosConfig,
 } from '../services/nativeTriggersService';
-import { Feather, FontAwesome5 } from '../components/common/Icon';
+import { Feather } from '../components/common/Icon';
 
 interface Contact {
   id: string;
@@ -59,7 +59,13 @@ interface Contact {
 
 const CONTACTS_STORAGE_KEY = '@safora_custom_emergency_contacts';
 
-export const ProfileScreen: React.FC = () => {
+interface ProfileScreenProps {
+  isFocused?: boolean;
+}
+
+export const ProfileScreen: React.FC<ProfileScreenProps> = ({
+  isFocused = true,
+}) => {
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
     insets.top,
@@ -94,6 +100,9 @@ export const ProfileScreen: React.FC = () => {
   >(null);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [isAcceptingInvite, setIsAcceptingInvite] = useState(false);
+  const [resendingInviteId, setResendingInviteId] = useState<string | null>(
+    null,
+  );
 
   const fetchHandshakeData = async () => {
     if (isGuest || !user) return;
@@ -182,7 +191,7 @@ export const ProfileScreen: React.FC = () => {
     }
   };
 
-  // Monitor unread safety notifications for bell counter badge
+  // Monitor unread safety notifications for bell counter badge (stack focus + tab focus)
   useEffect(() => {
     const fetchUnread = async () => {
       if (isGuest || !user) {
@@ -195,11 +204,12 @@ export const ProfileScreen: React.FC = () => {
         setUnreadNotifications(unread);
       } catch {}
     };
-    fetchUnread();
+    if (isFocused) {
+      fetchUnread();
+    }
     const unsub = navigation.addListener('focus', fetchUnread);
     return unsub;
-  }, [navigation, isGuest, user]);
-  const [isContactsLoaded, setIsContactsLoaded] = useState(false);
+  }, [navigation, isGuest, user, isFocused]);
 
   useEffect(() => {
     setMedicalCard(null);
@@ -236,7 +246,6 @@ export const ProfileScreen: React.FC = () => {
         setCustomContacts([]);
         setPendingRequests([]);
         setEscortWards([]);
-        setIsContactsLoaded(true);
         return;
       }
 
@@ -256,9 +265,7 @@ export const ProfileScreen: React.FC = () => {
           setCustomContacts([]);
         }
       } finally {
-        if (!isStale()) {
-          setIsContactsLoaded(true);
-        }
+        // Done loading contacts
       }
 
       // If logged in, sync with PostgreSQL database
@@ -428,6 +435,8 @@ export const ProfileScreen: React.FC = () => {
   };
 
   const handleResendInvite = async (contact: Contact) => {
+    if (resendingInviteId === contact.id) return;
+    setResendingInviteId(contact.id);
     try {
       const res = await SosService.resendContactInvite(contact.id);
       Alert.alert(
@@ -441,6 +450,8 @@ export const ProfileScreen: React.FC = () => {
           err?.message ||
           'Please wait before resending this invitation.',
       );
+    } finally {
+      setResendingInviteId(prev => (prev === contact.id ? null : prev));
     }
   };
 
@@ -996,7 +1007,23 @@ export const ProfileScreen: React.FC = () => {
                 position: 'relative',
               },
             ]}
-            onPress={() => navigation.navigate('Notifications')}
+            onPress={() => {
+              if (isGuest) {
+                Alert.alert(
+                  'Sign In Required',
+                  'Sign in to receive SOS notifications and safety alerts from your trusted circle.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Sign In',
+                      onPress: () => navigation.navigate('AccountSelect'),
+                    },
+                  ],
+                );
+                return;
+              }
+              navigation.navigate('Notifications');
+            }}
             activeOpacity={0.8}
           >
             <Feather name="bell" size={18} color={colors.textPrimary} />
@@ -1029,8 +1056,9 @@ export const ProfileScreen: React.FC = () => {
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: Math.max(insets.bottom, 20) + 40 },
+          { paddingBottom: 40 },
         ]}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -1616,8 +1644,12 @@ export const ProfileScreen: React.FC = () => {
                                 flexDirection: 'row',
                                 alignItems: 'center',
                                 gap: 3,
+                                backgroundColor: colors.backgroundInput,
+                                opacity:
+                                  resendingInviteId === contact.id ? 0.5 : 1,
                               },
                             ]}
+                            disabled={resendingInviteId === contact.id}
                             onPress={() => handleResendInvite(contact)}
                           >
                             <Feather name="send" size={10} color="#F59E0B" />
@@ -1627,7 +1659,9 @@ export const ProfileScreen: React.FC = () => {
                                 { color: '#F59E0B' },
                               ]}
                             >
-                              Resend
+                              {resendingInviteId === contact.id
+                                ? 'Sending...'
+                                : 'Resend'}
                             </Text>
                           </TouchableOpacity>
                         )}
@@ -1635,7 +1669,9 @@ export const ProfileScreen: React.FC = () => {
                       <TouchableOpacity
                         style={[
                           styles.testBtn,
-                          contact.hasSaforaAccount && styles.testBtnSafora,
+                          contact.hasSaforaAccount &&
+                            contact.status === 'accepted' &&
+                            styles.testBtnSafora,
                         ]}
                         onPress={() => testAlert(contact)}
                       >
@@ -1643,10 +1679,14 @@ export const ProfileScreen: React.FC = () => {
                           style={[
                             styles.testBtnText,
                             contact.hasSaforaAccount &&
+                              contact.status === 'accepted' &&
                               styles.testBtnSaforaText,
                           ]}
                         >
-                          {contact.hasSaforaAccount ? 'Test Drill' : 'Test SOS'}
+                          {contact.hasSaforaAccount &&
+                          contact.status === 'accepted'
+                            ? 'Test Drill'
+                            : 'Test SOS'}
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -2261,7 +2301,7 @@ const styles = StyleSheet.create({
   memberBadge: {
     backgroundColor: 'rgba(56, 189, 248, 0.15)',
   },
-  badgeText: { fontSize: 9, fontWeight: '800', color: '#F8FAFC' },
+  badgeText: { fontSize: 9, fontWeight: '800', color: '#38BDF8' },
   editBtn: {
     borderWidth: 1,
     paddingVertical: 7,
@@ -2419,12 +2459,12 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: 'rgba(148, 163, 184, 0.14)',
   },
   deletePill: {
     backgroundColor: 'rgba(239, 68, 68, 0.08)',
   },
-  actionPillText: { fontSize: 10, fontWeight: '700', color: '#94A3B8' },
+  actionPillText: { fontSize: 10, fontWeight: '700', color: '#64748B' },
   testBtn: {
     paddingVertical: 4,
     paddingHorizontal: 8,
@@ -2480,7 +2520,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'transparent',
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2491,7 +2531,7 @@ const styles = StyleSheet.create({
   guardianTabBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#94A3B8',
+    color: '#64748B',
   },
   guardianTabBtnTextActive: {
     color: '#38BDF8',

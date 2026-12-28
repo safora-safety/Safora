@@ -1,5 +1,6 @@
 import { Response } from "express";
 import bcrypt from "bcryptjs";
+import { z } from "zod";
 import { AuthenticatedRequest } from "../middleware/auth";
 import { UserRepository } from "../repositories/userRepository";
 import { UserModel } from "../models/User";
@@ -157,45 +158,68 @@ export async function getUserStats(
   }
 }
 
+const createUserByAdminSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Name must be between 2 and 120 characters.")
+    .max(120, "Name must be between 2 and 120 characters."),
+  email: z.string().trim().toLowerCase().email("Please provide a valid email address."),
+  phone: z.string().trim().max(25).optional().nullable(),
+  password: z
+    .string()
+    .min(8, "Password must be between 8 and 128 characters.")
+    .max(128, "Password must be between 8 and 128 characters."),
+  role: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(
+      z.enum(["user", "moderator", "admin"], {
+        errorMap: () => ({
+          message: "Invalid role. Must be 'user', 'moderator', or 'admin'.",
+        }),
+      }),
+    )
+    .default("user"),
+});
+
+const updateUserRoleSchema = z.object({
+  role: z.enum(["user", "moderator", "admin"], {
+    errorMap: () => ({
+      message: "Invalid role. Must be 'user', 'moderator', or 'admin'.",
+    }),
+  }),
+});
+
+const updateUserStatusSchema = z.object({
+  isActive: z.boolean({
+    required_error: "isActive must be a boolean",
+    invalid_type_error: "isActive must be a boolean",
+  }),
+});
+
 export async function createUserByAdmin(
   req: AuthenticatedRequest,
   res: Response,
 ): Promise<void> {
   try {
-    const rawName = String(req.body?.name || "").trim();
-    const rawEmail = String(req.body?.email || "").trim().toLowerCase();
-    const rawPhone = req.body?.phone ? String(req.body.phone).trim() : null;
-    const rawPassword = String(req.body?.password || "");
-    const rawRole = String(req.body?.role || "user").trim().toLowerCase();
-
-    if (rawName.length < 2 || rawName.length > 120) {
+    const parsed = createUserByAdminSchema.safeParse(req.body || {});
+    if (!parsed.success) {
       res.status(400).json({
         success: false,
-        message: "Name must be between 2 and 120 characters.",
+        message: parsed.error.issues[0]?.message || "Invalid user payload.",
       });
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
-      res.status(400).json({
-        success: false,
-        message: "Please provide a valid email address.",
-      });
-      return;
-    }
-    if (rawPassword.length < 8 || rawPassword.length > 128) {
-      res.status(400).json({
-        success: false,
-        message: "Password must be between 8 and 128 characters.",
-      });
-      return;
-    }
-    if (!["user", "moderator", "admin"].includes(rawRole)) {
-      res.status(400).json({
-        success: false,
-        message: "Invalid role. Must be 'user', 'moderator', or 'admin'.",
-      });
-      return;
-    }
+    const {
+      name: rawName,
+      email: rawEmail,
+      phone,
+      password: rawPassword,
+      role: rawRole,
+    } = parsed.data;
+    const rawPhone = phone || null;
 
     const existing = await UserRepository.findByEmail(rawEmail);
     if (existing) {
@@ -277,15 +301,17 @@ export async function updateUserRole(
       res.status(400).json({ success: false, message: "Invalid user ID" });
       return;
     }
-    const { role } = req.body || {};
-
-    if (!role || !["user", "moderator", "admin"].includes(role)) {
+    const parsedRole = updateUserRoleSchema.safeParse(req.body || {});
+    if (!parsedRole.success) {
       res.status(400).json({
         success: false,
-        message: "Invalid role. Must be 'user', 'moderator', or 'admin'.",
+        message:
+          parsedRole.error.issues[0]?.message ||
+          "Invalid role. Must be 'user', 'moderator', or 'admin'.",
       });
       return;
     }
+    const { role } = parsedRole.data;
 
     if (String(req.user?.id) === String(id) && role !== "admin") {
       res.status(400).json({
@@ -378,14 +404,14 @@ export async function updateUserStatus(
       res.status(400).json({ success: false, message: "Invalid user ID" });
       return;
     }
-    const { isActive } = req.body || {};
-
-    if (typeof isActive !== "boolean") {
+    const parsedStatus = updateUserStatusSchema.safeParse(req.body || {});
+    if (!parsedStatus.success) {
       res
         .status(400)
         .json({ success: false, message: "isActive must be a boolean" });
       return;
     }
+    const { isActive } = parsedStatus.data;
 
     if (String(req.user?.id) === String(id) && !isActive) {
       res.status(400).json({
@@ -454,8 +480,18 @@ export async function updateFcmToken(
       return;
     }
 
+    const normalizedToken =
+      typeof token === "string" && token.trim() ? token.trim() : null;
+    if (normalizedToken) {
+      // Clear this device token from any previous account on a shared phone before assigning
+      await db.query(
+        `UPDATE users SET fcm_token = NULL WHERE fcm_token = $1 AND id <> $2;`,
+        [normalizedToken, req.user.id],
+      );
+    }
+
     await UserRepository.updateUser(req.user.id, {
-      fcm_token: token ? token.trim() : null,
+      fcm_token: normalizedToken,
     });
     res.status(200).json({
       success: true,
@@ -1085,9 +1121,13 @@ export async function safeExit(
 
     await client.query("COMMIT");
 
+    const cancelledCheckinIds = checkinsRes.rows.map((r: any) => Number(r.id));
     for (const journeyId of completedJourneyIds) {
       JourneyService.clearDeviationSnooze(journeyId);
       WatchdogService.unregisterJourney(journeyId);
+    }
+    for (const checkinId of cancelledCheckinIds) {
+      WatchdogService.unregisterCheckin(checkinId);
     }
 
     res.status(200).json({

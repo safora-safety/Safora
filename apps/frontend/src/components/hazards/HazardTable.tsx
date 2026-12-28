@@ -9,6 +9,7 @@ import {
   Users,
 } from 'lucide-react';
 import { isValidCoord, formatSafeDate } from '../../utils/coord';
+import { toSafeHttpUrl } from '../../utils/safeUrl';
 
 interface HazardTableProps {
   reports: HazardReport[];
@@ -59,7 +60,16 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                 <button
                   onClick={onToggleSelectAll}
                   className="text-gray-400 hover:text-white transition-colors"
-                  title={allFilteredSelected ? 'Deselect all' : 'Select all matching'}
+                  title={
+                    allFilteredSelected
+                      ? `Deselect all ${totalMatchingCount} matching`
+                      : `Select all ${totalMatchingCount} matching`
+                  }
+                  aria-label={
+                    allFilteredSelected
+                      ? `Deselect all ${totalMatchingCount} matching reports`
+                      : `Select all ${totalMatchingCount} matching reports`
+                  }
                 >
                   {allFilteredSelected ? (
                     <CheckSquare className="w-4 h-4 text-indigo-400" />
@@ -111,18 +121,21 @@ export const HazardTable: React.FC<HazardTableProps> = ({
 
                   {/* Thumbnail */}
                   <td className="py-3 px-4">
-                    {report.photoUrl ? (
-                      <img
-                        src={report.photoUrl}
-                        alt="Thumbnail"
-                        onClick={() => onInspectPhoto(report)}
-                        className="w-12 h-12 object-cover rounded-lg border border-white/10 cursor-pointer hover:scale-105 transition-transform"
-                      />
-                    ) : (
-                      <div className="w-12 h-12 rounded-lg bg-obsidian-800 border border-white/5 flex items-center justify-center text-[10px] text-gray-500 font-mono">
-                        No Img
-                      </div>
-                    )}
+                    {(() => {
+                      const safePhotoUrl = toSafeHttpUrl(report.photoUrl);
+                      return safePhotoUrl ? (
+                        <img
+                          src={safePhotoUrl}
+                          alt="Thumbnail"
+                          onClick={() => onInspectPhoto(report)}
+                          className="w-12 h-12 object-cover rounded-lg border border-white/10 cursor-pointer hover:scale-105 transition-transform"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-obsidian-800 border border-white/5 flex items-center justify-center text-[10px] text-gray-500 font-mono">
+                          No Img
+                        </div>
+                      );
+                    })()}
                   </td>
 
                   {/* Title & Reporter & Source */}
@@ -236,7 +249,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                   <td className="py-3 px-4 whitespace-nowrap text-right space-x-1.5">
                     {report.status !== 'resolved' && (
                       <button
-                        disabled={moderatingId === report.id}
+                        disabled={moderatingId === report.id || moderatingId === 'batch'}
                         onClick={() => onOpenResolve(report)}
                         className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 font-semibold transition-colors disabled:opacity-50"
                         title="Mark Resolved with Notes"
@@ -246,7 +259,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                     )}
                     {report.status !== 'fake' && (
                       <button
-                        disabled={moderatingId === report.id}
+                        disabled={moderatingId === report.id || moderatingId === 'batch'}
                         onClick={() => onModerateStatus(report.id, 'fake')}
                         className="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 font-semibold transition-colors disabled:opacity-50"
                         title="Mark Fake / Malicious"
@@ -256,7 +269,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                     )}
                     {report.status !== 'duplicate' && (
                       <button
-                        disabled={moderatingId === report.id}
+                        disabled={moderatingId === report.id || moderatingId === 'batch'}
                         onClick={() => onModerateStatus(report.id, 'duplicate')}
                         className="px-2.5 py-1 rounded-lg bg-gray-700/50 hover:bg-gray-700 border border-white/10 text-gray-300 font-semibold transition-colors disabled:opacity-50"
                         title="Mark Duplicate"

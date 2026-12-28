@@ -911,6 +911,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
     } | null>(null);
     const [activeLayer, setActiveLayer] = useState<MapLayerType>(mapLayer);
     const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
+    const [mapLoadError, setMapLoadError] = useState(false);
     const [webViewKey, setWebViewKey] = useState(0);
     const remoteStyleRef = useRef<{ light?: string; dark?: string } | null>(
       null,
@@ -1087,6 +1088,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
         if (data.type === 'mapReady') {
           isMapLoadedRef.current = true;
           setIsMapLoaded(true);
+          setMapLoadError(false);
           const pending = pendingRecenterRef.current;
           pendingRecenterRef.current = null;
           const c = pending
@@ -1179,9 +1181,67 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
           onError={() => {
             isMapLoadedRef.current = false;
             setIsMapLoaded(false);
+            setMapLoadError(true);
           }}
           onMessage={handleMessage}
         />
+
+        {mapLoadError && (
+          <View
+            style={[
+              styles.loadingContainer,
+              {
+                backgroundColor: isDark ? '#0B1120' : '#F8FAFC',
+                paddingHorizontal: 24,
+                gap: 12,
+                zIndex: 1000,
+              },
+            ]}
+          >
+            <Feather name="wifi-off" size={32} color="#EF4444" />
+            <Text
+              style={{
+                color: isDark ? '#F8FAFC' : '#0F172A',
+                fontSize: 15,
+                fontWeight: '800',
+                textAlign: 'center',
+              }}
+            >
+              Map Failed to Load
+            </Text>
+            <Text
+              style={{
+                color: isDark ? '#94A3B8' : '#475569',
+                fontSize: 12.5,
+                textAlign: 'center',
+              }}
+            >
+              Check your internet connection and retry loading the map tiles.
+            </Text>
+            <TouchableOpacity
+              style={{
+                backgroundColor: '#4F46E5',
+                paddingHorizontal: 18,
+                paddingVertical: 10,
+                borderRadius: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+              }}
+              onPress={() => {
+                setMapLoadError(false);
+                isMapLoadedRef.current = false;
+                setIsMapLoaded(false);
+                setWebViewKey(k => k + 1);
+              }}
+            >
+              <Feather name="refresh-cw" size={14} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+                Retry Map
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Floating Layer Switcher (Satellite / Street / Default) */}
         {showLayerSwitcher && (
@@ -1246,7 +1306,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
                       activeLayer === 'default' && styles.layerOptionTextActive,
                     ]}
                   >
-                    Dark Matrix
+                    {isDark ? 'Dark Matrix' : 'Default'}
                   </Text>
                 </TouchableOpacity>
 
@@ -1351,7 +1411,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
                   }
                   size={16}
                   color="#FFFFFF"
-                  style={{ marginBottom: 2 }}
+                  style={{ marginRight: 6 }}
                 />
                 <Text style={styles.layerFabLabel}>
                   {activeLayer === 'satellite'
@@ -1360,7 +1420,9 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
                       ? 'Street'
                       : activeLayer === 'tactical'
                         ? 'Tactical'
-                        : 'Dark Matrix'}
+                        : isDark
+                          ? 'Dark Matrix'
+                          : 'Light Street'}
                 </Text>
               </TouchableOpacity>
             )}

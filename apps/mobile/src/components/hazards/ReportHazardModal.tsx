@@ -28,7 +28,7 @@ import { useAuthStore } from '../../store/authStore';
 import { navigationRef } from '../../navigation/RootNavigator';
 import { OpenMapView, OpenMapViewRef } from '../map/OpenMapView';
 import { HazardCategoryChips } from './HazardCategoryChips';
-import { Feather, FontAwesome5 } from '../common/Icon';
+import { Feather } from '../common/Icon';
 
 interface ReportHazardModalProps {
   visible: boolean;
@@ -509,7 +509,9 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       visible={visible}
       animationType="slide"
       transparent
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!loading) onClose();
+      }}
     >
       <KeyboardAvoidingView
         style={styles.modalOverlay}
@@ -534,7 +536,11 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                 Pin dangerous roads, broken lights, or isolated trails
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              disabled={loading}
+              style={[styles.closeBtn, loading && { opacity: 0.4 }]}
+            >
               <Feather name="x" size={20} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -704,7 +710,17 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
 
                   {/* Interactive Map Pin Adjuster */}
                   {isEditingPin && (
-                    <View style={styles.miniMapWrapper}>
+                    <View
+                      style={[
+                        styles.miniMapWrapper,
+                        {
+                          backgroundColor: isDark
+                            ? 'rgba(0, 0, 0, 0.35)'
+                            : colors.surfaceElevated,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
                       <View style={styles.miniMapHeaderRow}>
                         <Text
                           style={[
@@ -1020,7 +1036,17 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                       </TouchableOpacity>
 
                       {showPhotoInput && (
-                        <View style={styles.presetOptionsBox}>
+                        <View
+                          style={[
+                            styles.presetOptionsBox,
+                            {
+                              backgroundColor: isDark
+                                ? 'rgba(255, 255, 255, 0.03)'
+                                : colors.surfaceElevated,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
                           <Text
                             style={[
                               styles.presetTitle,
@@ -1113,38 +1139,44 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                             </View>
                           )}
 
-                          <Text
-                            style={[
-                              styles.presetTitle,
-                              { color: colors.textSecondary, marginTop: 4 },
-                            ]}
-                          >
-                            Or choose quick preset proof:
-                          </Text>
-                          <View style={styles.presetChipsRow}>
-                            {SAMPLE_PHOTO_PRESETS.map(preset => (
-                              <TouchableOpacity
-                                key={preset.name}
+                          {__DEV__ && (
+                            <>
+                              <Text
                                 style={[
-                                  styles.presetChip,
-                                  {
-                                    backgroundColor: colors.backgroundCard,
-                                    borderColor: colors.border,
-                                  },
+                                  styles.presetTitle,
+                                  { color: colors.textSecondary, marginTop: 4 },
                                 ]}
-                                onPress={() => handleAddPresetPhoto(preset.url)}
                               >
-                                <Text
-                                  style={[
-                                    styles.presetChipText,
-                                    { color: colors.primary },
-                                  ]}
-                                >
-                                  {preset.name}
-                                </Text>
-                              </TouchableOpacity>
-                            ))}
-                          </View>
+                                Or choose quick preset proof (DEV only):
+                              </Text>
+                              <View style={styles.presetChipsRow}>
+                                {SAMPLE_PHOTO_PRESETS.map(preset => (
+                                  <TouchableOpacity
+                                    key={preset.name}
+                                    style={[
+                                      styles.presetChip,
+                                      {
+                                        backgroundColor: colors.backgroundCard,
+                                        borderColor: colors.border,
+                                      },
+                                    ]}
+                                    onPress={() =>
+                                      handleAddPresetPhoto(preset.url)
+                                    }
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.presetChipText,
+                                        { color: colors.primary },
+                                      ]}
+                                    >
+                                      {preset.name}
+                                    </Text>
+                                  </TouchableOpacity>
+                                ))}
+                              </View>
+                            </>
+                          )}
 
                           <View style={styles.customUrlRow}>
                             <TextInput

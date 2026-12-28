@@ -37,6 +37,7 @@ export const LogsPage: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isForbidden, setIsForbidden] = useState(false);
+  const [isClearing, setIsClearing] = useState(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -99,13 +100,22 @@ export const LogsPage: React.FC = () => {
   }, [autoRefresh, fetchLogs]);
 
   const handleClearLogs = async () => {
+    if (isClearing || isForbidden) return;
     if (!window.confirm('Are you sure you want to clear all recorded system logs?')) return;
+    setIsClearing(true);
     try {
       await apiClient.post('/diagnostics/logs/clear');
       showToast('System logs cleared successfully');
       fetchLogs();
-    } catch (err) {
-      showToast('Failed to clear system logs');
+    } catch (err: any) {
+      if (err?.response?.status === 403) {
+        setIsForbidden(true);
+        showToast('Administrator privileges required to clear system logs.');
+      } else {
+        showToast('Failed to clear system logs');
+      }
+    } finally {
+      setIsClearing(false);
     }
   };
 
@@ -156,9 +166,25 @@ export const LogsPage: React.FC = () => {
     <div className="p-3 sm:p-6 space-y-4 sm:space-y-6 relative max-w-full">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-[10100] bg-[#172033] border border-indigo-500/50 text-white px-4 py-2.5 rounded-lg shadow-xl text-sm flex items-center gap-2 animate-fade-in">
+        <div className="fixed bottom-6 right-6 z-[10100] bg-obsidian-700 border border-indigo-500/50 text-white px-4 py-2.5 rounded-lg shadow-xl text-sm flex items-center gap-2 animate-fade-in">
           <Terminal className="w-4 h-4 text-indigo-400" />
           <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Persistent Access Denied Panel */}
+      {isForbidden && (
+        <div
+          role="alert"
+          className="p-6 rounded-2xl bg-red-950/60 border border-red-500/40 text-red-200 flex items-start gap-3.5 shadow-xl"
+        >
+          <AlertOctagon className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-white">Access Denied (403 Forbidden)</h2>
+            <p className="text-xs font-mono text-red-200/90">
+              Administrator privileges are required to view crash &amp; system logs. Contact a system administrator if you believe this is an error.
+            </p>
+          </div>
         </div>
       )}
 
@@ -183,10 +209,11 @@ export const LogsPage: React.FC = () => {
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             onClick={() => setAutoRefresh(!autoRefresh)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-all ${
+            disabled={isForbidden}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-all disabled:opacity-50 ${
               autoRefresh
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-                : 'bg-[#172033] border-white/10 text-gray-400 hover:text-white'
+                : 'bg-obsidian-700 border-white/10 text-gray-400 hover:text-white'
             }`}
           >
             <span className={`w-2 h-2 rounded-full ${autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-gray-500'}`} />
@@ -195,8 +222,8 @@ export const LogsPage: React.FC = () => {
 
           <button
             onClick={() => fetchLogs()}
-            disabled={isLoading}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#172033] border border-white/10 text-gray-200 hover:border-white/20 transition-all flex items-center gap-1.5 disabled:opacity-50"
+            disabled={isLoading || isForbidden}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-obsidian-700 border border-white/10 text-gray-200 hover:border-white/20 transition-all flex items-center gap-1.5 disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
@@ -204,8 +231,8 @@ export const LogsPage: React.FC = () => {
 
           <button
             onClick={handleExportLogs}
-            disabled={logs.length === 0}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#172033] border border-white/10 text-gray-200 hover:border-white/20 transition-all flex items-center gap-1.5 disabled:opacity-50"
+            disabled={logs.length === 0 || isForbidden}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-obsidian-700 border border-white/10 text-gray-200 hover:border-white/20 transition-all flex items-center gap-1.5 disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5 text-sky-400" />
             Export JSON
@@ -213,24 +240,24 @@ export const LogsPage: React.FC = () => {
 
           <button
             onClick={handleClearLogs}
-            disabled={logs.length === 0}
+            disabled={logs.length === 0 || isClearing || isForbidden}
             className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/10 border border-rose-500/30 text-rose-400 hover:bg-rose-500/20 transition-all flex items-center gap-1.5 disabled:opacity-50"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            Clear
+            {isClearing ? 'Clearing...' : 'Clear'}
           </button>
         </div>
       </div>
 
       {/* KPI Stat Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-[#0E1424] border border-white/5 rounded-xl p-4">
+        <div className="bg-obsidian-800 border border-white/5 rounded-xl p-4">
           <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider block">Total Log Events</span>
           <span className="text-2xl font-extrabold text-white font-mono mt-1 block">{logs.length}</span>
           <span className="text-[11px] text-gray-500 mt-1 block">In-memory circular capacity: 200</span>
         </div>
 
-        <div className="bg-[#0E1424] border border-white/5 rounded-xl p-4">
+        <div className="bg-obsidian-800 border border-white/5 rounded-xl p-4">
           <span className="text-[11px] font-bold text-rose-400 uppercase tracking-wider block flex items-center gap-1.5">
             <AlertOctagon className="w-3.5 h-3.5" />
             Fatal Crashes
@@ -239,7 +266,7 @@ export const LogsPage: React.FC = () => {
           <span className="text-[11px] text-gray-500 mt-1 block">500 errors &amp; unhandled rejections</span>
         </div>
 
-        <div className="bg-[#0E1424] border border-white/5 rounded-xl p-4">
+        <div className="bg-obsidian-800 border border-white/5 rounded-xl p-4">
           <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider block flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5" />
             System Warnings
@@ -248,20 +275,24 @@ export const LogsPage: React.FC = () => {
           <span className="text-[11px] text-gray-500 mt-1 block">Timeouts &amp; deferred initializations</span>
         </div>
 
-        <div className="bg-[#0E1424] border border-white/5 rounded-xl p-4">
+        <div className="bg-obsidian-800 border border-white/5 rounded-xl p-4">
           <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider block flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5" />
             System Stability
           </span>
           <span className="text-2xl font-extrabold text-emerald-400 font-mono mt-1 block">
-            {crashCount === 0 ? '100%' : `${Math.max(0, 100 - crashCount * 5).toFixed(1)}%`}
+            {crashCount === 0 && errorCount === 0
+              ? '100%'
+              : `${Math.max(0, 100 - crashCount * 5 - errorCount * 2).toFixed(1)}%`}
           </span>
-          <span className="text-[11px] text-gray-500 mt-1 block">Watchdog &amp; Express health score</span>
+          <span className="text-[11px] text-gray-500 mt-1 block">
+            {crashCount} crash(es) &bull; {errorCount} error(s)
+          </span>
         </div>
       </div>
 
       {/* Filter & Search Toolbar */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-[#0E1424] border border-white/5 p-3 rounded-xl">
+      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-obsidian-800 border border-white/5 p-3 rounded-xl">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
           {[
             { id: 'ALL', label: `All (${logs.length})` },
@@ -276,7 +307,7 @@ export const LogsPage: React.FC = () => {
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
                 activeFilter === tab.id
                   ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'bg-[#172033] text-gray-400 hover:text-white border border-white/5'
+                  : 'bg-obsidian-700 text-gray-400 hover:text-white border border-white/5'
               }`}
             >
               {tab.label}
@@ -291,16 +322,16 @@ export const LogsPage: React.FC = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search message, source, url..."
-            className="w-full bg-[#172033] border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500"
+            className="w-full bg-obsidian-700 border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500"
           />
         </div>
       </div>
 
       {/* Logs Stream Table */}
-      <div className="bg-[#0E1424] border border-white/5 rounded-xl overflow-hidden shadow-xl">
+      <div className="bg-obsidian-800 border border-white/5 rounded-xl overflow-hidden shadow-xl">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#172033] border-b border-white/5 text-gray-400 font-semibold uppercase tracking-wider text-[10px]">
+            <thead className="bg-obsidian-700 border-b border-white/5 text-gray-400 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
                 <th className="py-3 px-4 w-28">Severity</th>
                 <th className="py-3 px-4 w-44">Timestamp</th>
@@ -365,7 +396,7 @@ export const LogsPage: React.FC = () => {
                           <span className="text-gray-600 ml-1.5 font-sans">{date}</span>
                         </td>
                         <td className="py-3 px-4 font-mono text-gray-300">
-                          <span className="bg-[#172033] px-1.5 py-0.5 rounded border border-white/5">
+                          <span className="bg-obsidian-700 px-1.5 py-0.5 rounded border border-white/5">
                             {log.source}
                           </span>
                         </td>
@@ -391,7 +422,7 @@ export const LogsPage: React.FC = () => {
 
                       {/* Expanded Trace & Metadata Row */}
                       {isExpanded && (
-                        <tr className="bg-[#070A11]/60">
+                        <tr className="bg-obsidian-900/60">
                           <td colSpan={5} className="p-4 border-t border-b border-white/5">
                             <div className="space-y-3">
                               {/* Metadata Badges */}
@@ -401,7 +432,7 @@ export const LogsPage: React.FC = () => {
                                   {Object.entries(log.metadata).map(([k, v]) => (
                                     <span
                                       key={k}
-                                      className="bg-[#172033] text-gray-300 font-mono px-2 py-0.5 rounded border border-white/10"
+                                      className="bg-obsidian-700 text-gray-300 font-mono px-2 py-0.5 rounded border border-white/10"
                                     >
                                       <strong className="text-gray-500 mr-1">{k}:</strong>
                                       {typeof v === 'object' ? JSON.stringify(v) : String(v)}
@@ -411,7 +442,7 @@ export const LogsPage: React.FC = () => {
                               )}
 
                               {/* Stack Trace / Full Message Box */}
-                              <div className="bg-[#050811] border border-white/10 rounded-lg p-3 relative group">
+                              <div className="bg-obsidian-950 border border-white/10 rounded-lg p-3 relative group">
                                 <div className="flex items-center justify-between mb-2">
                                   <span className="text-[10px] font-mono text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
                                     <Terminal className="w-3 h-3 text-indigo-400" />
@@ -419,7 +450,7 @@ export const LogsPage: React.FC = () => {
                                   </span>
                                   <button
                                     onClick={() => handleCopyStack(log.id, log.stack || log.message)}
-                                    className="bg-[#172033] hover:bg-white/10 text-gray-300 px-2 py-1 rounded text-[10px] flex items-center gap-1 border border-white/10 transition-colors"
+                                    className="bg-obsidian-700 hover:bg-white/10 text-gray-300 px-2 py-1 rounded text-[10px] flex items-center gap-1 border border-white/10 transition-colors"
                                   >
                                     {copiedId === log.id ? (
                                       <>

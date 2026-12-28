@@ -292,6 +292,7 @@ export const MainTabNavigator: React.FC = () => {
           ]}
         >
           <HomeScreen
+            isFocused={isMainTabsFocused && activeTab === 'Home'}
             onNavigateTab={(tab, params) => handleNavigateTab(tab, params)}
           />
         </View>
@@ -340,7 +341,9 @@ export const MainTabNavigator: React.FC = () => {
             activeTab === 'Profile' ? styles.visible : styles.hidden,
           ]}
         >
-          <ProfileScreen />
+          <ProfileScreen
+            isFocused={isMainTabsFocused && activeTab === 'Profile'}
+          />
         </View>
       </View>
 

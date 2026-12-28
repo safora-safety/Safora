@@ -20,6 +20,7 @@ interface HazardDispatchModalProps {
   description: string;
   onChangeDescription: (desc: string) => void;
   isSubmitting: boolean;
+  isAdmin?: boolean;
 }
 
 export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
@@ -39,6 +40,7 @@ export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
   description,
   onChangeDescription,
   isSubmitting,
+  isAdmin = true,
 }) => {
   const [showMapPicker, setShowMapPicker] = useState(false);
 
@@ -51,8 +53,10 @@ export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
-      title="Official City Hazard Pin Dispatch"
+      onClose={() => {
+        if (!isSubmitting) onClose();
+      }}
+      title={isAdmin ? 'Official City Hazard Pin Dispatch' : 'Report Hazard Pin'}
       maxWidth="lg"
     >
       <form onSubmit={onSubmit} className="space-y-4">
@@ -203,7 +207,7 @@ export const HazardDispatchModal: React.FC<HazardDispatchModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors"
+            className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors disabled:opacity-50"
           >
             Cancel
           </button>

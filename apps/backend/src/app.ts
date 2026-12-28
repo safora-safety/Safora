@@ -128,14 +128,16 @@ if (swaggerDocument) {
 // Body parser with security scoping:
 // Standard endpoints capped at 1MB to prevent payload/memory exhaustion attacks
 // Audio chunk streaming endpoints allowed up to 10MB for base64 audio slices
+const AUDIO_CHUNK_PATH_RE = /^\/api\/sos\/(?:\d+\/)?audio-chunk\/?$/;
+
 app.use((req: Request, res: Response, next) => {
-  const isAudioChunk = req.path.includes("/audio-chunk");
+  const isAudioChunk = AUDIO_CHUNK_PATH_RE.test(req.path);
   const limit = isAudioChunk ? "10mb" : "1mb";
   return express.json({ limit })(req, res, next);
 });
 
 app.use((req: Request, res: Response, next) => {
-  const isAudioChunk = req.path.includes("/audio-chunk");
+  const isAudioChunk = AUDIO_CHUNK_PATH_RE.test(req.path);
   const limit = isAudioChunk ? "10mb" : "1mb";
   return express.urlencoded({ extended: true, limit })(req, res, next);
 });

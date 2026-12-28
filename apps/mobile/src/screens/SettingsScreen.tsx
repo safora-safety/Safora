@@ -16,6 +16,7 @@ import {
   Platform,
   TextInput,
   ActivityIndicator,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -86,6 +87,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isSavingDuressPin, setIsSavingDuressPin] = useState(false);
+  const [isSavingCodeword, setIsSavingCodeword] = useState(false);
+  const [isLoggingOutAll, setIsLoggingOutAll] = useState(false);
   const [isCancellingDeletion, setIsCancellingDeletion] = useState(false);
   const [hasDuressPin, setHasDuressPin] = useState(false);
   const [savedDuressPin, setSavedDuressPin] = useState<string | null>(null);
@@ -208,6 +212,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           if (!cancelled) setMicGranted(v);
         })
         .catch(() => {});
+      AsyncStorage.getItem('@safora_pref_shake_trigger')
+        .then(v => {
+          if (!cancelled && v !== null) setShakeTriggerEnabled(v === 'true');
+        })
+        .catch(() => {});
     };
 
     refreshNativeStatuses();
@@ -246,27 +255,33 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   const handleSaveDuressPin = async () => {
-    setDuressPinError(null);
-    const trimmed = duressPinInput.trim();
-    const result = await setDuressPin(trimmed);
-    if (!result.success) {
-      setDuressPinError(result.error || 'Invalid duress PIN.');
-      return;
+    if (isSavingDuressPin) return;
+    setIsSavingDuressPin(true);
+    try {
+      setDuressPinError(null);
+      const trimmed = duressPinInput.trim();
+      const result = await setDuressPin(trimmed);
+      if (!result.success) {
+        setDuressPinError(result.error || 'Invalid duress PIN.');
+        return;
+      }
+      setSavedDuressPin(trimmed);
+      setHasDuressPin(true);
+      setShowDuressPinModal(false);
+      setDuressPinInput('');
+      const synced = await saveSafetyCodesToServer({ duressPin: trimmed });
+      if (!synced) {
+        await markSafetyCodesDirty({ duressPin: trimmed });
+      }
+      Alert.alert(
+        'Duress PIN Saved',
+        synced
+          ? 'Your Calculator Duress PIN is saved locally and backed up encrypted to your account (restores automatically on reinstall).'
+          : 'Your Calculator Duress PIN is saved locally. It will sync once you are back online.',
+      );
+    } finally {
+      setIsSavingDuressPin(false);
     }
-    setSavedDuressPin(trimmed);
-    setHasDuressPin(true);
-    setShowDuressPinModal(false);
-    setDuressPinInput('');
-    const synced = await saveSafetyCodesToServer({ duressPin: trimmed });
-    if (!synced) {
-      await markSafetyCodesDirty({ duressPin: trimmed });
-    }
-    Alert.alert(
-      'Duress PIN Saved',
-      synced
-        ? 'Your Calculator Duress PIN is saved locally and backed up encrypted to your account (restores automatically on reinstall).'
-        : 'Your Calculator Duress PIN is saved locally. It will sync once you are back online.',
-    );
   };
 
   const handleRemoveDuressPin = () => {
@@ -310,32 +325,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   const handleSaveCodeword = async () => {
-    setCodewordError(null);
-    const normalized = codewordInput.trim().toLowerCase().replace(/\s+/g, ' ');
-    const res = await setDuressCodeword(codewordInput);
-    if (!res.success) {
-      setCodewordError(res.error || 'Invalid codeword phrase.');
-      return;
-    }
-    const localSaved = await getDuressCodeword();
-    setSavedCodeword(localSaved || normalized);
-    setHasDuressCodeword(true);
-    setShowCodewordModal(false);
-    setCodewordInput('');
-    const synced = await saveSafetyCodesToServer({
-      duressCodeword: localSaved || normalized,
-    });
-    if (!synced) {
-      await markSafetyCodesDirty({
+    if (isSavingCodeword) return;
+    setIsSavingCodeword(true);
+    try {
+      setCodewordError(null);
+      const normalized = codewordInput.trim().toLowerCase().replace(/\s+/g, ' ');
+      const res = await setDuressCodeword(codewordInput);
+      if (!res.success) {
+        setCodewordError(res.error || 'Invalid codeword phrase.');
+        return;
+      }
+      const localSaved = await getDuressCodeword();
+      setSavedCodeword(localSaved || normalized);
+      setHasDuressCodeword(true);
+      setShowCodewordModal(false);
+      setCodewordInput('');
+      const synced = await saveSafetyCodesToServer({
         duressCodeword: localSaved || normalized,
       });
+      if (!synced) {
+        await markSafetyCodesDirty({
+          duressCodeword: localSaved || normalized,
+        });
+      }
+      Alert.alert(
+        'Chat Codeword Saved',
+        synced
+          ? 'Typing this exact phrase in any Safora chat triggers silent SOS. It is backed up encrypted to your account (restores automatically on reinstall).'
+          : 'Saved locally on this device. It will sync once you are back online.',
+      );
+    } finally {
+      setIsSavingCodeword(false);
     }
-    Alert.alert(
-      'Chat Codeword Saved',
-      synced
-        ? 'Typing this exact phrase in any Safora chat triggers silent SOS. It is backed up encrypted to your account (restores automatically on reinstall).'
-        : 'Saved locally on this device. It will sync once you are back online.',
-    );
   };
 
   const handleRemoveCodeword = () => {
@@ -470,7 +491,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     );
   };
 
-  const toggleGuardMode = async (val: boolean) => {
+  const toggleGuardMode = async (val: boolean, overrideShake?: boolean) => {
     if (!user || isGuest) {
       Alert.alert(
         'Feature Locked in Guest Mode',
@@ -497,7 +518,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           }
         }
       }
-      const ok = await startGuardMode(shakeTriggerEnabled);
+      const effectiveShake =
+        typeof overrideShake === 'boolean' ? overrideShake : shakeTriggerEnabled;
+      const ok = await startGuardMode(effectiveShake);
       setGuardModeEnabled(ok);
       if (!ok) {
         Alert.alert(
@@ -540,7 +563,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {
             text: 'Turn On Guard Mode',
             onPress: () => {
-              toggleGuardMode(true);
+              toggleGuardMode(true, true);
             },
           },
         ],
@@ -672,7 +695,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   const handleLogoutAllDevices = () => {
-    if (isGuest) return;
+    if (isGuest || isLoggingOutAll) return;
     Alert.alert(
       'Sign Out From All Devices?',
       'This will immediately revoke your session on every phone and device logged into your account, including this one.',
@@ -682,6 +705,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           text: 'Sign Out Everywhere',
           style: 'destructive',
           onPress: async () => {
+            if (isLoggingOutAll) return;
+            setIsLoggingOutAll(true);
             try {
               await AuthService.logoutAll();
             } catch (err: any) {
@@ -691,6 +716,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   'Could not confirm remote sign-out. Signing out on this device now.',
               );
             } finally {
+              setIsLoggingOutAll(false);
               logout();
             }
           },
@@ -2008,10 +2034,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               },
             ]}
             onPress={handleLogoutAllDevices}
+            disabled={isLoggingOutAll}
             activeOpacity={0.8}
           >
-            <Text style={[styles.signOutText, { color: '#F87171', fontSize: 13 }]}>
-              {t('settings_sign_out_all', appLanguage)}
+            <Text style={[styles.signOutText, { color: '#F87171', fontSize: 13, opacity: isLoggingOutAll ? 0.5 : 1 }]}>
+              {isLoggingOutAll ? 'Signing out...' : t('settings_sign_out_all', appLanguage)}
             </Text>
           </TouchableOpacity>
         )}
@@ -2181,16 +2208,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         visible={showCodewordModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowCodewordModal(false)}
+        onRequestClose={() => {
+          if (!isSavingCodeword) setShowCodewordModal(false);
+        }}
       >
-        <View
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={{
             flex: 1,
             backgroundColor: 'rgba(0,0,0,0.75)',
-            justifyContent: 'center',
-            padding: 24,
           }}
         >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: 'center',
+              padding: 24,
+            }}
+          >
           <View
             style={{
               backgroundColor: colors.backgroundCard,
@@ -2342,9 +2378,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   alignItems: 'center',
                 }}
                 onPress={handleSaveCodeword}
+                disabled={isSavingCodeword}
               >
-                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>
-                  Save Phrase
+                <Text style={{ color: '#FFFFFF', fontWeight: '800', opacity: isSavingCodeword ? 0.6 : 1 }}>
+                  {isSavingCodeword ? 'Saving...' : 'Save Phrase'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -2367,7 +2404,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </TouchableOpacity>
             )}
           </View>
-        </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Hardened Account Deletion Modal (SEC-6) */}
@@ -2379,14 +2417,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           if (!isDeletingAccount) setShowDeleteModal(false);
         }}
       >
-        <View
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={{
             flex: 1,
             backgroundColor: 'rgba(0,0,0,0.78)',
-            justifyContent: 'center',
-            padding: 24,
           }}
         >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: 'center',
+              padding: 24,
+            }}
+          >
           <View
             style={{
               backgroundColor: colors.backgroundCard,
@@ -2500,7 +2545,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Calculator Duress PIN Configuration Modal */}
@@ -2508,16 +2554,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         visible={showDuressPinModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowDuressPinModal(false)}
+        onRequestClose={() => {
+          if (!isSavingDuressPin) setShowDuressPinModal(false);
+        }}
       >
-        <View
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={{
             flex: 1,
             backgroundColor: 'rgba(0,0,0,0.75)',
-            justifyContent: 'center',
-            padding: 24,
           }}
         >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: 'center',
+              padding: 24,
+            }}
+          >
           <View
             style={{
               backgroundColor: colors.backgroundCard,
@@ -2708,15 +2763,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   alignItems: 'center',
                 }}
                 onPress={handleSaveDuressPin}
+                disabled={isSavingDuressPin}
               >
                 <Text
                   style={{
                     color: '#FFFFFF',
                     fontSize: 13,
                     fontWeight: '800',
+                    opacity: isSavingDuressPin ? 0.6 : 1,
                   }}
                 >
-                  Save PIN
+                  {isSavingDuressPin ? 'Saving...' : 'Save PIN'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -2746,7 +2803,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </TouchableOpacity>
             )}
           </View>
-        </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* OEM Battery Optimization Guide Modal */}

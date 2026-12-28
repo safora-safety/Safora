@@ -15,13 +15,7 @@ let previousBodyOverflow = '';
 const modalStack: Array<{ id: number; onClose: () => void }> = [];
 let nextModalId = 1;
 
-export const Modal: React.FC<ModalProps> = ({
-  isOpen,
-  onClose,
-  title,
-  children,
-  maxWidth = 'lg',
-}) => {
+export function useModalRegistration(isOpen: boolean, onClose: () => void) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -59,6 +53,18 @@ export const Modal: React.FC<ModalProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
+
+  return onCloseRef;
+}
+
+export const Modal: React.FC<ModalProps> = ({
+  isOpen,
+  onClose,
+  title,
+  children,
+  maxWidth = 'lg',
+}) => {
+  const onCloseRef = useModalRegistration(isOpen, onClose);
 
   if (!isOpen || typeof document === 'undefined') return null;
 

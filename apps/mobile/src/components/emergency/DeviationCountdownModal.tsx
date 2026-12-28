@@ -176,7 +176,7 @@ export const DeviationCountdownModal: React.FC<
                   NEED HELP NOW (SEND SOS)
                 </Text>
                 <Text style={styles.escalateButtonSubText}>
-                  Immediately alert guardians & police (112)
+                  Immediately alert your guardians (call 112 separately)
                 </Text>
               </View>
             </TouchableOpacity>

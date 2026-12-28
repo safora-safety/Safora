@@ -512,6 +512,18 @@ export class AuthService {
           otpErr instanceof Error ? otpErr.message : String(otpErr),
         );
       }
+      if (previousEmail) {
+        MailService.enqueue(
+          "email-changed",
+          previousEmail,
+          {
+            name: updatedRow.name || "there",
+            newEmail: normalizedEmail,
+            changedAt: new Date().toISOString(),
+          },
+          2,
+        ).catch(() => {});
+      }
     }
 
     return UserModel.fromRow(updatedRow);

@@ -168,6 +168,8 @@ describe("Deletion requests, profile avatar & upgraded email templates", () => {
           ],
         })
         .mockResolvedValueOnce({ rows: [] }) // active journeys
+        .mockResolvedValueOnce({ rows: [] }) // active check-ins
+        .mockResolvedValueOnce({ rows: [] }) // open sos alerts
         .mockResolvedValueOnce({ rows: [] }) // sos audio
         .mockResolvedValueOnce({ rows: [] }) // notif audio
         .mockResolvedValueOnce({ rows: [] }); // chat media

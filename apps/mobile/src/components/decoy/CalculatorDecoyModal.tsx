@@ -8,6 +8,7 @@ import {
   Vibration,
   StatusBar,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SosService } from '../../services/sosService';
@@ -28,6 +29,17 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
   onClose,
   duressPin,
 }) => {
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const horizontalPadding = 16;
+  const buttonGap = 12;
+  const maxWidthBtn = Math.floor(
+    (windowWidth - horizontalPadding * 2 - buttonGap * 3) / 4,
+  );
+  const maxHeightBtn = Math.floor((windowHeight * 0.56 - buttonGap * 4) / 5);
+  const buttonSize = Math.max(48, Math.min(76, maxWidthBtn, maxHeightBtn));
+  const zeroButtonWidth = buttonSize * 2 + buttonGap;
+  const buttonFontSize = Math.max(22, Math.min(32, Math.round(buttonSize * 0.42)));
+
   const [display, setDisplay] = useState('0');
   const [prevVal, setPrevVal] = useState<number | null>(null);
   const [operator, setOperator] = useState<string | null>(null);
@@ -337,7 +349,15 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
                     key={btn.label}
                     style={[
                       styles.button,
-                      isZero && styles.zeroButton,
+                      {
+                        width: isZero ? zeroButtonWidth : buttonSize,
+                        height: buttonSize,
+                        borderRadius: buttonSize / 2,
+                      },
+                      isZero && {
+                        alignItems: 'flex-start',
+                        paddingLeft: Math.round(buttonSize * 0.39),
+                      },
                       isOp && styles.opButton,
                       isFunc && styles.funcButton,
                     ]}
@@ -347,6 +367,7 @@ export const CalculatorDecoyModal: React.FC<CalculatorDecoyModalProps> = ({
                     <Text
                       style={[
                         styles.buttonText,
+                        { fontSize: buttonFontSize },
                         isFunc && styles.funcText,
                         isOp && styles.opText,
                       ]}
@@ -376,8 +397,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 20,
-    paddingTop:
-      Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 14 : 14,
+    paddingTop: 14,
   },
   exitBtn: {
     width: 42,

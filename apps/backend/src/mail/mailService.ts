@@ -68,12 +68,12 @@ export class MailService {
   private static configuredKey = "";
   private static workerTimer: NodeJS.Timeout | null = null;
   private static workerActive = false;
-  private static workerIntervalMs = 15000;
   private static isProcessing = false;
   private static pendingImmediateDrain = false;
   private static isShuttingDown = false;
   private static currentProcessingPromise: Promise<any> | null = null;
   private static lastCapWarnDay = "";
+  private static dbErrorBackoffMs = 30_000;
 
   private static scheduleDrain(delayMs: number): void {
     if (this.isShuttingDown || !this.workerActive) return;
@@ -314,6 +314,7 @@ export class MailService {
         }
 
         if (sentToday >= DAILY_EMAIL_CAP) {
+          this.dbErrorBackoffMs = 30_000;
           // Wait until next UTC midnight + 5s before waking Postgres again
           const now = new Date();
           const nextMidnightUtc = Date.UTC(
@@ -330,7 +331,7 @@ export class MailService {
 
         const remaining = Math.max(0, DAILY_EMAIL_CAP - sentToday);
         const limit = Math.min(batchSize, remaining);
-        const { primary, senderEmail, senderName } = this.ensureMailers();
+        const { senderEmail, senderName } = this.ensureMailers();
 
         const client = await db.connect();
         let rows: Array<{
@@ -470,9 +471,12 @@ export class MailService {
           nextWakeDelayMs = 1000;
         }
 
-        // Prevent unused warning on primary in future changes
-        void primary;
+        this.dbErrorBackoffMs = 30_000;
         return { processed, sent, failed, deferredByCap };
+      } catch (err) {
+        nextWakeDelayMs = this.dbErrorBackoffMs;
+        this.dbErrorBackoffMs = Math.min(this.dbErrorBackoffMs * 2, 15 * 60 * 1000);
+        throw err;
       } finally {
         this.isProcessing = false;
         this.currentProcessingPromise = null;
@@ -502,13 +506,11 @@ export class MailService {
     }
   }
 
-  static startWorker(intervalMs = 15000): void {
+  static startWorker(_intervalMs = 15000): void {
     this.isShuttingDown = false;
     this.workerActive = true;
-    this.workerIntervalMs = intervalMs;
     // Run a single startup check for any leftover queued emails, then sleep with ZERO DB polling
     // until enqueue() or a scheduled retry wakes the worker.
-    void this.workerIntervalMs;
     setImmediate(() => {
       if (this.isShuttingDown || !this.workerActive) return;
       this.processOutbox().catch((err) => {

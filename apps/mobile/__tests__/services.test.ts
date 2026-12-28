@@ -21,9 +21,9 @@ describe('Routing & Safety Algorithm Unit Tests', () => {
 
   it('should compute walking, bike, and car travel times realistically', () => {
     const times = calculateTravelTimes(1000); // 1 km
-    // Walk: ~10 minutes (600-650s)
-    expect(times.walkSeconds).toBeGreaterThanOrEqual(600);
-    expect(times.walkSeconds).toBeLessThanOrEqual(700);
+    // Walk at 1.40 m/s (~5.0 km/h): ~714s (~11.9 min)
+    expect(times.walkSeconds).toBeGreaterThanOrEqual(680);
+    expect(times.walkSeconds).toBeLessThanOrEqual(750);
 
     // Bike: faster than walk
     expect(times.bikeSeconds).toBeLessThan(times.walkSeconds);

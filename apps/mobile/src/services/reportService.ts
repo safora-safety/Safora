@@ -15,15 +15,17 @@ export interface CreateReportPayload {
   latitude: number;
   longitude: number;
   photo_url?: string | null;
+  /** @deprecated Backend strips this; kept optional for caller compatibility. */
   photo_urls?: string[];
   showReporterName?: boolean;
+  /** @deprecated Backend strips this; kept optional for caller compatibility. */
   is_anonymous?: boolean;
   exif?: Record<string, any> | null;
 }
 
-const HAZARDS_CACHE_KEY = '@safora_cached_nearby_hazards';
+const ALL_HAZARDS_CACHE_KEY = '@safora_cached_all_hazards';
+const NEARBY_HAZARDS_CACHE_KEY = '@safora_cached_nearby_hazards';
 const PENDING_REPORTS_KEY = '@safora_offline_pending_reports';
-const MAX_SYNC_RETRIES = 3;
 
 interface QueuedReportEntry extends CreateReportPayload {
   _localId?: string;
@@ -46,7 +48,7 @@ export class ReportService {
 
       const reports = res.data.reports || (res.data as any).data?.reports;
       if (Array.isArray(reports)) {
-        await AsyncStorage.setItem(HAZARDS_CACHE_KEY, JSON.stringify(reports));
+        await AsyncStorage.setItem(ALL_HAZARDS_CACHE_KEY, JSON.stringify(reports));
         return reports;
       }
     } catch {
@@ -54,7 +56,7 @@ export class ReportService {
     }
 
     try {
-      const cached = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
+      const cached = await AsyncStorage.getItem(ALL_HAZARDS_CACHE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -88,7 +90,7 @@ export class ReportService {
       const reports = res.data.reports || (res.data as any).data?.reports;
       if (Array.isArray(reports)) {
         // Cache to local system storage for offline usage
-        await AsyncStorage.setItem(HAZARDS_CACHE_KEY, JSON.stringify(reports));
+        await AsyncStorage.setItem(NEARBY_HAZARDS_CACHE_KEY, JSON.stringify(reports));
         return reports;
       }
     } catch {
@@ -96,7 +98,7 @@ export class ReportService {
     }
 
     try {
-      const cached = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
+      const cached = await AsyncStorage.getItem(NEARBY_HAZARDS_CACHE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -124,27 +126,34 @@ export class ReportService {
       payload.category === 'harassment'
         ? false
         : Boolean(payload.showReporterName);
+    const {
+      photo_urls: _dropPhotoUrls,
+      is_anonymous: _dropIsAnon,
+      ...wirePayload
+    } = payload;
     const requestPayload: CreateReportPayload = {
-      ...payload,
+      ...wirePayload,
       showReporterName: effectiveShowReporterName,
     };
     try {
       const res = await apiClient.post<
         ApiResponse<{ report: HazardReport }> & { report: HazardReport }
-      >('/reports', requestPayload, { timeout: 6000 });
+      >('/reports', requestPayload, { timeout: 20000 });
       const report = res.data.report || (res.data as any).data?.report;
 
-      // Update local cache with newly created report
+      // Update local caches with newly created report
       if (report && report.id != null) {
-        try {
-          const cached = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
-          const parsed = cached ? JSON.parse(cached) : [];
-          const list: HazardReport[] = Array.isArray(parsed) ? parsed : [];
-          await AsyncStorage.setItem(
-            HAZARDS_CACHE_KEY,
-            JSON.stringify([report, ...list]),
-          );
-        } catch {}
+        for (const cacheKey of [ALL_HAZARDS_CACHE_KEY, NEARBY_HAZARDS_CACHE_KEY]) {
+          try {
+            const cached = await AsyncStorage.getItem(cacheKey);
+            const parsed = cached ? JSON.parse(cached) : [];
+            const list: HazardReport[] = Array.isArray(parsed) ? parsed : [];
+            await AsyncStorage.setItem(
+              cacheKey,
+              JSON.stringify([report, ...list]),
+            );
+          } catch {}
+        }
       }
 
       return report;
@@ -174,20 +183,22 @@ export class ReportService {
       };
 
       try {
-        const cached = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
-        let list: HazardReport[] = [];
-        if (cached) {
-          try {
-            const parsed = JSON.parse(cached);
-            if (Array.isArray(parsed)) list = parsed;
-          } catch {
-            list = [];
+        for (const cacheKey of [ALL_HAZARDS_CACHE_KEY, NEARBY_HAZARDS_CACHE_KEY]) {
+          const cached = await AsyncStorage.getItem(cacheKey);
+          let list: HazardReport[] = [];
+          if (cached) {
+            try {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed)) list = parsed;
+            } catch {
+              list = [];
+            }
           }
+          await AsyncStorage.setItem(
+            cacheKey,
+            JSON.stringify([localReport, ...list]),
+          );
         }
-        await AsyncStorage.setItem(
-          HAZARDS_CACHE_KEY,
-          JSON.stringify([localReport, ...list]),
-        );
 
         const pending = await AsyncStorage.getItem(PENDING_REPORTS_KEY);
         let pendingList: QueuedReportEntry[] = [];
@@ -285,6 +296,7 @@ export class ReportService {
       }
 
       const processedIds = new Set<string>();
+      const syncedReports: HazardReport[] = [];
       const failedRetryMap = new Map<string, number>();
       const permanentDropIds = new Set<string>();
       let synced = 0;
@@ -292,21 +304,25 @@ export class ReportService {
       for (let i = 0; i < snapshot.length; i++) {
         const item = snapshot[i];
         const key = item._localId!;
-        const { _localId, _retryCount, ...payload } = item;
+        const {
+          _localId,
+          _retryCount,
+          photo_urls: _dropPhotoUrls,
+          is_anonymous: _dropIsAnon,
+          ...payload
+        } = item;
         try {
           const res = await apiClient.post<
             ApiResponse<{ report: HazardReport }> & { report: HazardReport }
-          >('/reports', payload);
-          if (res.data?.report || (res.data as any)?.data?.report) {
+          >('/reports', payload, { timeout: 20000 });
+          const created = res.data?.report || (res.data as any)?.data?.report;
+          if (created) {
             synced++;
             processedIds.add(key);
+            syncedReports.push(created);
           } else {
-            const nextRetries = (_retryCount || 0) + 1;
-            if (nextRetries >= MAX_SYNC_RETRIES) {
-              permanentDropIds.add(key);
-            } else {
-              failedRetryMap.set(key, nextRetries);
-            }
+            // Keep transient unexpected response for retry rather than silently dropping
+            failedRetryMap.set(key, (_retryCount || 0) + 1);
           }
         } catch (err: any) {
           const status = err?.response?.status;
@@ -328,16 +344,9 @@ export class ReportService {
             );
             permanentDropIds.add(key);
           } else {
+            // Keep retryable transient offline / 5xx errors in queue
             const nextRetries = (_retryCount || 0) + 1;
-            if (nextRetries >= MAX_SYNC_RETRIES) {
-              console.warn(
-                `[ReportService] Dropping offline report after ${nextRetries} failed attempts:`,
-                item.title,
-              );
-              permanentDropIds.add(key);
-            } else {
-              failedRetryMap.set(key, nextRetries);
-            }
+            failedRetryMap.set(key, nextRetries);
           }
         }
       }
@@ -380,27 +389,34 @@ export class ReportService {
         JSON.stringify(nextQueue),
       );
 
-      // Remove synced/dropped offline stubs from cached hazards list
+      // Merge synced real reports into both caches and remove synced/dropped offline stubs
       if (processedIds.size > 0 || permanentDropIds.size > 0) {
-        try {
-          const cachedRaw = await AsyncStorage.getItem(HAZARDS_CACHE_KEY);
-          if (cachedRaw) {
-            const cachedList = JSON.parse(cachedRaw);
-            if (Array.isArray(cachedList)) {
-              const filteredCache = cachedList.filter(
-                (r: any) =>
-                  !r ||
-                  r.id == null ||
-                  (!processedIds.has(String(r.id)) &&
-                    !permanentDropIds.has(String(r.id))),
-              );
-              await AsyncStorage.setItem(
-                HAZARDS_CACHE_KEY,
-                JSON.stringify(filteredCache),
-              );
-            }
-          }
-        } catch {}
+        for (const cacheKey of [ALL_HAZARDS_CACHE_KEY, NEARBY_HAZARDS_CACHE_KEY]) {
+          try {
+            const cachedRaw = await AsyncStorage.getItem(cacheKey);
+            const cachedList = cachedRaw ? JSON.parse(cachedRaw) : [];
+            const baseList: any[] = Array.isArray(cachedList) ? cachedList : [];
+            const filteredCache = baseList.filter(
+              (r: any) =>
+                !r ||
+                r.id == null ||
+                (!processedIds.has(String(r.id)) &&
+                  !permanentDropIds.has(String(r.id))),
+            );
+            const existingIds = new Set(
+              filteredCache
+                .filter((r: any) => r && r.id != null)
+                .map((r: any) => String(r.id)),
+            );
+            const toPrepend = syncedReports.filter(
+              sr => sr && sr.id != null && !existingIds.has(String(sr.id)),
+            );
+            await AsyncStorage.setItem(
+              cacheKey,
+              JSON.stringify([...toPrepend, ...filteredCache]),
+            );
+          } catch {}
+        }
       }
 
       return { synced, remaining: nextQueue.length };

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
 import { useAuth } from '../../context/AuthContext';
+import { useModalRegistration } from './Modal';
 
 interface CommandPaletteProps {
   isOpen: boolean;
@@ -47,6 +48,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
   const { broadcastTestSos, toggleVoiceClarity } = useSocket();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  useModalRegistration(isOpen, onClose);
 
   useEffect(() => {
     if (isOpen) {
@@ -64,7 +66,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       title: 'Operations Dashboard',
       subtitle: 'Living GIS command map & live incident feeds',
       icon: Activity,
-      hotkey: 'G D',
       onSelect: () => {
         navigate('/');
         onClose();
@@ -76,7 +77,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       title: 'Active SOS Alerts & Evidence',
       subtitle: 'Real-time emergency audio player & live GPS coordinates',
       icon: Flame,
-      hotkey: 'G S',
       onSelect: () => {
         navigate('/sos');
         onClose();
@@ -88,7 +88,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       title: 'Safe Walk Escort Radar',
       subtitle: 'Active pedestrian corridors & deviation timers',
       icon: Footprints,
-      hotkey: 'G W',
       onSelect: () => {
         navigate('/safewalks');
         onClose();
@@ -100,7 +99,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       title: 'Hazard Moderation Queue',
       subtitle: 'Batch review unlit roads, flooding & community hazard pins',
       icon: AlertTriangle,
-      hotkey: 'G H',
       onSelect: () => {
         navigate('/hazards');
         onClose();
@@ -125,7 +123,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
             title: 'System Diagnostics & Telemetry',
             subtitle: 'Database latency, WebSocket health & Cloudinary queues',
             icon: Radio,
-            hotkey: 'G T',
             onSelect: () => {
               navigate('/diagnostics');
               onClose();
@@ -196,7 +193,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       title: 'Simulate Emergency SOS Drill',
       subtitle: 'Create an isolated test drill record (no real guardian/staff alerts)',
       icon: ShieldAlert,
-      hotkey: 'Alt + S',
       onSelect: async () => {
         const confirmed = window.confirm(
           'Create an isolated SOS test drill record at Dehradun (30.3165, 78.0322)? Test drills do NOT alert real guardians or trigger live dispatcher alarms.'
@@ -219,7 +215,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       title: 'Toggle Voice Clarity DSP',
       subtitle: 'Enable or disable 175Hz High-Pass & 2.4kHz Speech Peaking EQ',
       icon: Sparkles,
-      hotkey: 'C',
       onSelect: () => {
         toggleVoiceClarity();
         onClose();
@@ -275,14 +270,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
         if (filteredActions[selectedIndex]) {
           filteredActions[selectedIndex].onSelect();
         }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
       }
     };
     window.addEventListener('keydown', handleWindowKeyDown);
     return () => window.removeEventListener('keydown', handleWindowKeyDown);
-  }, [isOpen, filteredActions, selectedIndex, onClose]);
+  }, [isOpen, filteredActions, selectedIndex]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 

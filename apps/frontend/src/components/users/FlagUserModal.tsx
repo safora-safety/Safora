@@ -100,7 +100,9 @@ export const FlagUserModal: React.FC<FlagUserModalProps> = ({
   return (
     <Modal
       isOpen={Boolean(user)}
-      onClose={onClose}
+      onClose={() => {
+        if (!isSubmitting) onClose();
+      }}
       title={`Flag Account: ${user.name}`}
       maxWidth="md"
     >

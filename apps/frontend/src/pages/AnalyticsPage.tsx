@@ -62,6 +62,10 @@ const readClusterEps = (): number => {
   return Number((meters / 111000).toFixed(4));
 };
 
+const readShowResolvedRadar = (): boolean => {
+  return localStorage.getItem('safora_show_resolved_radar') === 'true';
+};
+
 export const AnalyticsPage: React.FC = () => {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [hazards, setHazards] = useState<HazardReport[]>([]);
@@ -71,24 +75,30 @@ export const AnalyticsPage: React.FC = () => {
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [timeRange, setTimeRange] = useState<TimeRange>('7d');
   const [clusterEps, setClusterEps] = useState<number>(readClusterEps);
+  const [showResolvedOnRadar, setShowResolvedOnRadar] = useState<boolean>(readShowResolvedRadar);
   const [responseStats, setResponseStats] = useState<ResponseTimeAnalyticsData | null>(null);
   const [responseError, setResponseError] = useState<string | null>(null);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
 
   useEffect(() => {
-    const syncClusterEps = () => {
+    const syncRadarPrefs = () => {
       setClusterEps(readClusterEps());
+      setShowResolvedOnRadar(readShowResolvedRadar());
     };
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key === 'safora_cluster_radius') {
-        syncClusterEps();
+      if (
+        e.key === null ||
+        e.key === 'safora_cluster_radius' ||
+        e.key === 'safora_show_resolved_radar'
+      ) {
+        syncRadarPrefs();
       }
     };
     window.addEventListener('storage', handleStorage);
-    window.addEventListener('safora:settings-updated', syncClusterEps);
+    window.addEventListener('safora:settings-updated', syncRadarPrefs);
     return () => {
       window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('safora:settings-updated', syncClusterEps);
+      window.removeEventListener('safora:settings-updated', syncRadarPrefs);
     };
   }, []);
 
@@ -377,7 +387,7 @@ export const AnalyticsPage: React.FC = () => {
                 <Timer className="w-4 h-4" />
               </div>
               <h3 className="text-sm font-bold text-white uppercase font-mono tracking-wider">
-                SOS Response-Time Analytics
+                SOS Response-Time Analytics (All-Time)
               </h3>
             </div>
             <p className="text-xs text-gray-400 font-mono mt-1">
@@ -512,11 +522,12 @@ export const AnalyticsPage: React.FC = () => {
                 <MapPin className="w-4 h-4" />
               </div>
               <h3 className="text-sm font-bold text-white uppercase font-mono tracking-wider">
-                Interactive Danger Density & Spatial Clusters Map
+                Interactive Danger Density &amp; Spatial Clusters Map (Current Active)
               </h3>
             </div>
             <p className="text-xs text-gray-400 mt-1 font-mono">
-              Live PostGIS geospatial coordinates with real-time hazard markers, category tagging, and severity radius
+              Current active snapshot (not filtered by time range). PostGIS geospatial coordinates with category tagging and severity radius.
+              {!showResolvedOnRadar ? ' Resolved pins hidden per Settings.' : ' Showing resolved pins per Settings.'}
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs font-mono text-gray-400">
@@ -537,7 +548,7 @@ export const AnalyticsPage: React.FC = () => {
 
         <div className="h-96 rounded-xl overflow-hidden border border-white/10 relative">
           <LiveCommandMap
-            hazards={hazards}
+            hazards={showResolvedOnRadar ? hazards : hazards.filter((h) => h.status === 'active')}
             center={[30.3165, 78.0322]}
             zoom={13}
           />
@@ -668,7 +679,7 @@ export const AnalyticsPage: React.FC = () => {
               <AlertTriangle className="w-4 h-4" />
             </div>
             <h3 className="text-sm font-bold text-white uppercase font-mono tracking-wider">
-              High-Risk Spatial Clusters (DBSCAN)
+              High-Risk Spatial Clusters (DBSCAN • Current Active)
             </h3>
           </div>
           <span className="text-[10px] font-mono text-gray-400">Live PostGIS clusters</span>

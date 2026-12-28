@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -18,6 +20,8 @@ import java.util.Locale
 class SaforaTtsModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext), TextToSpeech.OnInitListener {
 
+    private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ready = false
     private var initializing = false
@@ -27,30 +31,46 @@ class SaforaTtsModule(reactContext: ReactApplicationContext) :
     override fun getName(): String = "SaforaTts"
 
     private fun ensureInitialized() {
-        if (ready || initializing) return
-        initializing = true
-        try {
-            tts = TextToSpeech(reactApplicationContext, this)
-        } catch (_: Throwable) {
-            initializing = false
-            ready = false
+        synchronized(lock) {
+            if (ready || initializing) return
+            initializing = true
+        }
+        mainHandler.post {
+            synchronized(lock) {
+                if (ready || tts != null) {
+                    initializing = false
+                    return@post
+                }
+                try {
+                    tts = TextToSpeech(reactApplicationContext, this)
+                } catch (_: Throwable) {
+                    initializing = false
+                    ready = false
+                }
+            }
         }
     }
 
     override fun onInit(status: Int) {
-        initializing = false
-        ready = status == TextToSpeech.SUCCESS
-        if (ready) {
-            tts?.setSpeechRate(0.95f)
-            tts?.setPitch(1.0f)
-            val queued = pendingText
-            val lang = pendingLang
-            pendingText = null
-            if (!queued.isNullOrBlank()) {
-                speakInternal(queued, lang)
+        val queued: String?
+        val lang: String
+        synchronized(lock) {
+            initializing = false
+            ready = status == TextToSpeech.SUCCESS
+            if (ready) {
+                tts?.setSpeechRate(0.95f)
+                tts?.setPitch(1.0f)
+                queued = pendingText
+                lang = pendingLang
+                pendingText = null
+            } else {
+                queued = null
+                lang = "en"
+                pendingText = null
             }
-        } else {
-            pendingText = null
+        }
+        if (!queued.isNullOrBlank()) {
+            speakInternal(queued, lang)
         }
     }
 
@@ -87,9 +107,16 @@ class SaforaTtsModule(reactContext: ReactApplicationContext) :
             promise.resolve(false)
             return
         }
-        if (!ready) {
-            pendingText = trimmed
-            pendingLang = lang
+        val isReady = synchronized(lock) {
+            if (!ready) {
+                pendingText = trimmed
+                pendingLang = lang
+                false
+            } else {
+                true
+            }
+        }
+        if (!isReady) {
             ensureInitialized()
             promise.resolve(true)
             return
@@ -100,7 +127,9 @@ class SaforaTtsModule(reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun stop(promise: Promise) {
-        pendingText = null
+        synchronized(lock) {
+            pendingText = null
+        }
         try {
             tts?.stop()
         } catch (_: Throwable) {
@@ -143,16 +172,19 @@ class SaforaTtsModule(reactContext: ReactApplicationContext) :
 
     override fun invalidate() {
         super.invalidate()
-        pendingText = null
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Throwable) {
-            // Safe teardown
-        } finally {
+        val engine: TextToSpeech?
+        synchronized(lock) {
+            pendingText = null
+            engine = tts
             tts = null
             ready = false
             initializing = false
+        }
+        try {
+            engine?.stop()
+            engine?.shutdown()
+        } catch (_: Throwable) {
+            // Safe teardown
         }
     }
 }

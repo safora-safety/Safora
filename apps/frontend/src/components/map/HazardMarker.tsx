@@ -3,6 +3,7 @@ import { Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import { HazardReport } from '@safora/shared-types';
 import { Badge } from '../common/Badge';
+import { toSafeHttpUrl } from '../../utils/safeUrl';
 
 interface HazardMarkerProps {
   report: HazardReport;
@@ -95,17 +96,21 @@ export const HazardMarker: React.FC<HazardMarkerProps> = ({ report, onInspectPho
             <span>Confirmations: <strong className="text-emerald-400">{report.confirmationsCount || 0}</strong></span>
           </div>
 
-          {report.photoUrl && (
-            <div className="pt-1">
-              <img
-                src={report.photoUrl}
-                alt="Hazard Photo"
-                onClick={() => onInspectPhoto && onInspectPhoto(report.photoUrl!)}
-                className="w-full h-24 object-cover rounded-lg border border-white/10 cursor-pointer hover:opacity-90 transition-opacity"
-              />
-              <span className="text-[10px] text-gray-400 block text-center mt-1">Click image to enlarge</span>
-            </div>
-          )}
+          {(() => {
+            const safePhotoUrl = toSafeHttpUrl(report.photoUrl);
+            if (!safePhotoUrl) return null;
+            return (
+              <div className="pt-1">
+                <img
+                  src={safePhotoUrl}
+                  alt="Hazard Photo"
+                  onClick={() => onInspectPhoto && onInspectPhoto(safePhotoUrl)}
+                  className="w-full h-24 object-cover rounded-lg border border-white/10 cursor-pointer hover:opacity-90 transition-opacity"
+                />
+                <span className="text-[10px] text-gray-400 block text-center mt-1">Click image to enlarge</span>
+              </div>
+            );
+          })()}
         </div>
       </Popup>
     </Marker>

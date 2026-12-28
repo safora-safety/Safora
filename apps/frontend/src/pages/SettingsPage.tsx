@@ -329,16 +329,33 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handlePurgeCache = () => {
-    localStorage.removeItem('safora_refresh_interval');
-    localStorage.removeItem('safora_map_layer');
-    localStorage.removeItem('safora_cluster_radius');
-    localStorage.removeItem('safora_show_resolved_radar');
+    const keysToClear = [
+      'safora_refresh_interval',
+      'safora_map_layer',
+      'safora_cluster_radius',
+      'safora_show_resolved_radar',
+      'safora_sound_alerts',
+      'safora_voice_clarity',
+      'safora_deviation_threshold',
+      'safora_watchdog_timeout',
+      'safora_audio_duration',
+      'safora_emergency_broadcast',
+    ];
+    for (const key of keysToClear) {
+      localStorage.removeItem(key);
+    }
     setAutoRefreshInterval(15);
     setDefaultMapLayer('default');
     setClusterDensityRadius(330);
     setShowResolvedOnRadar(false);
+    setSoundAlerts(true);
+    setWatchdogTimeout(60);
+    setAudioRecordingDuration(30);
+    setBroadcastMessage('');
+    window.dispatchEvent(new CustomEvent('safora:sound-toggle', { detail: { muted: false } }));
+    window.dispatchEvent(new CustomEvent('safora:voice-clarity-toggle', { detail: { enabled: true } }));
     window.dispatchEvent(new CustomEvent('safora:settings-updated'));
-    setSuccessMessage('Local radar cache and refresh preferences reset successfully!');
+    setSuccessMessage('All local telemetry & portal preferences reset to defaults!');
   };
 
   return (
@@ -541,7 +558,7 @@ export const SettingsPage: React.FC = () => {
                         setDeviationInput(String(preset));
                         handleDeviationChange(preset);
                       }}
-                      className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors ${
+                      className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                         deviationThreshold === preset
                           ? 'bg-indigo-600/30 border-indigo-500/60 text-indigo-200'
                           : 'bg-obsidian-800 border-white/10 text-gray-400 hover:text-white'

@@ -9,6 +9,7 @@ import { apiClient } from './apiClient';
 
 const OFFLINE_QUEUE_KEY = '@safora_chat_offline_queue';
 let isFlushingOfflineQueue = false;
+let enqueueOfflineChain: Promise<void> = Promise.resolve();
 export const MAX_CHAT_IMAGE_BYTES = 500 * 1024;
 export const MAX_CHAT_VOICE_BYTES = 1024 * 1024;
 
@@ -200,17 +201,25 @@ export class ChatService {
     return res.data.message;
   }
 
-  static async enqueueOffline(item: QueuedChatMessage): Promise<void> {
-    try {
-      const raw = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
-      const list: QueuedChatMessage[] = raw ? JSON.parse(raw) : [];
-      if (!list.some(m => m.clientId === item.clientId)) {
-        list.push(item);
-      }
-      await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(list.slice(-50)));
-    } catch {
-      // Ignore storage error
-    }
+  static enqueueOffline(item: QueuedChatMessage): Promise<void> {
+    enqueueOfflineChain = enqueueOfflineChain
+      .then(async () => {
+        try {
+          const raw = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
+          const list: QueuedChatMessage[] = raw ? JSON.parse(raw) : [];
+          if (!list.some(m => m.clientId === item.clientId)) {
+            list.push(item);
+          }
+          await AsyncStorage.setItem(
+            OFFLINE_QUEUE_KEY,
+            JSON.stringify(list.slice(-50)),
+          );
+        } catch {
+          // Ignore storage error
+        }
+      })
+      .catch(() => {});
+    return enqueueOfflineChain;
   }
 
   static async flushOfflineQueue(): Promise<number> {

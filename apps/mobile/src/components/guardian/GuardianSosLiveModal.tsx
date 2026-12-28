@@ -215,7 +215,13 @@ export const GuardianSosLiveModal: React.FC = () => {
   }
 
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent>
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={() => setMinimized(true)}
+    >
       <View style={styles.backdrop}>
         <View
           style={[
@@ -437,7 +443,7 @@ export const GuardianSosLiveModal: React.FC = () => {
                   <Feather
                     name="phone"
                     size={15}
-                    color="#10B981"
+                    color="#FFFFFF"
                     style={{ marginRight: 6 }}
                   />
                   <Text style={styles.secondaryBtnText}>Call Companion</Text>
@@ -452,7 +458,7 @@ export const GuardianSosLiveModal: React.FC = () => {
                 <Feather
                   name="shield"
                   size={15}
-                  color="#EF4444"
+                  color="#FFFFFF"
                   style={{ marginRight: 6 }}
                 />
                 <Text style={styles.secondaryBtnText}>Call 112</Text>
@@ -740,9 +746,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: '#DC2626',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: '#EF4444',
     paddingVertical: 12,
     borderRadius: 14,
   },

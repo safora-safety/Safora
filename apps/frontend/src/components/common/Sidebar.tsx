@@ -88,16 +88,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   useEffect(() => {
     fetchLiveBadgeCounts();
-    const timer = setInterval(fetchLiveBadgeCounts, 30000);
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      fetchLiveBadgeCounts();
+    }, 30000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) fetchLiveBadgeCounts();
+    };
     const onFlagsUpdated = () => {
       if (isAdmin) fetchLiveBadgeCounts();
     };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('safora:abuse-flags-updated', onFlagsUpdated);
     return () => {
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('safora:abuse-flags-updated', onFlagsUpdated);
     };
-  }, [activeEmergency, isAdmin]);
+  }, [isAdmin]);
 
   const internalSosCount = internalActiveSosIds.size;
   const activeEmergencyId = activeEmergency != null ? String(activeEmergency.alertId) : null;

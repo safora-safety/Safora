@@ -237,7 +237,7 @@ export function joinSosAlertRoom(alertId: string | number): void {
   } else {
     ensureSocketConnected(4000)
       .then(s => {
-        if (s?.connected) {
+        if (s?.connected && activeSosRooms.has(alertId)) {
           s.emit('sos:join', { alertId });
         }
       })
@@ -277,7 +277,7 @@ export function joinChatThreadRoom(threadId: string): void {
   } else {
     ensureSocketConnected(4000)
       .then(s => {
-        if (s?.connected) {
+        if (s?.connected && activeChatRooms.has(threadId)) {
           s.emit('chat:join', { threadId });
         }
       })
@@ -310,12 +310,16 @@ export function onChatDeleted(
   return registerListener('chat:deleted', cb);
 }
 
+export function clearPendingAudioChunks(): void {
+  pendingAudioChunks.length = 0;
+}
+
 export function disconnectSocket(options?: { clearRooms?: boolean }): void {
   if (options?.clearRooms !== false) {
     activeRooms.clear();
     activeSosRooms.clear();
     activeChatRooms.clear();
-    pendingAudioChunks.length = 0;
+    clearPendingAudioChunks();
   }
   if (socket) {
     socket.disconnect();

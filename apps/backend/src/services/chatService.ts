@@ -279,6 +279,39 @@ export class ChatService {
   }
 
   /**
+   * Cleans up auto-linked mutual chat contacts when a guardian link ends,
+   * is declined, or is deleted. Never deletes explicit 'blocked' rows or
+   * pairs that still share another accepted guardian link in either direction.
+   */
+  static async removeMutualContactForGuardian(
+    userA: number | string,
+    userB: number | string,
+  ): Promise<void> {
+    const a = Number(userA);
+    const b = Number(userB);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a <= 0 || b <= 0 || a === b) {
+      return;
+    }
+    await db.query(
+      `DELETE FROM contacts
+       WHERE status <> 'blocked'
+         AND (
+           (user_id = $1::int AND contact_user_id = $2::int)
+           OR (user_id = $2::int AND contact_user_id = $1::int)
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM trusted_contacts tc
+           WHERE tc.status = 'accepted'
+             AND (
+               (tc.user_id = $1::int AND tc.guardian_user_id = $2::int)
+               OR (tc.user_id = $2::int AND tc.guardian_user_id = $1::int)
+             )
+         );`,
+      [a, b],
+    );
+  }
+
+  /**
    * Lazily backfills any already-accepted trusted_contacts pairs involving userId
    * into mutual 'accepted' chat contacts (skipping blocked or inactive users).
    */

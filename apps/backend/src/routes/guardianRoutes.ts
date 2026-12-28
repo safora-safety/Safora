@@ -1,5 +1,9 @@
 import { Router, Response, NextFunction } from "express";
 import { authMiddleware, AuthenticatedRequest } from "../middleware/auth";
+import {
+  contactCreateRateLimiter,
+  deliveriesReadRateLimiter,
+} from "../middleware/rateLimiter";
 import { AppError } from "../errors/AppError";
 import { GuardianInviteService } from "../services/guardianInviteService";
 
@@ -21,6 +25,7 @@ function parsePositiveIntId(raw: unknown, label = "link ID"): number {
 // GET /api/guardian/links — people who added me as their guardian (pending & accepted)
 router.get(
   "/links",
+  deliveriesReadRateLimiter,
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user?.id) throw new AppError("Unauthorized", 401);
@@ -35,6 +40,7 @@ router.get(
 // DELETE /api/guardian/links/:id — guardian leaves
 router.delete(
   "/links/:id",
+  contactCreateRateLimiter,
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user?.id) throw new AppError("Unauthorized", 401);
@@ -53,6 +59,7 @@ router.delete(
 // POST /api/guardian/links/:id/block — "I don't know this person"
 router.post(
   "/links/:id/block",
+  contactCreateRateLimiter,
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user?.id) throw new AppError("Unauthorized", 401);
@@ -78,6 +85,7 @@ router.post(
 // POST /api/guardian/invites/:token/accept — accept invite token (requires verified email)
 router.post(
   "/invites/:token/accept",
+  contactCreateRateLimiter,
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
       if (!req.user?.id) throw new AppError("Unauthorized", 401);

@@ -110,7 +110,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   title,
   onClose,
 }) => {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
   const [thread, setThread] = useState<ChatThread | null>(null);
@@ -120,6 +120,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [clockTick, setClockTick] = useState(0);
+  const [pendingOfflineClientIds, setPendingOfflineClientIds] = useState<Set<string>>(() => new Set());
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
@@ -179,6 +180,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       setFailedMedia(null);
       setPendingMedia(null);
       setIsPreviewingVoice(false);
+      setPendingOfflineClientIds(new Set());
       if (scrollTimerRef.current) {
         clearTimeout(scrollTimerRef.current);
         scrollTimerRef.current = null;
@@ -206,6 +208,20 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         joinChatThreadRoom(t.id);
         const list = await ChatService.getMessages(t.id);
         if (cancelled) return;
+        const loadedClientIds = new Set(
+          list.map(m => m.clientId).filter((id): id is string => Boolean(id)),
+        );
+        if (loadedClientIds.size > 0) {
+          setPendingOfflineClientIds(prev => {
+            if (prev.size === 0) return prev;
+            const next = new Set(prev);
+            let changed = false;
+            for (const cid of loadedClientIds) {
+              if (next.delete(cid)) changed = true;
+            }
+            return changed ? next : prev;
+          });
+        }
         setMessages(prev => {
           const merged = [...list];
           for (const live of prev) {
@@ -239,13 +255,29 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       if (!activeThreadId || payload.threadId !== activeThreadId) return;
       const incoming = payload.message as ChatMessage;
       if (!incoming) return;
-      setMessages(prev =>
-        prev.some(
-          m => m.id === incoming.id || m.clientId === incoming.clientId,
-        )
-          ? prev
-          : [...prev, incoming],
-      );
+      setMessages(prev => {
+        if (prev.some(m => m.id === incoming.id)) return prev;
+        if (incoming.clientId) {
+          const placeholderIdx = prev.findIndex(
+            m => m.clientId === incoming.clientId && m.id <= 0,
+          );
+          if (placeholderIdx !== -1) {
+            const next = [...prev];
+            next[placeholderIdx] = incoming;
+            return next;
+          }
+          if (prev.some(m => m.clientId === incoming.clientId)) return prev;
+        }
+        return [...prev, incoming];
+      });
+      if (incoming.clientId) {
+        setPendingOfflineClientIds(prev => {
+          if (!prev.has(incoming.clientId)) return prev;
+          const next = new Set(prev);
+          next.delete(incoming.clientId);
+          return next;
+        });
+      }
       if (user?.id != null && String(incoming.senderId) !== String(user.id)) {
         ChatService.markRead(activeThreadId);
       }
@@ -448,23 +480,58 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
         isMountedRef.current &&
         activeThreadRef.current?.id === targetThreadId
       ) {
-        setMessages(prev =>
-          prev.some(m => m.id === sent.id || m.clientId === sent.clientId)
-            ? prev
-            : [...prev, sent],
-        );
+        setMessages(prev => {
+          if (prev.some(m => m.id === sent.id)) return prev;
+          if (sent.clientId) {
+            const placeholderIdx = prev.findIndex(
+              m => m.clientId === sent.clientId && m.id <= 0,
+            );
+            if (placeholderIdx !== -1) {
+              const next = [...prev];
+              next[placeholderIdx] = sent;
+              return next;
+            }
+            if (prev.some(m => m.clientId === sent.clientId)) return prev;
+          }
+          return [...prev, sent];
+        });
         scheduleScrollToEnd(80);
       }
     } catch (err: any) {
       const status = err?.response?.status;
       if (!status || status >= 500) {
+        const createdAt = new Date().toISOString();
         await ChatService.enqueueOffline({
           threadId: targetThreadId,
           clientId,
           kind: msgKind,
           body: text,
-          createdAt: new Date().toISOString(),
+          createdAt,
         });
+        const pendingMsg: ChatMessage = {
+          id: -Date.now(),
+          threadId: targetThreadId,
+          senderId: user?.id != null ? Number(user.id) : null,
+          senderName: user?.name || null,
+          clientId,
+          kind: msgKind,
+          body: text,
+          createdAt,
+        };
+        if (
+          isMountedRef.current &&
+          activeThreadRef.current?.id === targetThreadId
+        ) {
+          setPendingOfflineClientIds(prev => {
+            const next = new Set(prev);
+            next.add(clientId);
+            return next;
+          });
+          setMessages(prev =>
+            prev.some(m => m.clientId === clientId) ? prev : [...prev, pendingMsg],
+          );
+          scheduleScrollToEnd(60);
+        }
         Alert.alert(
           'Queued Offline',
           'Your message was saved on this device and will send when reconnected.',
@@ -947,6 +1014,44 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
     );
   };
 
+  const handleDeleteMessage = (msg: ChatMessage) => {
+    Alert.alert(
+      'Delete Message',
+      'Delete this message for everyone in this thread?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await ChatService.deleteMessage(msg.id);
+              if (isMountedRef.current) {
+                setMessages(prev =>
+                  prev.map(m =>
+                    m.id === msg.id
+                      ? {
+                          ...m,
+                          body: '[Message deleted]',
+                          deletedAt: new Date().toISOString(),
+                          mediaUrl: null,
+                        }
+                      : m,
+                  ),
+                );
+              }
+            } catch (err: any) {
+              Alert.alert(
+                'Could Not Delete',
+                err?.response?.data?.message || 'Unable to delete message.',
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const isClosed = Boolean(
     clockTick >= 0 &&
       thread?.closedAt &&
@@ -980,7 +1085,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                 {title}
               </Text>
               <Text style={{ fontSize: 10.5, color: colors.textMuted }}>
-                Stored on Safora servers (not E2EE) · 30-day retention · Long-press to report
+                Stored on Safora servers (not E2EE) · 30-day retention · Long-press to delete/report
               </Text>
             </View>
             {thread && (
@@ -1064,9 +1169,12 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                       </View>
                     ) : null}
                     <TouchableOpacity
-                      activeOpacity={mine ? 1 : 0.7}
+                      activeOpacity={0.75}
                       onLongPress={() => {
-                        if (!mine && !item.deletedAt && item.id > 0) {
+                        if (item.deletedAt || item.id <= 0) return;
+                        if (mine) {
+                          handleDeleteMessage(item);
+                        } else {
                           handleReportMessage(item);
                         }
                       }}
@@ -1192,16 +1300,25 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                         })()}
                       </Text>
                       {mine ? (
-                        <Ionicons
-                          name="checkmark-done"
-                          size={14}
-                          color={
-                            item.readAt
-                              ? '#38BDF8'
-                              : 'rgba(255,255,255,0.68)'
-                          }
-                          style={{ marginLeft: 3 }}
-                        />
+                        pendingOfflineClientIds.has(item.clientId) ? (
+                          <Feather
+                            name="clock"
+                            size={11}
+                            color="rgba(255,255,255,0.8)"
+                            style={{ marginLeft: 4 }}
+                          />
+                        ) : (
+                          <Ionicons
+                            name="checkmark-done"
+                            size={14}
+                            color={
+                              item.readAt
+                                ? '#38BDF8'
+                                : 'rgba(255,255,255,0.68)'
+                            }
+                            style={{ marginLeft: 3 }}
+                          />
+                        )
                       ) : null}
                     </View>
                   </TouchableOpacity>
@@ -1266,7 +1383,11 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
               )}
               <View style={{ flex: 1 }}>
                 <Text
-                  style={{ color: '#FCA5A5', fontSize: 11.5, fontWeight: '700' }}
+                  style={{
+                    color: isDark ? '#FCA5A5' : '#B91C1C',
+                    fontSize: 11.5,
+                    fontWeight: '700',
+                  }}
                   numberOfLines={1}
                 >
                   {failedMedia.mimeType.startsWith('image/')

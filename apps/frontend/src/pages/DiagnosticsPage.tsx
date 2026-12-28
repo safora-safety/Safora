@@ -3,6 +3,7 @@ import { apiClient } from '../services/api';
 import { useSocket } from '../context/SocketContext';
 import { Badge, BadgeVariant } from '../components/common/Badge';
 import { StatCard } from '../components/common/StatCard';
+import { formatSafeDate } from '../utils/coord';
 import {
   Server,
   Database,
@@ -150,7 +151,9 @@ export const DiagnosticsPage: React.FC = () => {
         showToast('Administrator privileges required for diagnostics benchmark.');
         return;
       }
-      showToast('Benchmark run failed or timed out');
+      showToast(
+        err?.response?.data?.message || err?.message || 'Benchmark run failed or timed out'
+      );
     } finally {
       setIsRunningBenchmark(false);
     }
@@ -357,6 +360,22 @@ export const DiagnosticsPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Persistent Access Denied Panel */}
+      {isForbidden && (
+        <div
+          role="alert"
+          className="p-6 rounded-2xl bg-red-950/60 border border-red-500/40 text-red-200 flex items-start gap-3.5 shadow-xl"
+        >
+          <XCircle className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-white">Access Denied (403 Forbidden)</h2>
+            <p className="text-xs font-mono text-red-200/90">
+              Administrator privileges are required to view system diagnostics and run benchmarks. Contact a system administrator if you believe this is an error.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Interactive Top KPI StatCards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
@@ -885,7 +904,7 @@ export const DiagnosticsPage: React.FC = () => {
               )}
               {health?.timestamp && (
                 <div className="pt-2 border-t border-white/5 text-[11px] text-gray-400 truncate">
-                  Server Clock: {new Date(health.timestamp).toLocaleTimeString()}
+                  Server Clock: {formatSafeDate(health.timestamp, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                 </div>
               )}
             </div>
@@ -978,8 +997,8 @@ export const DiagnosticsPage: React.FC = () => {
             {/* Top 4 KPI Cards */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {(() => {
-                const throughputPass = benchmarkResult.gateway.throughput_rps >= 100;
-                const p95Pass = benchmarkResult.gateway.latency_p95_ms < 100;
+                const throughputPass = Number.isFinite(benchmarkResult.gateway.throughput_rps) && benchmarkResult.gateway.throughput_rps >= 100;
+                const p95Pass = Number.isFinite(benchmarkResult.gateway.latency_p95_ms) && benchmarkResult.gateway.latency_p95_ms < 100;
                 return (
                   <>
                     <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5">
@@ -1050,7 +1069,7 @@ export const DiagnosticsPage: React.FC = () => {
                   className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap transition-all ${
                     benchmarkTab === tab.id
                       ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-[#172033] text-gray-400 hover:text-white border border-white/5'
+                      : 'bg-obsidian-700 text-gray-400 hover:text-white border border-white/5'
                   }`}
                 >
                   {tab.label}
@@ -1112,15 +1131,32 @@ export const DiagnosticsPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-400">SLA Verdict:</span>
-                    <span className="text-emerald-400 font-bold flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      {benchmarkResult.sla.verdict}
-                    </span>
+                    {(() => {
+                      const verdict = String(benchmarkResult.sla.verdict || '').toUpperCase();
+                      const isFail = /FAIL|BREACH|CRITICAL|ERROR|NOT\s+MET|UNMET|DID\s+NOT\s+PASS/.test(verdict);
+                      const isPass = !isFail && /PASS|MET|NOMINAL|OK|HEALTHY/.test(verdict);
+                      return (
+                        <span
+                          className={`font-bold flex items-center gap-1 ${
+                            isFail ? 'text-rose-400' : isPass ? 'text-emerald-400' : 'text-amber-400'
+                          }`}
+                        >
+                          {isFail ? (
+                            <XCircle className="w-3.5 h-3.5" />
+                          ) : isPass ? (
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                          )}
+                          {benchmarkResult.sla.verdict}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
 
                 <div className="text-[11px] text-gray-500 flex items-center justify-between font-mono">
-                  <span>Live test executed at {new Date(benchmarkResult.timestamp).toLocaleTimeString()}</span>
+                  <span>Live test executed at {formatSafeDate(benchmarkResult.timestamp, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
                   <span className="text-indigo-400">SLA Spec: {benchmarkResult.sla.target}</span>
                 </div>
               </div>
@@ -1337,10 +1373,22 @@ export const DiagnosticsPage: React.FC = () => {
                   </div>
                   <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5 space-y-1">
                     <span className="text-[10px] text-gray-400 font-mono uppercase block">Heap Delta (Test Run)</span>
-                    <span className="text-xl font-bold text-emerald-400 font-mono">
+                    <span
+                      className={`text-xl font-bold font-mono ${
+                        benchmarkResult.system.heap_delta_mb > 15
+                          ? 'text-amber-400'
+                          : 'text-emerald-400'
+                      }`}
+                    >
                       {benchmarkResult.system.heap_delta_mb > 0 ? `+${benchmarkResult.system.heap_delta_mb}` : benchmarkResult.system.heap_delta_mb} MB
                     </span>
-                    <span className="text-[10px] text-gray-500 block">Zero heap leakage</span>
+                    <span className="text-[10px] text-gray-500 block">
+                      {benchmarkResult.system.heap_delta_mb <= 0
+                        ? 'Reclaimed / flat during run'
+                        : benchmarkResult.system.heap_delta_mb > 15
+                        ? 'Elevated allocation during run'
+                        : 'Transient allocation during run'}
+                    </span>
                   </div>
                   <div className="p-4 rounded-xl bg-obsidian-800 border border-white/5 space-y-1">
                     <span className="text-[10px] text-gray-400 font-mono uppercase block">Resident Set Size (RSS)</span>
@@ -1356,7 +1404,17 @@ export const DiagnosticsPage: React.FC = () => {
 
                 <div className="p-4 rounded-xl bg-obsidian-800/80 border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs font-mono">
                   <span className="text-gray-400">Process Memory Verdict:</span>
-                  <span className="text-emerald-400 font-bold">STABLE &bull; Zero connection pool leaks &bull; Garbage collection efficient</span>
+                  <span
+                    className={`font-bold ${
+                      benchmarkResult.system.heap_delta_mb > 15
+                        ? 'text-amber-400'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {benchmarkResult.system.heap_delta_mb > 15
+                      ? `MONITOR • +${benchmarkResult.system.heap_delta_mb} MB heap delta during run`
+                      : `NOMINAL • ${benchmarkResult.system.heap_delta_mb > 0 ? '+' : ''}${benchmarkResult.system.heap_delta_mb} MB heap delta (single run snapshot)`}
+                  </span>
                 </div>
               </div>
             )}

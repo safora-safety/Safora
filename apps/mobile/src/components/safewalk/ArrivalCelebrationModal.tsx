@@ -22,6 +22,7 @@ export interface ArrivalCelebrationModalProps {
   distanceMeters?: number;
   durationSeconds?: number;
   mode?: RouteMode;
+  hadDeviation?: boolean;
   onClose: () => void;
   primaryContactPhone?: string;
 }
@@ -34,6 +35,7 @@ export const ArrivalCelebrationModal: React.FC<
   distanceMeters = 850,
   durationSeconds = 480,
   mode = 'walk',
+  hadDeviation = false,
   onClose,
   primaryContactPhone,
 }) => {
@@ -203,10 +205,14 @@ export const ArrivalCelebrationModal: React.FC<
                 style={[
                   styles.statValue,
                   typography.tabularNums,
-                  { color: colors.brandEmerald },
+                  {
+                    color: hadDeviation
+                      ? '#F59E0B'
+                      : colors.brandEmerald,
+                  },
                 ]}
               >
-                100% Safe
+                {hadDeviation ? 'Deviation Logged' : 'On Route'}
               </Text>
             </View>
           </View>

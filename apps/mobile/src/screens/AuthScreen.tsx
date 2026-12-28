@@ -385,7 +385,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
               },
+              (isLoading || isGoogleLoading) && { opacity: 0.5 },
             ]}
+            disabled={isLoading || isGoogleLoading}
             onPress={async () => {
               await enterAsGuest();
               // RootNavigator owns auth/guest navigation resets.

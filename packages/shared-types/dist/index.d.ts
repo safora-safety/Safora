@@ -365,7 +365,7 @@ export interface AdvisoryItem {
 }
 export interface SafePlace {
     id: number;
-    type: 'police' | 'hospital' | 'clinic' | 'pharmacy' | 'shop_24h';
+    type: 'police' | 'hospital' | 'clinic' | 'pharmacy' | 'shop_24h' | 'fire_station' | 'fuel' | 'transit';
     name: string;
     phone?: string | null;
     openingHours?: string | null;
@@ -386,6 +386,7 @@ export interface SafeStop {
     longitude: number;
     distanceMeters?: number;
     verifiedAt?: string | null;
+    isActive?: boolean;
     isVerifiedStop: true;
 }
 export interface SosDispatchEvent {
@@ -462,6 +463,16 @@ export interface AntiCoercionVisibility {
         relationship?: string | null;
         priorityTier: 1 | 2 | 3;
         inviteExpiresAt?: string | null;
+        createdAt: string;
+    }>;
+    activeCheckins?: Array<{
+        id: number;
+        dueAt: string;
+        status: string;
+    }>;
+    activeSosAlerts?: Array<{
+        id: number;
+        status: string;
         createdAt: string;
     }>;
 }

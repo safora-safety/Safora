@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   sosService,
@@ -38,6 +38,7 @@ export const SosAlertsPage: React.FC = () => {
 
   const [alerts, setAlerts] = useState<AdminSosAlert[]>([]);
   const [selectedAlert, setSelectedAlert] = useState<AdminSosAlert | null>(null);
+  const [includeTests, setIncludeTests] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{ type: 'error' | 'warning' | 'success'; message: string } | null>(null);
@@ -81,6 +82,9 @@ export const SosAlertsPage: React.FC = () => {
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusParamRef = useRef<string>(statusParam);
   statusParamRef.current = statusParam;
+  const includeTestsRef = useRef<boolean>(includeTests);
+  includeTestsRef.current = includeTests;
+  const pinnedResolvedIdRef = useRef<string | null>(null);
 
   const filterAlertsByStatus = (list: AdminSosAlert[], status: string) =>
     list.filter((alert) => {
@@ -111,7 +115,7 @@ export const SosAlertsPage: React.FC = () => {
     }, 5000);
   };
 
-  const stopSliceAudio = () => {
+  const stopSliceAudio = useCallback(() => {
     if (activeChunkAudioRef.current) {
       const oldAudio = activeChunkAudioRef.current;
       activeChunkAudioRef.current = null;
@@ -123,7 +127,23 @@ export const SosAlertsPage: React.FC = () => {
       } catch {}
     }
     setPlayingChunkSeq(null);
-  };
+  }, []);
+
+  const [sliceVolume, setSliceVolume] = useState<number>(1);
+  const [sliceMuted, setSliceMuted] = useState<boolean>(
+    () => localStorage.getItem('safora_sound_alerts') === 'false'
+  );
+  const sliceVolumeRef = useRef<number>(sliceVolume);
+  const sliceMutedRef = useRef<boolean>(sliceMuted);
+  sliceVolumeRef.current = sliceVolume;
+  sliceMutedRef.current = sliceMuted;
+
+  useEffect(() => {
+    if (activeChunkAudioRef.current) {
+      activeChunkAudioRef.current.volume = sliceVolume;
+      activeChunkAudioRef.current.muted = sliceMuted;
+    }
+  }, [sliceVolume, sliceMuted]);
 
   // Keep latest chunks ref synced for autoNext playback callbacks (avoids stale closure)
   useEffect(() => {
@@ -233,26 +253,88 @@ export const SosAlertsPage: React.FC = () => {
       stopSliceAudio();
       leaveAlertRoom(currentId);
     };
-  }, [selectedAlert?.id, selectedAlert?.isTest]);
+  }, [selectedAlert?.id, selectedAlert?.isTest, joinAlertRoom, leaveAlertRoom, stopSliceAudio]);
 
-  const loadAlerts = async (silent = false): Promise<AdminSosAlert[] | undefined> => {
+  const playChunk = useCallback(
+    (
+      chunk: LiveAudioChunk,
+      autoNext = false,
+      originAlertId?: string | number
+    ) => {
+      const resolvedOriginId = originAlertId ?? selectedAlertIdRef.current;
+      if (resolvedOriginId == null) return;
+      unlockAudio();
+      stopLiveAudioPlayback();
+      const wasSameSeq = playingChunkSeq === chunk.seq && !autoNext;
+      stopSliceAudio();
+
+      if (wasSameSeq) {
+        return;
+      }
+
+      const audio = new Audio(`data:${chunk.mimeType || 'audio/wav'};base64,${chunk.data}`);
+      audio.volume = sliceVolumeRef.current;
+      audio.muted = sliceMutedRef.current;
+      activeChunkAudioRef.current = audio;
+      setPlayingChunkSeq(chunk.seq);
+      audio.onended = () => {
+        if (activeChunkAudioRef.current !== audio) return;
+        activeChunkAudioRef.current = null;
+        setPlayingChunkSeq(null);
+        if (
+          autoNext &&
+          String(selectedAlertIdRef.current) === String(resolvedOriginId)
+        ) {
+          const latestChunks = latestAlertChunksRef.current;
+          const nextIdx = latestChunks.findIndex((c) => c.seq === chunk.seq) + 1;
+          if (nextIdx > 0 && nextIdx < latestChunks.length) {
+            playChunk(latestChunks[nextIdx], true, resolvedOriginId);
+          }
+        }
+      };
+      audio.onerror = () => {
+        if (activeChunkAudioRef.current !== audio) return;
+        activeChunkAudioRef.current = null;
+        setPlayingChunkSeq(null);
+      };
+      audio.play().catch(() => {
+        if (activeChunkAudioRef.current === audio) {
+          activeChunkAudioRef.current = null;
+          setPlayingChunkSeq(null);
+        }
+      });
+    },
+    [playingChunkSeq, stopLiveAudioPlayback, stopSliceAudio, unlockAudio]
+  );
+
+  const loadAlerts = async (
+    silent = false,
+    withTests?: boolean
+  ): Promise<AdminSosAlert[] | undefined> => {
     const seq = ++alertsReqSeqRef.current;
     if (!silent) setIsLoading(true);
     setLoadError(null);
+    const shouldIncludeTests = withTests !== undefined ? withTests : includeTestsRef.current;
     try {
-      const data = await sosService.getAdminAlerts();
+      const data = await sosService.getAdminAlerts(shouldIncludeTests);
       if (seq !== alertsReqSeqRef.current) return undefined;
       setAlerts(data);
       const filtered = filterAlertsByStatus(data, statusParamRef.current);
-      if (filtered.length > 0) {
-        setSelectedAlert((prev) => {
-          if (!prev) return filtered[0];
-          const found = filtered.find((a) => String(a.id) === String(prev.id));
-          return found || filtered[0];
-        });
-      } else {
-        setSelectedAlert(null);
-      }
+      setSelectedAlert((prev) => {
+        if (prev) {
+          const foundInFiltered = filtered.find((a) => String(a.id) === String(prev.id));
+          if (foundInFiltered) return foundInFiltered;
+          if (
+            pinnedResolvedIdRef.current &&
+            String(prev.id) === pinnedResolvedIdRef.current
+          ) {
+            const foundInAll = data.find((a) => String(a.id) === String(prev.id));
+            if (foundInAll) return foundInAll;
+            pinnedResolvedIdRef.current = null;
+          }
+        }
+        return filtered.length > 0 ? filtered[0] : null;
+      });
       return data;
     } catch (err) {
       if (seq !== alertsReqSeqRef.current) return undefined;
@@ -264,8 +346,9 @@ export const SosAlertsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadAlerts();
-  }, []);
+    pinnedResolvedIdRef.current = null;
+    loadAlerts(false, includeTests);
+  }, [includeTests]);
 
   // When live chunks arrive for an alert not currently selected, if current is resolved or none selected, auto-select
   useEffect(() => {
@@ -365,7 +448,9 @@ export const SosAlertsPage: React.FC = () => {
           : prev,
       );
       showFeedback('success', `Responder "${responderName.trim()}" assigned to Alert #${targetId}.`);
-      fetchTimelineForAlert(targetId);
+      if (String(selectedAlertIdRef.current) === String(targetId)) {
+        fetchTimelineForAlert(targetId);
+      }
     } catch (err: any) {
       showFeedback(
         'error',
@@ -385,7 +470,9 @@ export const SosAlertsPage: React.FC = () => {
       await sosService.addSosNote(targetId, dispatchNote);
       setDispatchNote('');
       showFeedback('success', `Dispatch note logged on Alert #${targetId}.`);
-      fetchTimelineForAlert(targetId);
+      if (String(selectedAlertIdRef.current) === String(targetId)) {
+        fetchTimelineForAlert(targetId);
+      }
     } catch (err: any) {
       showFeedback(
         'error',
@@ -405,7 +492,9 @@ export const SosAlertsPage: React.FC = () => {
       await sosService.logSosCallback(targetId, callbackOutcome, callbackNote);
       setCallbackNote('');
       showFeedback('success', `Callback outcome (${callbackOutcome}) logged.`);
-      fetchTimelineForAlert(targetId);
+      if (String(selectedAlertIdRef.current) === String(targetId)) {
+        fetchTimelineForAlert(targetId);
+      }
     } catch (err: any) {
       showFeedback(
         'error',
@@ -443,7 +532,9 @@ export const SosAlertsPage: React.FC = () => {
           : prev,
       );
       showFeedback('warning', `Alert #${targetId} marked as FALSE ALARM.`);
-      fetchTimelineForAlert(targetId);
+      if (String(selectedAlertIdRef.current) === String(targetId)) {
+        fetchTimelineForAlert(targetId);
+      }
     } catch (err: any) {
       showFeedback(
         'error',
@@ -484,6 +575,9 @@ export const SosAlertsPage: React.FC = () => {
     setUpdatingStatusId(id);
     try {
       await sosService.updateAlertStatus(id, status);
+      if (status === 'resolved' && statusParamRef.current === 'active') {
+        pinnedResolvedIdRef.current = String(id);
+      }
       setAlerts((prev) =>
         prev.map((a) => (String(a.id) === String(id) ? { ...a, status } : a)),
       );
@@ -529,6 +623,13 @@ export const SosAlertsPage: React.FC = () => {
       });
 
       if (succeededIds.size > 0) {
+        if (
+          selectedAlertIdRef.current != null &&
+          succeededIds.has(String(selectedAlertIdRef.current)) &&
+          statusParamRef.current === 'active'
+        ) {
+          pinnedResolvedIdRef.current = String(selectedAlertIdRef.current);
+        }
         setAlerts((prev) =>
           prev.map((a) => (succeededIds.has(String(a.id)) ? { ...a, status: 'resolved' } : a)),
         );
@@ -554,17 +655,26 @@ export const SosAlertsPage: React.FC = () => {
 
   const displayedAlerts = filterAlertsByStatus(alerts, statusParam);
 
+  // Clear pinned resolved alert when operator switches status filter
+  useEffect(() => {
+    pinnedResolvedIdRef.current = null;
+  }, [statusParam]);
+
   // Sync selectedAlert when status filter changes so details view stays aligned with visible queue
   useEffect(() => {
-    if (displayedAlerts.length === 0) {
-      setSelectedAlert(null);
-      return;
-    }
     setSelectedAlert((prev) => {
       if (prev && displayedAlerts.some((a) => String(a.id) === String(prev.id))) {
         return prev;
       }
-      return displayedAlerts[0];
+      if (
+        prev &&
+        pinnedResolvedIdRef.current &&
+        String(prev.id) === pinnedResolvedIdRef.current &&
+        alerts.some((a) => String(a.id) === String(prev.id))
+      ) {
+        return alerts.find((a) => String(a.id) === String(prev.id)) || prev;
+      }
+      return displayedAlerts.length > 0 ? displayedAlerts[0] : null;
     });
   }, [statusParam, alerts]);
 
@@ -616,7 +726,7 @@ export const SosAlertsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {statusParam !== 'all' && (
             <button
               onClick={() => setSearchParams({})}
@@ -625,6 +735,15 @@ export const SosAlertsPage: React.FC = () => {
               Filter: {statusParam.toUpperCase()} &times;
             </button>
           )}
+          <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-obsidian-800 border border-white/10 text-xs font-mono text-gray-300 cursor-pointer select-none hover:border-white/20 transition-colors">
+            <input
+              type="checkbox"
+              checked={includeTests}
+              onChange={(e) => setIncludeTests(e.target.checked)}
+              className="rounded border-white/20 bg-obsidian-900 text-indigo-500 focus:ring-indigo-500"
+            />
+            <span>Include Tests</span>
+          </label>
           <button
             onClick={handleResolveAll}
             disabled={unresolvedCount === 0 || isResolvingAll}
@@ -717,6 +836,7 @@ export const SosAlertsPage: React.FC = () => {
                 <div
                   key={`alert-item-${alert.id}`}
                   onClick={() => {
+                    pinnedResolvedIdRef.current = null;
                     unlockAudio();
                     stopLiveAudioPlayback();
                     stopSliceAudio();
@@ -793,7 +913,7 @@ export const SosAlertsPage: React.FC = () => {
                     <span className="flex items-center gap-1">
                       <Clock className="w-3 h-3 text-gray-500" />
                       {alert.createdAt
-                        ? new Date(alert.createdAt).toLocaleTimeString([], {
+                        ? formatSafeDate(alert.createdAt, {
                             hour: '2-digit',
                             minute: '2-digit',
                           })
@@ -1470,50 +1590,6 @@ export const SosAlertsPage: React.FC = () => {
                         ? Math.min(100, Math.round((bufferedSec / expectedDurationSec) * 100))
                         : 0;
 
-                    const playChunk = (
-                      chunk: LiveAudioChunk,
-                      autoNext = false,
-                      originAlertId: string | number = selectedAlert.id
-                    ) => {
-                      unlockAudio();
-                      stopLiveAudioPlayback();
-                      stopSliceAudio();
-
-                      if (playingChunkSeq === chunk.seq && !autoNext) {
-                        return;
-                      }
-
-                      const audio = new Audio(`data:${chunk.mimeType || 'audio/wav'};base64,${chunk.data}`);
-                      activeChunkAudioRef.current = audio;
-                      setPlayingChunkSeq(chunk.seq);
-                      audio.onended = () => {
-                        if (activeChunkAudioRef.current !== audio) return;
-                        activeChunkAudioRef.current = null;
-                        setPlayingChunkSeq(null);
-                        if (
-                          autoNext &&
-                          String(selectedAlertIdRef.current) === String(originAlertId)
-                        ) {
-                          const latestChunks = latestAlertChunksRef.current;
-                          const nextIdx = latestChunks.findIndex((c) => c.seq === chunk.seq) + 1;
-                          if (nextIdx > 0 && nextIdx < latestChunks.length) {
-                            playChunk(latestChunks[nextIdx], true, originAlertId);
-                          }
-                        }
-                      };
-                      audio.onerror = () => {
-                        if (activeChunkAudioRef.current !== audio) return;
-                        activeChunkAudioRef.current = null;
-                        setPlayingChunkSeq(null);
-                      };
-                      audio.play().catch(() => {
-                        if (activeChunkAudioRef.current === audio) {
-                          activeChunkAudioRef.current = null;
-                          setPlayingChunkSeq(null);
-                        }
-                      });
-                    };
-
                     return (
                       <div className="p-4 rounded-xl bg-red-950/30 border border-red-500/30 space-y-3 shadow-xl">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1523,7 +1599,29 @@ export const SosAlertsPage: React.FC = () => {
                               Real-Time 5s Ambient Audio Streaming
                             </span>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSliceMuted((prev) => !prev)}
+                              className="px-2 py-1 rounded-lg bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-[10px] font-mono text-gray-300"
+                              title={sliceMuted ? 'Unmute live slices' : 'Mute live slices'}
+                            >
+                              {sliceMuted ? 'Muted' : `${Math.round(sliceVolume * 100)}%`}
+                            </button>
+                            <input
+                              type="range"
+                              min="0"
+                              max="1"
+                              step="0.05"
+                              value={sliceMuted ? 0 : sliceVolume}
+                              onChange={(e) => {
+                                const v = parseFloat(e.target.value);
+                                setSliceVolume(v);
+                                setSliceMuted(v === 0);
+                              }}
+                              aria-label="Live audio slice volume"
+                              className="w-16 accent-red-500"
+                            />
                             <button
                               onClick={() => {
                                 unlockAudio();

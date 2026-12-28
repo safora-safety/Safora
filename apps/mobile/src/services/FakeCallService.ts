@@ -64,4 +64,18 @@ export class FakeCallService {
       return false;
     }
   }
+
+  /**
+   * Check whether fake call audio is currently playing
+   */
+  static async isFakeCallPlaying(): Promise<boolean> {
+    try {
+      if (Platform.OS === 'android' && SafeWalkService?.isFakeCallPlaying) {
+        return Boolean(await SafeWalkService.isFakeCallPlaying());
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
 }

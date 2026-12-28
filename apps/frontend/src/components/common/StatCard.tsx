@@ -62,15 +62,14 @@ export const StatCard: React.FC<StatCardProps> = ({
     return null;
   };
 
-  return (
-    <div
-      onClick={onClick}
-      className={`relative p-5 rounded-2xl bg-obsidian-800/80 backdrop-blur-md border transition-all duration-300 shadow-lg ${
-        borderVariants[resolvedVariant]
-      } ${pulse ? 'ring-2 ring-red-500/40 animate-pulse-slow' : ''} ${
-        onClick ? 'cursor-pointer hover:scale-[1.02] active:scale-[0.98]' : ''
-      }`}
-    >
+  const cardClasses = `relative w-full text-left p-5 rounded-2xl bg-obsidian-800/80 backdrop-blur-md border transition-all duration-300 shadow-lg ${
+    borderVariants[resolvedVariant]
+  } ${pulse ? 'ring-2 ring-red-500/40 animate-pulse-slow' : ''} ${
+    onClick ? 'cursor-pointer hover:scale-[1.02] active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-indigo-500/50' : ''
+  }`;
+
+  const content = (
+    <>
       <div className="flex items-center justify-between">
         <span className="text-xs uppercase tracking-wider font-semibold text-gray-400">
           {title}
@@ -89,6 +88,16 @@ export const StatCard: React.FC<StatCardProps> = ({
           </span>
         )}
       </div>
-    </div>
+    </>
   );
+
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} className={cardClasses}>
+        {content}
+      </button>
+    );
+  }
+
+  return <div className={cardClasses}>{content}</div>;
 };

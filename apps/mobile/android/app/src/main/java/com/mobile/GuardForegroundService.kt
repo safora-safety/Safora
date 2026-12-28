@@ -40,11 +40,11 @@ class GuardForegroundService : Service(), SensorEventListener {
         const val ACTION_SET_SHAKE = "com.mobile.action.GUARD_SET_SHAKE"
         const val EXTRA_SHAKE_ENABLED = "shake_enabled"
 
-        // High-pass filtered raw hardware accelerometer (dt-normalized, reliable across OEM ROMs)
-        private const val GRAVITY_FILTER_TAU_SEC = 0.10f
-        private const val SHAKE_THRESHOLD_G = 1.65f
-        private const val SHAKE_WINDOW_MS = 1800L
-        private const val SHAKE_MIN_PEAK_GAP_MS = 120L
+        // dt-normalized low-pass gravity filter (~0.32Hz cutoff preserves brisk 1.5–6Hz wrist shakes)
+        private const val GRAVITY_FILTER_TAU_SEC = 0.50f
+        private const val SHAKE_THRESHOLD_G = 1.15f
+        private const val SHAKE_WINDOW_MS = 2000L
+        private const val SHAKE_MIN_PEAK_GAP_MS = 150L
         private const val SHAKE_COOLDOWN_MS = 4000L
         private const val SHAKE_COUNT_REQUIRED = 3
 
@@ -81,7 +81,11 @@ class GuardForegroundService : Service(), SensorEventListener {
         if (intent == null) {
             val enabled = SecureTokenStore.isGuardEnabled(applicationContext)
             val hasToken = SecureTokenStore.getToken(applicationContext).isNotBlank()
-            if (!enabled || !hasToken) {
+            val hasRefresh = SecureTokenStore.getRefreshToken(applicationContext).isNotBlank()
+            if (!enabled || (!hasToken && !hasRefresh)) {
+                if (!hasToken && !hasRefresh && enabled) {
+                    SecureTokenStore.setGuardEnabled(applicationContext, false)
+                }
                 isRunning = false
                 stopSelf()
                 return START_NOT_STICKY
@@ -171,9 +175,9 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep Guard Mode alive if user enabled it explicitly and remains signed in
-        if (!SecureTokenStore.isGuardEnabled(applicationContext) ||
-            SecureTokenStore.getToken(applicationContext).isBlank()
-        ) {
+        val hasToken = SecureTokenStore.getToken(applicationContext).isNotBlank()
+        val hasRefresh = SecureTokenStore.getRefreshToken(applicationContext).isNotBlank()
+        if (!SecureTokenStore.isGuardEnabled(applicationContext) || (!hasToken && !hasRefresh)) {
             stopShakeListener()
             isRunning = false
             stopSelf()
@@ -189,10 +193,15 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     private fun startShakeListener() {
         val sm = sensorManager ?: return
-        val sensor = shakeSensor ?: return
+        val sensor = shakeSensor
+        if (sensor == null) {
+            Log.w(TAG, "No TYPE_ACCELEROMETER sensor available on this device; shake trigger inactive")
+            return
+        }
         sm.unregisterListener(this)
         // SENSOR_DELAY_GAME (~50Hz) reliably captures rapid panic shakes without missing peaks
         sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+        Log.i(TAG, "Shake listener armed (threshold=${SHAKE_THRESHOLD_G}g, tau=${GRAVITY_FILTER_TAU_SEC}s)")
     }
 
     private fun stopShakeListener() {
@@ -262,12 +271,13 @@ class GuardForegroundService : Service(), SensorEventListener {
             Log.d(TAG, "Shake spike #${shakeTimestamps.size} (netG=${"%.2f".format(netG)})")
             if (shakeTimestamps.size == SHAKE_COUNT_REQUIRED - 1) {
                 // Subtle confirmation tick so user feels the shake pattern registering
-                tickHaptic(20L)
+                tickHaptic(25L)
             }
         }
         if (shakeTimestamps.size >= SHAKE_COUNT_REQUIRED) {
             shakeTimestamps.clear()
             lastShakeTriggerMs = now
+            tickHaptic(80L)
             Log.i(TAG, "Shake panic detected — dispatching NativeSosSender")
             NativeSosSender.triggerFromBackground(applicationContext, "shake")
         }

@@ -4,7 +4,6 @@ dotenv.config();
 import dns from "dns";
 try {
   dns.setDefaultResultOrder("ipv4first");
-  dns.setServers(["8.8.8.8", "1.1.1.1", "8.8.4.4"]);
 } catch {
   // Ignore if not supported
 }
@@ -13,7 +12,6 @@ import https from "https";
 import { v2 as cloudinary } from "cloudinary";
 import { initializeApp, getApps, getApp, cert } from "firebase-admin/app";
 
-import { execFileSync } from "child_process";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Pool } = require("pg");
 import { MailService } from "../mail/mailService";
@@ -90,35 +88,35 @@ function parseConnStr(connStr: string) {
   }
 }
 
-function resolveHostForDiag(host: string): string {
+async function resolveHostForDiag(host: string): Promise<string> {
   if (
+    process.env.USE_PUBLIC_DNS_FALLBACK !== "true" ||
     !host ||
     host === "localhost" ||
     host === "127.0.0.1" ||
-    /^\d+\.\d+\.\d+\.\d+$/.test(host)
+    /^\d+\.\d+\.\d+\.\d+$/.test(host) ||
+    !/^[a-zA-Z0-9.-]+$/.test(host)
   ) {
     return host;
   }
 
-  if (!/^[a-zA-Z0-9.-]+$/.test(host)) {
-    return host;
-  }
-
+  let timeoutId: NodeJS.Timeout | undefined;
   try {
-    const output = execFileSync("nslookup", [host, "8.8.8.8"], {
-      timeout: 3000,
-      encoding: "utf8",
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    const matches = output.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g);
-    if (matches && matches.length > 0) {
-      const resolved = matches.filter((ip) => ip !== "8.8.8.8");
-      if (resolved.length > 0) {
-        return resolved[0];
-      }
+    const resolver = new dns.promises.Resolver();
+    resolver.setServers(["8.8.8.8", "1.1.1.1", "8.8.4.4"]);
+    const addresses = await Promise.race([
+      resolver.resolve4(host),
+      new Promise<string[]>((_resolve, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("DNS timeout")), 3000);
+      }),
+    ]);
+    if (addresses.length > 0) {
+      return addresses[0];
     }
   } catch {
-    // Ignore lookup error
+    // Ignore lookup error and fall back to system DNS
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 
   return host;
@@ -130,7 +128,7 @@ async function testDbConnection(
 ): Promise<DbTestResult> {
   const parsed = parseConnStr(connectionString);
   const originalHost = parsed?.host || "database";
-  const targetHost = resolveHostForDiag(originalHost);
+  const targetHost = await resolveHostForDiag(originalHost);
 
   const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED !== "false";
 

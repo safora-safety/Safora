@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
-import { isValidCoord } from '../../utils/coord';
+import { isValidCoord, formatSafeDate } from '../../utils/coord';
 
 interface SosBeaconProps {
   id: string | number;
@@ -84,7 +84,11 @@ export const SosBeacon: React.FC<SosBeaconProps> = ({
             )}
             {createdAt && (
               <div className="text-[11px] text-gray-400">
-                Dispatched: {new Date(createdAt).toLocaleTimeString()}
+                Dispatched: {formatSafeDate(createdAt, {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
               </div>
             )}
           </div>
