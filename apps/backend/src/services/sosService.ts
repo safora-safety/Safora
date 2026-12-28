@@ -467,6 +467,12 @@ export class SosService {
     if (!existing) {
       throw new AppError("SOS alert not found", 404);
     }
+    if (existing.status === "resolved" && status !== "resolved") {
+      throw new AppError(
+        "Cannot revert a resolved SOS alert back to an active state",
+        409,
+      );
+    }
     if (
       existing.is_test === true &&
       actorUserId != null &&
@@ -490,6 +496,7 @@ export class SosService {
     });
 
     if (status === "acknowledged") {
+      EscalationService.clearActiveLadder(Number(alert.id));
       // Staff ack MUST stop the escalation ladder too
       await db
         .query(
@@ -514,6 +521,7 @@ export class SosService {
     }
 
     if (status === "resolved") {
+      EscalationService.clearActiveLadder(Number(alert.id));
       await db
         .query(
           `UPDATE sos_alerts SET resolved_at = COALESCE(resolved_at, NOW()) WHERE id = $1;`,

@@ -180,11 +180,34 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const isSeekingRef = useRef(false);
   const seekTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cleanupDragListenersRef = useRef<(() => void) | null>(null);
+  const safeAudioUrl = React.useMemo(() => {
+    if (!audioUrl) return undefined;
+    try {
+      const parsed = new URL(audioUrl, window.location.origin);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString();
+      }
+    } catch {
+      // Invalid URL
+    }
+    return undefined;
+  }, [audioUrl]);
+
   const playbackSpeedRef = useRef(playbackSpeed);
+  const volumeRef = useRef(volume);
+  const isMutedRef = useRef(isMuted);
 
   useEffect(() => {
     playbackSpeedRef.current = playbackSpeed;
   }, [playbackSpeed]);
+
+  useEffect(() => {
+    volumeRef.current = volume;
+  }, [volume]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
 
   // Clean up AudioContext, active drag listeners, and pending timers on unmount
   useEffect(() => {
@@ -252,9 +275,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         audioRef.current.currentTime = 0;
       }
       audioRef.current.playbackRate = playbackSpeedRef.current;
+      audioRef.current.volume = volumeRef.current;
+      audioRef.current.muted = isMutedRef.current;
       audioRef.current.load();
     }
-  }, [audioUrl]);
+  }, [safeAudioUrl]);
 
   // Audio lifecycle event listeners
   useEffect(() => {
@@ -417,7 +442,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   };
 
   const handleTrackTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 0) return;
+    if (e.touches.length === 0 || getAudioDuration() <= 0) return;
     if (cleanupDragListenersRef.current) {
       cleanupDragListenersRef.current();
       cleanupDragListenersRef.current = null;
@@ -558,32 +583,22 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           >
             {playbackSpeed}x
           </button>
-          {(() => {
-            try {
-              const parsed = new URL(audioUrl, window.location.origin);
-              if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-                return (
-                  <a
-                    href={parsed.toString()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium transition-colors"
-                  >
-                    Direct Link <ExternalLink className="w-3 h-3" />
-                  </a>
-                );
-              }
-            } catch {
-              // Invalid URL protocol
-            }
-            return null;
-          })()}
+          {safeAudioUrl && (
+            <a
+              href={safeAudioUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium transition-colors"
+            >
+              Direct Link <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
         </div>
       </div>
 
       <audio
         ref={audioRef}
-        src={audioUrl}
+        src={safeAudioUrl}
         preload="metadata"
         crossOrigin="anonymous"
         onError={() => {

@@ -144,6 +144,16 @@ app.use((req: Request, res: Response, next) => {
 app.get("/", renderLandingPage);
 app.get("/api", renderLandingPage);
 
+// Lightweight DB-free keep-alive endpoint for external uptime pingers (e.g., cron-job.org).
+// Lets Render stay warm without waking Neon serverless Postgres.
+app.get("/api/ping", (_req: Request, res: Response) => {
+  res.status(200).json({
+    status: "ok",
+    uptime: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
+
 // Health Check Endpoint (verifies DB reachability with 3s timeout)
 app.get("/api/health", async (_req: Request, res: Response) => {
   let dbReachable = false;

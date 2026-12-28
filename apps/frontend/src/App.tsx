@@ -216,10 +216,12 @@ const AppRoutes: React.FC = () => {
         element={
           !isAuthenticated ? (
             <Navigate to="/login" replace />
-          ) : isLoading && !user ? (
+          ) : !user ? (
             <div className="min-h-screen bg-obsidian-950 flex items-center justify-center text-indigo-400 font-mono text-xs">
-              Verifying Operator Clearance...
+              {isLoading ? 'Verifying Operator Clearance...' : 'Unable to verify session. Please refresh or sign in again.'}
             </div>
+          ) : user.role !== 'admin' && user.role !== 'moderator' ? (
+            <Navigate to="/login" replace />
           ) : (
             <SocketProvider>
               <AdminLayout />

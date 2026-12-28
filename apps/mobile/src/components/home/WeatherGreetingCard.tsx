@@ -10,7 +10,14 @@ import {
 import { WeatherConditions } from '@safora/shared-types';
 import { Feather } from '../common/Icon';
 
-type WeatherThemeKey = 'rain' | 'storm' | 'snow' | 'night' | 'sunny' | 'cloudy';
+type WeatherThemeKey =
+  | 'rain'
+  | 'storm'
+  | 'snow'
+  | 'night'
+  | 'sunny'
+  | 'fog'
+  | 'cloudy';
 
 interface WeatherTheme {
   key: WeatherThemeKey;
@@ -45,11 +52,11 @@ function resolveWeatherTheme(
   if (label.includes('thunder') || label.includes('storm')) {
     return {
       key: 'storm',
-      bg: '#0C172B',
-      border: 'rgba(96, 165, 250, 0.4)',
+      bg: '#091326',
+      border: 'rgba(96, 165, 250, 0.44)',
       accent: '#60A5FA',
       badgeBg: 'rgba(59, 130, 246, 0.22)',
-      orbColor: 'rgba(59, 130, 246, 0.18)',
+      orbColor: 'rgba(59, 130, 246, 0.2)',
       icon: 'zap',
       greetingSub: 'Stormy conditions nearby — travel safely',
     };
@@ -62,8 +69,8 @@ function resolveWeatherTheme(
   ) {
     return {
       key: 'rain',
-      bg: '#0D2036',
-      border: 'rgba(56, 189, 248, 0.36)',
+      bg: '#0C1E35',
+      border: 'rgba(56, 189, 248, 0.38)',
       accent: '#38BDF8',
       badgeBg: 'rgba(56, 189, 248, 0.2)',
       orbColor: 'rgba(56, 189, 248, 0.16)',
@@ -79,24 +86,41 @@ function resolveWeatherTheme(
   ) {
     return {
       key: 'snow',
-      bg: '#0F2440',
-      border: 'rgba(186, 230, 253, 0.38)',
+      bg: '#0F2542',
+      border: 'rgba(186, 230, 253, 0.42)',
       accent: '#BAE6FD',
       badgeBg: 'rgba(186, 230, 253, 0.2)',
-      orbColor: 'rgba(186, 230, 253, 0.16)',
+      orbColor: 'rgba(186, 230, 253, 0.18)',
       icon: 'cloud-snow',
       greetingSub: 'Cold winter air — stay warm & visible',
+    };
+  }
+
+  if (
+    label.includes('fog') ||
+    label.includes('mist') ||
+    label.includes('haze')
+  ) {
+    return {
+      key: 'fog',
+      bg: '#16202E',
+      border: 'rgba(148, 163, 184, 0.38)',
+      accent: '#CBD5E1',
+      badgeBg: 'rgba(148, 163, 184, 0.2)',
+      orbColor: 'rgba(203, 213, 225, 0.12)',
+      icon: 'cloud',
+      greetingSub: 'Low visibility nearby — take care on roads',
     };
   }
 
   if (isNight) {
     return {
       key: 'night',
-      bg: '#0A1226',
-      border: 'rgba(129, 140, 248, 0.34)',
+      bg: '#091124',
+      border: 'rgba(129, 140, 248, 0.36)',
       accent: '#A5B4FC',
       badgeBg: 'rgba(99, 102, 241, 0.22)',
-      orbColor: 'rgba(129, 140, 248, 0.16)',
+      orbColor: 'rgba(129, 140, 248, 0.18)',
       icon: 'moon',
       greetingSub: 'Night hours — prefer well-lit routes',
     };
@@ -106,10 +130,10 @@ function resolveWeatherTheme(
     return {
       key: 'sunny',
       bg: '#1D2033',
-      border: 'rgba(251, 191, 36, 0.36)',
+      border: 'rgba(251, 191, 36, 0.4)',
       accent: '#FBBF24',
       badgeBg: 'rgba(245, 158, 11, 0.2)',
-      orbColor: 'rgba(251, 191, 36, 0.18)',
+      orbColor: 'rgba(251, 191, 36, 0.2)',
       icon: 'sun',
       greetingSub: 'Clear skies ahead — have a safe trip',
     };
@@ -118,10 +142,10 @@ function resolveWeatherTheme(
   return {
     key: 'cloudy',
     bg: '#101E30',
-    border: 'rgba(125, 211, 252, 0.3)',
+    border: 'rgba(125, 211, 252, 0.32)',
     accent: '#7DD3FC',
     badgeBg: 'rgba(56, 189, 248, 0.16)',
-    orbColor: 'rgba(125, 211, 252, 0.13)',
+    orbColor: 'rgba(125, 211, 252, 0.14)',
     icon: 'cloud',
     greetingSub: 'Live safety radar active around you',
   };
@@ -133,43 +157,67 @@ interface WeatherGreetingCardProps {
   isLoading?: boolean;
 }
 
+// Two-depth raindrop layers (foreground bright + background soft)
 const RAIN_DROPS = [
-  { left: '8%', height: 18, duration: 950, delay: 0 },
-  { left: '19%', height: 14, duration: 1150, delay: 320 },
-  { left: '31%', height: 20, duration: 880, delay: 180 },
-  { left: '43%', height: 15, duration: 1100, delay: 540 },
-  { left: '55%', height: 19, duration: 920, delay: 120 },
-  { left: '66%', height: 14, duration: 1200, delay: 420 },
-  { left: '77%', height: 18, duration: 960, delay: 240 },
-  { left: '88%', height: 16, duration: 1050, delay: 620 },
-  { left: '94%', height: 14, duration: 900, delay: 380 },
+  { left: '5%', height: 22, width: 2.2, duration: 760, delay: 0, alpha: 0.55 },
+  { left: '13%', height: 15, width: 1.5, duration: 1050, delay: 210, alpha: 0.28 },
+  { left: '22%', height: 24, width: 2, duration: 720, delay: 420, alpha: 0.5 },
+  { left: '30%', height: 14, width: 1.5, duration: 1120, delay: 140, alpha: 0.26 },
+  { left: '38%', height: 20, width: 2.2, duration: 800, delay: 560, alpha: 0.52 },
+  { left: '47%', height: 16, width: 1.5, duration: 1020, delay: 300, alpha: 0.3 },
+  { left: '55%', height: 23, width: 2, duration: 740, delay: 80, alpha: 0.52 },
+  { left: '63%', height: 15, width: 1.5, duration: 1100, delay: 470, alpha: 0.26 },
+  { left: '71%', height: 21, width: 2.2, duration: 780, delay: 190, alpha: 0.5 },
+  { left: '79%', height: 14, width: 1.5, duration: 1060, delay: 620, alpha: 0.28 },
+  { left: '86%', height: 22, width: 2, duration: 750, delay: 350, alpha: 0.5 },
+  { left: '94%', height: 16, width: 1.5, duration: 990, delay: 510, alpha: 0.3 },
 ];
 
+const RAIN_SPLASHES = [
+  { left: '16%', delay: 200, duration: 900 },
+  { left: '42%', delay: 550, duration: 860 },
+  { left: '68%', delay: 100, duration: 940 },
+  { left: '88%', delay: 720, duration: 880 },
+];
+
+// Two-depth drifting snowflakes
 const SNOW_FLAKES = [
-  { left: '8%', size: 5, duration: 3600, delay: 0, sway: 10 },
-  { left: '20%', size: 4, duration: 4200, delay: 600, sway: -12 },
-  { left: '34%', size: 6, duration: 3900, delay: 1200, sway: 14 },
-  { left: '47%', size: 4, duration: 4500, delay: 300, sway: -10 },
-  { left: '60%', size: 5, duration: 3800, delay: 1600, sway: 11 },
-  { left: '73%', size: 4, duration: 4300, delay: 900, sway: -14 },
-  { left: '84%', size: 6, duration: 3700, delay: 2000, sway: 9 },
-  { left: '92%', size: 4, duration: 4100, delay: 450, sway: -9 },
+  { left: '6%', size: 6, duration: 3400, delay: 0, sway: 12, alpha: 0.85 },
+  { left: '15%', size: 3.5, duration: 4800, delay: 420, sway: -9, alpha: 0.48 },
+  { left: '24%', size: 5.5, duration: 3700, delay: 980, sway: 14, alpha: 0.8 },
+  { left: '33%', size: 4, duration: 4500, delay: 210, sway: -11, alpha: 0.52 },
+  { left: '42%', size: 6.5, duration: 3200, delay: 1400, sway: 10, alpha: 0.85 },
+  { left: '51%', size: 3.5, duration: 5000, delay: 680, sway: -13, alpha: 0.45 },
+  { left: '60%', size: 5, duration: 3800, delay: 1750, sway: 11, alpha: 0.78 },
+  { left: '69%', size: 4, duration: 4400, delay: 350, sway: -12, alpha: 0.5 },
+  { left: '78%', size: 6, duration: 3500, delay: 1120, sway: 13, alpha: 0.82 },
+  { left: '86%', size: 3.5, duration: 4700, delay: 800, sway: -10, alpha: 0.48 },
+  { left: '93%', size: 5, duration: 3900, delay: 1950, sway: 9, alpha: 0.72 },
 ];
 
 const NIGHT_STARS = [
-  { left: '14%', top: 14, size: 3, duration: 2200, delay: 0 },
-  { left: '30%', top: 34, size: 2.5, duration: 2800, delay: 400 },
-  { left: '48%', top: 12, size: 3, duration: 2400, delay: 800 },
-  { left: '64%', top: 26, size: 2, duration: 3000, delay: 200 },
-  { left: '78%', top: 16, size: 2.5, duration: 2600, delay: 1000 },
-  { left: '89%', top: 44, size: 2, duration: 2300, delay: 600 },
-  { left: '22%', top: 68, size: 2, duration: 2900, delay: 1200 },
+  { left: '10%', top: 14, size: 3, duration: 2100, delay: 0 },
+  { left: '24%', top: 38, size: 2.2, duration: 2900, delay: 360 },
+  { left: '38%', top: 10, size: 3.2, duration: 2300, delay: 780 },
+  { left: '52%', top: 26, size: 2, duration: 3100, delay: 180 },
+  { left: '65%', top: 12, size: 2.6, duration: 2500, delay: 940 },
+  { left: '76%', top: 30, size: 2.2, duration: 2700, delay: 480 },
+  { left: '88%', top: 18, size: 2.8, duration: 2200, delay: 1150 },
+  { left: '18%', top: 72, size: 2, duration: 2800, delay: 1320 },
+  { left: '71%', top: 68, size: 2.2, duration: 2600, delay: 620 },
+];
+
+const SUN_MOTES = [
+  { left: '18%', top: 22, size: 4, duration: 3800, delay: 0 },
+  { left: '44%', top: 58, size: 3, duration: 4200, delay: 600 },
+  { left: '68%', top: 28, size: 4.5, duration: 3600, delay: 1100 },
+  { left: '82%', top: 64, size: 3.5, duration: 4000, delay: 300 },
 ];
 
 const CLOUD_WISPS = [
-  { top: 12, width: 96, height: 22, duration: 11000, delay: 0 },
-  { top: 46, width: 120, height: 26, duration: 14000, delay: 2500 },
-  { top: 74, width: 84, height: 18, duration: 12500, delay: 1200 },
+  { top: 10, width: 130, height: 26, duration: 12000, startX: -40, endX: 340, bob: 4 },
+  { top: 44, width: 160, height: 32, duration: 16000, startX: 80, endX: -180, bob: -3 },
+  { top: 76, width: 115, height: 22, duration: 14000, startX: -100, endX: 360, bob: 3 },
 ];
 
 export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
@@ -202,17 +250,47 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
 
   // GPU-accelerated animated values per weather layer
   const rainAnims = useRef(RAIN_DROPS.map(() => new Animated.Value(0))).current;
+  const splashAnims = useRef(
+    RAIN_SPLASHES.map(() => new Animated.Value(0)),
+  ).current;
   const snowAnims = useRef(SNOW_FLAKES.map(() => new Animated.Value(0))).current;
-  const starAnims = useRef(NIGHT_STARS.map(() => new Animated.Value(0.25))).current;
+  const starAnims = useRef(
+    NIGHT_STARS.map(() => new Animated.Value(0.25)),
+  ).current;
+  const shootingStarAnim = useRef(new Animated.Value(0)).current;
   const cloudAnims = useRef(CLOUD_WISPS.map(() => new Animated.Value(0))).current;
   const sunPulseAnim = useRef(new Animated.Value(0)).current;
+  const sunRotateAnim = useRef(new Animated.Value(0)).current;
+  const moteAnims = useRef(SUN_MOTES.map(() => new Animated.Value(0))).current;
   const flashAnim = useRef(new Animated.Value(0)).current;
+  const iconBobAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (!isAppActive) {
       return;
     }
     const running: Animated.CompositeAnimation[] = [];
+
+    // Gentle living micro-bob on the weather badge icon
+    iconBobAnim.setValue(0);
+    const bobLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(iconBobAnim, {
+          toValue: 1,
+          duration: theme.key === 'storm' ? 1400 : 2400,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(iconBobAnim, {
+          toValue: 0,
+          duration: theme.key === 'storm' ? 1400 : 2400,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    bobLoop.start();
+    running.push(bobLoop);
 
     if (theme.key === 'rain' || theme.key === 'storm') {
       RAIN_DROPS.forEach((drop, i) => {
@@ -236,31 +314,54 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         loop.start();
         running.push(loop);
       });
+
+      RAIN_SPLASHES.forEach((splash, i) => {
+        splashAnims[i].setValue(0);
+        const loop = Animated.loop(
+          Animated.sequence([
+            Animated.delay(splash.delay),
+            Animated.timing(splashAnims[i], {
+              toValue: 1,
+              duration: splash.duration,
+              easing: Easing.out(Easing.quad),
+              useNativeDriver: true,
+            }),
+            Animated.delay(450),
+            Animated.timing(splashAnims[i], {
+              toValue: 0,
+              duration: 0,
+              useNativeDriver: true,
+            }),
+          ]),
+        );
+        loop.start();
+        running.push(loop);
+      });
     }
 
     if (theme.key === 'storm') {
       flashAnim.setValue(0);
       const lightning = Animated.loop(
         Animated.sequence([
-          Animated.delay(3800),
+          Animated.delay(3400),
           Animated.timing(flashAnim, {
-            toValue: 0.22,
-            duration: 90,
+            toValue: 0.28,
+            duration: 80,
             useNativeDriver: true,
           }),
           Animated.timing(flashAnim, {
             toValue: 0,
-            duration: 180,
+            duration: 140,
             useNativeDriver: true,
           }),
           Animated.timing(flashAnim, {
-            toValue: 0.14,
-            duration: 70,
+            toValue: 0.18,
+            duration: 60,
             useNativeDriver: true,
           }),
           Animated.timing(flashAnim, {
             toValue: 0,
-            duration: 280,
+            duration: 320,
             useNativeDriver: true,
           }),
         ]),
@@ -316,6 +417,26 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         loop.start();
         running.push(loop);
       });
+
+      shootingStarAnim.setValue(0);
+      const meteor = Animated.loop(
+        Animated.sequence([
+          Animated.delay(4500),
+          Animated.timing(shootingStarAnim, {
+            toValue: 1,
+            duration: 900,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(shootingStarAnim, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+      meteor.start();
+      running.push(meteor);
     }
 
     if (theme.key === 'sunny') {
@@ -324,13 +445,13 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         Animated.sequence([
           Animated.timing(sunPulseAnim, {
             toValue: 1,
-            duration: 2800,
+            duration: 2600,
             easing: Easing.inOut(Easing.ease),
             useNativeDriver: true,
           }),
           Animated.timing(sunPulseAnim, {
             toValue: 0,
-            duration: 2800,
+            duration: 2600,
             easing: Easing.inOut(Easing.ease),
             useNativeDriver: true,
           }),
@@ -338,14 +459,48 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
       );
       pulse.start();
       running.push(pulse);
+
+      sunRotateAnim.setValue(0);
+      const spin = Animated.loop(
+        Animated.timing(sunRotateAnim, {
+          toValue: 1,
+          duration: 18000,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }),
+      );
+      spin.start();
+      running.push(spin);
+
+      SUN_MOTES.forEach((mote, i) => {
+        moteAnims[i].setValue(0);
+        const loop = Animated.loop(
+          Animated.sequence([
+            Animated.delay(mote.delay),
+            Animated.timing(moteAnims[i], {
+              toValue: 1,
+              duration: mote.duration,
+              easing: Easing.inOut(Easing.ease),
+              useNativeDriver: true,
+            }),
+            Animated.timing(moteAnims[i], {
+              toValue: 0,
+              duration: mote.duration,
+              easing: Easing.inOut(Easing.ease),
+              useNativeDriver: true,
+            }),
+          ]),
+        );
+        loop.start();
+        running.push(loop);
+      });
     }
 
-    if (theme.key === 'cloudy') {
+    if (theme.key === 'cloudy' || theme.key === 'fog' || theme.key === 'storm') {
       CLOUD_WISPS.forEach((cloud, i) => {
         cloudAnims[i].setValue(0);
         const loop = Animated.loop(
           Animated.sequence([
-            Animated.delay(cloud.delay),
             Animated.timing(cloudAnims[i], {
               toValue: 1,
               duration: cloud.duration,
@@ -367,7 +522,30 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
     return () => {
       running.forEach(anim => anim.stop());
     };
-  }, [isAppActive, theme.key, rainAnims, snowAnims, starAnims, cloudAnims, sunPulseAnim, flashAnim]);
+  }, [
+    isAppActive,
+    theme.key,
+    rainAnims,
+    splashAnims,
+    snowAnims,
+    starAnims,
+    shootingStarAnim,
+    cloudAnims,
+    sunPulseAnim,
+    sunRotateAnim,
+    moteAnims,
+    flashAnim,
+    iconBobAnim,
+  ]);
+
+  const iconTranslateY = iconBobAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -2.5],
+  });
+  const sunRotation = sunRotateAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
 
   return (
     <View
@@ -382,13 +560,62 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
       ]}
     >
       {/* Decorative Ambient Glow Orb */}
-      <View
+      <Animated.View
         pointerEvents="none"
         style={[
           styles.glowOrb,
-          { backgroundColor: theme.orbColor },
+          {
+            backgroundColor: theme.orbColor,
+            transform: [
+              {
+                scale: sunPulseAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.95, 1.08],
+                }),
+              },
+            ],
+          },
         ]}
       />
+
+      {/* Drifting Clouds / Fog Mist Banks */}
+      {(theme.key === 'cloudy' ||
+        theme.key === 'fog' ||
+        theme.key === 'storm') && (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {CLOUD_WISPS.map((cloud, i) => {
+            const translateX = cloudAnims[i].interpolate({
+              inputRange: [0, 1],
+              outputRange: [cloud.startX, cloud.endX],
+            });
+            const translateY = cloudAnims[i].interpolate({
+              inputRange: [0, 0.5, 1],
+              outputRange: [0, cloud.bob, 0],
+            });
+            return (
+              <Animated.View
+                key={`cloud-${i}`}
+                style={[
+                  styles.cloudWisp,
+                  {
+                    top: cloud.top,
+                    width: cloud.width,
+                    height: cloud.height,
+                    borderRadius: cloud.height / 2,
+                    backgroundColor:
+                      theme.key === 'fog'
+                        ? 'rgba(203, 213, 225, 0.14)'
+                        : theme.key === 'storm'
+                          ? 'rgba(59, 130, 246, 0.11)'
+                          : 'rgba(148, 163, 184, 0.12)',
+                    transform: [{ translateX }, { translateY }],
+                  },
+                ]}
+              />
+            );
+          })}
+        </View>
+      )}
 
       {/* Storm Lightning Flash Overlay */}
       {theme.key === 'storm' && (
@@ -401,21 +628,21 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         />
       )}
 
-      {/* Animated Falling Rain Drops */}
+      {/* Two-Depth Falling Rain Drops + Ground Splash Ripples */}
       {(theme.key === 'rain' || theme.key === 'storm') && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {RAIN_DROPS.map((drop, i) => {
             const translateY = rainAnims[i].interpolate({
               inputRange: [0, 1],
-              outputRange: [-24, 130],
+              outputRange: [-28, 136],
             });
             const translateX = rainAnims[i].interpolate({
               inputRange: [0, 1],
-              outputRange: [0, -18],
+              outputRange: [0, -24],
             });
             const opacity = rainAnims[i].interpolate({
-              inputRange: [0, 0.12, 0.85, 1],
-              outputRange: [0, 0.42, 0.35, 0],
+              inputRange: [0, 0.1, 0.85, 1],
+              outputRange: [0, drop.alpha, drop.alpha * 0.85, 0],
             });
             return (
               <Animated.View
@@ -424,14 +651,40 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
                   styles.rainDrop,
                   {
                     left: drop.left as any,
+                    width: drop.width,
                     height: drop.height,
                     backgroundColor: theme.accent,
                     opacity,
                     transform: [
                       { translateY },
                       { translateX },
-                      { rotate: '14deg' },
+                      { rotate: '15deg' },
                     ],
+                  },
+                ]}
+              />
+            );
+          })}
+
+          {RAIN_SPLASHES.map((splash, i) => {
+            const scaleX = splashAnims[i].interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.3, 2.2],
+            });
+            const opacity = splashAnims[i].interpolate({
+              inputRange: [0, 0.25, 1],
+              outputRange: [0, 0.5, 0],
+            });
+            return (
+              <Animated.View
+                key={`splash-${i}`}
+                style={[
+                  styles.rainSplash,
+                  {
+                    left: splash.left as any,
+                    borderColor: theme.accent,
+                    opacity,
+                    transform: [{ scaleX }],
                   },
                 ]}
               />
@@ -440,21 +693,25 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         </View>
       )}
 
-      {/* Animated Falling & Swaying Snowflakes */}
+      {/* Two-Depth Falling & Swaying Snowflakes */}
       {theme.key === 'snow' && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {SNOW_FLAKES.map((flake, i) => {
             const translateY = snowAnims[i].interpolate({
               inputRange: [0, 1],
-              outputRange: [-14, 128],
+              outputRange: [-16, 134],
             });
             const translateX = snowAnims[i].interpolate({
-              inputRange: [0, 0.35, 0.7, 1],
-              outputRange: [0, flake.sway, -flake.sway * 0.6, flake.sway * 0.5],
+              inputRange: [0, 0.3, 0.65, 1],
+              outputRange: [0, flake.sway, -flake.sway * 0.65, flake.sway * 0.5],
+            });
+            const scale = snowAnims[i].interpolate({
+              inputRange: [0, 0.5, 1],
+              outputRange: [0.85, 1.15, 0.9],
             });
             const opacity = snowAnims[i].interpolate({
-              inputRange: [0, 0.15, 0.82, 1],
-              outputRange: [0, 0.75, 0.6, 0],
+              inputRange: [0, 0.12, 0.84, 1],
+              outputRange: [0, flake.alpha, flake.alpha * 0.75, 0],
             });
             return (
               <Animated.View
@@ -467,7 +724,7 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
                     height: flake.size,
                     borderRadius: flake.size / 2,
                     opacity,
-                    transform: [{ translateY }, { translateX }],
+                    transform: [{ translateY }, { translateX }, { scale }],
                   },
                 ]}
               />
@@ -476,7 +733,7 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         </View>
       )}
 
-      {/* Twinkling Night Stars */}
+      {/* Twinkling Night Stars + Occasional Shooting Star */}
       {theme.key === 'night' && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {NIGHT_STARS.map((star, i) => (
@@ -495,57 +752,90 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
               ]}
             />
           ))}
+          <Animated.View
+            style={[
+              styles.shootingStar,
+              {
+                opacity: shootingStarAnim.interpolate({
+                  inputRange: [0, 0.15, 0.7, 1],
+                  outputRange: [0, 0.85, 0.5, 0],
+                }),
+                transform: [
+                  {
+                    translateX: shootingStarAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-30, 260],
+                    }),
+                  },
+                  {
+                    translateY: shootingStarAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0, 48],
+                    }),
+                  },
+                  { rotate: '12deg' },
+                ],
+              },
+            ]}
+          />
         </View>
       )}
 
-      {/* Gently Pulsing Sun Halo */}
+      {/* Rotating Sunbeams + Breathing Halo + Floating Warm Motes */}
       {theme.key === 'sunny' && (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.sunHalo,
-            {
-              transform: [
-                {
-                  scale: sunPulseAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0.92, 1.12],
-                  }),
-                },
-              ],
-              opacity: sunPulseAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0.55, 1],
-              }),
-            },
-          ]}
-        />
-      )}
-
-      {/* Gently Drifting Cloud Wisps */}
-      {theme.key === 'cloudy' && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {CLOUD_WISPS.map((cloud, i) => {
-            const translateX = cloudAnims[i].interpolate({
-              inputRange: [0, 1],
-              outputRange: [-130, 380],
-            });
-            return (
-              <Animated.View
-                key={`cloud-${i}`}
-                style={[
-                  styles.cloudWisp,
+          <Animated.View
+            style={[
+              styles.sunRayRing,
+              { transform: [{ rotate: sunRotation }] },
+            ]}
+          />
+          <Animated.View
+            style={[
+              styles.sunHalo,
+              {
+                transform: [
                   {
-                    top: cloud.top,
-                    width: cloud.width,
-                    height: cloud.height,
-                    borderRadius: cloud.height / 2,
-                    transform: [{ translateX }],
+                    scale: sunPulseAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.9, 1.15],
+                    }),
                   },
-                ]}
-              />
-            );
-          })}
+                ],
+                opacity: sunPulseAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.5, 1],
+                }),
+              },
+            ]}
+          />
+          {SUN_MOTES.map((mote, i) => (
+            <Animated.View
+              key={`mote-${i}`}
+              style={[
+                styles.sunMote,
+                {
+                  left: mote.left as any,
+                  top: mote.top,
+                  width: mote.size,
+                  height: mote.size,
+                  borderRadius: mote.size / 2,
+                  opacity: moteAnims[i].interpolate({
+                    inputRange: [0, 0.5, 1],
+                    outputRange: [0.15, 0.55, 0.15],
+                  }),
+                  transform: [
+                    {
+                      translateY: moteAnims[i].interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0, -10],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            />
+          ))}
         </View>
       )}
 
@@ -570,7 +860,9 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
             },
           ]}
         >
-          <Feather name={theme.icon} size={18} color={theme.accent} />
+          <Animated.View style={{ transform: [{ translateY: iconTranslateY }] }}>
+            <Feather name={theme.icon} size={18} color={theme.accent} />
+          </Animated.View>
           <Text style={[styles.tempText, { color: '#F8FAFC' }]}>
             {typeof weather?.temperatureC === 'number' &&
             Number.isFinite(weather.temperatureC)
@@ -591,7 +883,9 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
             },
           ]}
         >
-          <View style={[styles.conditionDot, { backgroundColor: theme.accent }]} />
+          <View
+            style={[styles.conditionDot, { backgroundColor: theme.accent }]}
+          />
           <Text
             style={[styles.conditionPillText, { color: theme.accent }]}
             numberOfLines={1}
@@ -604,16 +898,7 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
           </Text>
         </View>
         {weather ? (
-          <Text
-            style={{
-              fontSize: 9,
-              color: 'rgba(226, 232, 240, 0.55)',
-              fontWeight: '500',
-              marginLeft: 'auto',
-            }}
-          >
-            Open-Meteo
-          </Text>
+          <Text style={styles.attributionText}>Open-Meteo</Text>
         ) : null}
       </View>
 
@@ -643,9 +928,20 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: -28,
     top: -32,
-    width: 136,
-    height: 136,
-    borderRadius: 68,
+    width: 138,
+    height: 138,
+    borderRadius: 69,
+  },
+  sunRayRing: {
+    position: 'absolute',
+    right: -34,
+    top: -42,
+    width: 142,
+    height: 142,
+    borderRadius: 71,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(251, 191, 36, 0.24)',
   },
   sunHalo: {
     position: 'absolute',
@@ -657,11 +953,22 @@ const styles = StyleSheet.create({
     borderWidth: 14,
     borderColor: 'rgba(251, 191, 36, 0.16)',
   },
+  sunMote: {
+    position: 'absolute',
+    backgroundColor: '#FDE68A',
+  },
   rainDrop: {
     position: 'absolute',
     top: 0,
-    width: 2,
     borderRadius: 1,
+  },
+  rainSplash: {
+    position: 'absolute',
+    bottom: 6,
+    width: 10,
+    height: 4,
+    borderRadius: 999,
+    borderWidth: 1,
   },
   snowDot: {
     position: 'absolute',
@@ -672,10 +979,18 @@ const styles = StyleSheet.create({
     position: 'absolute',
     backgroundColor: '#E0E7FF',
   },
+  shootingStar: {
+    position: 'absolute',
+    top: 14,
+    left: 0,
+    width: 46,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: '#C7D2FE',
+  },
   cloudWisp: {
     position: 'absolute',
     left: 0,
-    backgroundColor: 'rgba(148, 163, 184, 0.11)',
   },
   topRow: {
     flexDirection: 'row',
@@ -735,6 +1050,12 @@ const styles = StyleSheet.create({
   conditionPillText: {
     fontSize: 11.5,
     fontWeight: '800',
+  },
+  attributionText: {
+    fontSize: 9,
+    color: 'rgba(226, 232, 240, 0.55)',
+    fontWeight: '500',
+    marginLeft: 'auto',
   },
   cautionStrip: {
     flexDirection: 'row',

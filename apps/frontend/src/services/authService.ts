@@ -30,7 +30,7 @@ export const authService = {
     return response.data.user;
   },
 
-  logout(refreshTokenOverride?: string): void {
+  logout(refreshTokenOverride?: string, clearLocal = true): void {
     const refreshToken = refreshTokenOverride || localStorage.getItem(REFRESH_TOKEN_KEY);
     if (refreshToken) {
       apiClient
@@ -39,9 +39,11 @@ export const authService = {
           // Best-effort server revocation
         });
     }
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    if (clearLocal) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(REFRESH_TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+    }
   },
 
   getStoredUser(): User | null {

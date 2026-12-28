@@ -182,6 +182,8 @@ export const SafeWalksPage: React.FC = () => {
 
       const patchJourney = (j: ActiveJourney): ActiveJourney => {
         if (String(j.id) !== String(data.journeyId)) return j;
+        // Ignore late location packets for already completed/cancelled journeys
+        if (j.status === 'completed' || j.status === 'cancelled') return j;
         return {
           ...j,
           ...(hasValidLoc

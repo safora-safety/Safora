@@ -57,9 +57,9 @@ export const FlaggedAccountsPage: React.FC = () => {
     };
   }, []);
 
-  const loadFlags = useCallback(async () => {
+  const loadFlags = useCallback(async (silent = false) => {
     const seq = ++flagsReqSeqRef.current;
-    setIsLoading(true);
+    if (!silent) setIsLoading(true);
     setLoadError(null);
     try {
       const res = await abuseFlagService.getAbuseFlags(
@@ -70,13 +70,13 @@ export const FlaggedAccountsPage: React.FC = () => {
       setCounts(res.counts);
     } catch (err: any) {
       if (seq !== flagsReqSeqRef.current) return;
-      setFlags([]);
+      if (!silent) setFlags([]);
       setLoadError(
         err?.response?.data?.message ||
           'Unable to load flagged accounts queue from the backend API.'
       );
     } finally {
-      if (seq === flagsReqSeqRef.current) {
+      if (seq === flagsReqSeqRef.current && !silent) {
         setIsLoading(false);
       }
     }
@@ -117,8 +117,8 @@ export const FlaggedAccountsPage: React.FC = () => {
             : item
         );
       });
-      // Re-sync joined metadata & exact server counts cleanly (avoids race with optimistic updates)
-      await loadFlags();
+      // Re-sync joined metadata & exact server counts cleanly without wiping rows on transient error
+      await loadFlags(true);
     } catch (err: any) {
       showToast(
         'error',
@@ -194,7 +194,7 @@ export const FlaggedAccountsPage: React.FC = () => {
           </Link>
 
           <button
-            onClick={loadFlags}
+            onClick={() => loadFlags()}
             disabled={isLoading}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-gray-300 font-semibold text-xs transition-colors disabled:opacity-50"
           >
@@ -225,7 +225,7 @@ export const FlaggedAccountsPage: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <span>{loadError}</span>
           <button
-            onClick={loadFlags}
+            onClick={() => loadFlags()}
             className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
           >
             Retry

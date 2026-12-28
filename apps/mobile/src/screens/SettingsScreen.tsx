@@ -11,6 +11,7 @@ import {
   AppState,
   Linking,
   Modal,
+  NativeModules,
   PermissionsAndroid,
   Platform,
   TextInput,
@@ -53,6 +54,7 @@ import {
   setShakeEnabled as setNativeShakeEnabled,
   startGuardMode,
   stopGuardMode,
+  syncNativeSosConfig,
 } from '../services/nativeTriggersService';
 import {
   AppLanguage,
@@ -201,6 +203,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       isGuardModeRunning().then(v => {
         if (!cancelled) setGuardModeEnabled(v);
       });
+      AudioRecorderService.isPermissionGranted()
+        .then(v => {
+          if (!cancelled) setMicGranted(v);
+        })
+        .catch(() => {});
     };
 
     refreshNativeStatuses();
@@ -428,27 +435,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const toggleSosCountdown = (val: boolean) => {
     setSosCountdown(val);
-    AsyncStorage.setItem('@safora_pref_sos_countdown', String(val));
+    AsyncStorage.setItem('@safora_pref_sos_countdown', String(val)).catch(
+      () => {},
+    );
   };
   const toggleHapticSos = (val: boolean) => {
     setHapticSos(val);
-    AsyncStorage.setItem('@safora_pref_haptic_sos', String(val));
+    AsyncStorage.setItem('@safora_pref_haptic_sos', String(val)).catch(
+      () => {},
+    );
   };
   const toggleLoudSiren = (val: boolean) => {
     setLoudSiren(val);
-    AsyncStorage.setItem('@safora_pref_loud_siren', String(val));
+    AsyncStorage.setItem('@safora_pref_loud_siren', String(val)).catch(
+      () => {},
+    );
   };
   const toggleHighAccuracyGps = (val: boolean) => {
     setHighAccuracyGps(val);
-    AsyncStorage.setItem('@safora_pref_high_accuracy_gps', String(val));
+    AsyncStorage.setItem('@safora_pref_high_accuracy_gps', String(val)).catch(
+      () => {},
+    );
   };
   const toggleHazardAlerts = (val: boolean) => {
     setHazardAlerts(val);
-    AsyncStorage.setItem('@safora_pref_hazard_alerts', String(val));
+    AsyncStorage.setItem('@safora_pref_hazard_alerts', String(val)).catch(
+      () => {},
+    );
   };
   const toggleReachedNotification = (val: boolean) => {
     setReachedNotification(val);
-    AsyncStorage.setItem('@safora_pref_reached_notification', String(val));
+    AsyncStorage.setItem('@safora_pref_reached_notification', String(val)).catch(
+      () => {},
+    );
   };
 
   const toggleGuardMode = async (val: boolean) => {
@@ -480,9 +499,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       }
       const ok = await startGuardMode(shakeTriggerEnabled);
       setGuardModeEnabled(ok);
-      AsyncStorage.setItem('@safora_pref_guard_mode', String(ok)).catch(
-        () => {},
-      );
       if (!ok) {
         Alert.alert(
           'Could Not Start Guard Mode',
@@ -490,9 +506,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         );
       }
     } else {
-      await stopGuardMode();
-      setGuardModeEnabled(false);
-      AsyncStorage.setItem('@safora_pref_guard_mode', 'false').catch(() => {});
+      const stopped = await stopGuardMode();
+      if (stopped) {
+        setGuardModeEnabled(false);
+      } else {
+        Alert.alert(
+          'Could Not Stop Guard Mode',
+          'Please try again to stop the lock-screen Guard Mode service.',
+        );
+      }
     }
   };
 
@@ -512,7 +534,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     if (val && !guardModeEnabled) {
       Alert.alert(
         'Enable Guard Mode',
-        'Shake-to-SOS runs while Guard Mode is active (and the screen is on). Turn on Guard Mode above to arm it.',
+        'Shake-to-SOS runs while Guard Mode is active (and the screen is on). Turn on Guard Mode to arm it now?',
+        [
+          { text: 'Not Now', style: 'cancel' },
+          {
+            text: 'Turn On Guard Mode',
+            onPress: () => {
+              toggleGuardMode(true);
+            },
+          },
+        ],
       );
     }
   };
@@ -589,6 +620,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             try {
               const res = await AuthService.triggerSafeExit();
               useJourneyStore.getState().stopSession();
+              await AsyncStorage.removeItem(
+                '@safora_custom_emergency_contacts',
+              ).catch(() => {});
+              const activeToken = useAuthStore.getState().token;
+              if (activeToken) {
+                syncNativeSosConfig({
+                  token: activeToken,
+                  userName: user?.name ?? null,
+                  contacts: [],
+                }).catch(() => {});
+              }
+              if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
+                NativeModules.SafeWalkService.stop?.().catch?.(() => {});
+              }
               Alert.alert(
                 'Safe Exit Complete',
                 res?.message ||
@@ -612,11 +657,68 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleClearCache = async () => {
     try {
-      await AsyncStorage.removeItem('@safora_cached_nearby_hazards');
-      Alert.alert('Cache Cleared', 'Cached nearby hazards cleared.');
+      await Promise.all([
+        AsyncStorage.removeItem('@safora_cached_nearby_hazards'),
+        AsyncStorage.removeItem('@safora_recent_places'),
+        AsyncStorage.removeItem('@safora_last_known_location'),
+      ]);
+      Alert.alert(
+        'Cache Cleared',
+        'Cached nearby hazards, recent searches, and saved fallback location were cleared.',
+      );
     } catch {
       Alert.alert('Notice', 'Cache reset completed.');
     }
+  };
+
+  const handleLogoutAllDevices = () => {
+    if (isGuest) return;
+    Alert.alert(
+      'Sign Out From All Devices?',
+      'This will immediately revoke your session on every phone and device logged into your account, including this one.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out Everywhere',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await AuthService.logoutAll();
+            } catch (err: any) {
+              Alert.alert(
+                'Notice',
+                err?.response?.data?.message ||
+                  'Could not confirm remote sign-out. Signing out on this device now.',
+              );
+            } finally {
+              logout();
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleConfirmLogout = () => {
+    if (isGuest) {
+      logout();
+      return;
+    }
+    const isEscortActive = useJourneyStore.getState().isActive;
+    Alert.alert(
+      'Sign Out of SAFORA?',
+      isEscortActive
+        ? 'A Safe Walk / Ride session is currently active. Signing out will stop tracking, Guard Mode, and clear local offline data.'
+        : 'Signing out will stop Guard Mode and clear local offline contacts and cached codes on this device.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: () => logout(),
+        },
+      ],
+    );
   };
 
   const isGoogleOnlyUser =
@@ -691,21 +793,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             Date.now() + 7 * 24 * 60 * 60 * 1000,
           ).toISOString();
           const scheduledFor = res.scheduledFor || fallbackIso;
-          if (user) {
-            await setUser({
-              ...user,
-              deletionStatus: 'pending_review',
-              deletion_status: 'pending_review',
-              deletionScheduledFor: scheduledFor,
-              deletion_scheduled_for: scheduledFor,
-              deletionRequestedAt: new Date().toISOString(),
-              deletion_requested_at: new Date().toISOString(),
-            });
-          }
+          // Server already revoked all refresh tokens + bumped token_version + dropped sockets
+          await logout({ removeCurrentProfile: true });
           Alert.alert(
             'Deletion Request Submitted',
             res.message ||
-              `Your account is scheduled for deletion on ${formatDeletionDate(scheduledFor)} (7-day grace period). An email has been sent, and an admin will review the request before permanent removal. You can cancel anytime during this window.`,
+              `You have been signed out from all devices. Your account is scheduled for deletion on ${formatDeletionDate(scheduledFor)} (7-day grace period). You can sign back in anytime during this window to cancel.`,
             [{ text: 'OK' }],
           );
         } else {
@@ -1059,14 +1152,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <Text
                     style={[styles.settingLabel, { color: colors.textMuted }]}
                   >
-                    Volume Pattern &amp; Direct SMS
+                    Volume Pattern Trigger
                   </Text>
                   <Text
                     style={[styles.settingSub, { color: colors.textMuted }]}
                   >
                     Not included in Play Safe build. Use Guard Mode, the
                     &ldquo;Safora SOS&rdquo; Quick Settings tile, or the Home
-                    Screen widget.
+                    Screen widget. (SMS alerts open your phone&apos;s SMS app.)
                   </Text>
                 </View>
               )}
@@ -1088,7 +1181,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </>
         )}
 
-        {/* Section 2: OEM Battery & Lock-Screen Protection */}
+        {/* Section 2: OEM Battery & Lock-Screen Protection (Android only) */}
+        {Platform.OS === 'android' && (
+          <>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
           {t('settings_section_battery', appLanguage)}
         </Text>
@@ -1237,6 +1332,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </View>
           </View>
         </View>
+          </>
+        )}
 
         {/* Section 3: Location & Radar */}
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
@@ -1890,11 +1987,34 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </View>
 
         {/* Sign Out Button */}
-        <TouchableOpacity style={styles.signOutBtn} onPress={() => logout()}>
+        <TouchableOpacity
+          style={styles.signOutBtn}
+          onPress={handleConfirmLogout}
+        >
           <Text style={styles.signOutText}>
             {isGuest ? 'Exit Guest Mode' : 'Sign Out of SAFORA'}
           </Text>
         </TouchableOpacity>
+
+        {/* Sign Out From All Devices */}
+        {!isGuest && (
+          <TouchableOpacity
+            style={[
+              styles.signOutBtn,
+              {
+                marginTop: 8,
+                backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                borderColor: 'rgba(239, 68, 68, 0.3)',
+              },
+            ]}
+            onPress={handleLogoutAllDevices}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.signOutText, { color: '#F87171', fontSize: 13 }]}>
+              {t('settings_sign_out_all', appLanguage)}
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {/* Delete Account & Data */}
         {!isGuest && user?.deletionStatus !== 'pending_review' && (
@@ -1976,7 +2096,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 {visibilityError}
               </Text>
             ) : (
-              <ScrollView style={{ gap: 10 }}>
+              <ScrollView contentContainerStyle={{ gap: 10 }}>
                 <Text
                   style={{
                     color: colors.textPrimary,
@@ -2143,7 +2263,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </Text>
                 </View>
                 <TouchableOpacity
-                  onPress={() => setRevealCodeword(prev => !prev)}
+                  onPress={() => {
+                    if (revealCodeword) {
+                      setRevealCodeword(false);
+                      return;
+                    }
+                    Alert.alert(
+                      'Show Saved Codeword?',
+                      'Make sure nobody else can see your screen before revealing your silent chat codeword.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Show', onPress: () => setRevealCodeword(true) },
+                      ],
+                    );
+                  }}
                   style={{ padding: 6 }}
                   accessibilityLabel={
                     revealCodeword ? 'Hide saved codeword' : 'Show saved codeword'
@@ -2475,7 +2608,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   </Text>
                 </View>
                 <TouchableOpacity
-                  onPress={() => setRevealDuressPin(prev => !prev)}
+                  onPress={() => {
+                    if (revealDuressPin) {
+                      setRevealDuressPin(false);
+                      return;
+                    }
+                    Alert.alert(
+                      'Show Saved PIN?',
+                      'Make sure nobody else can see your screen before revealing your calculator duress PIN.',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Show', onPress: () => setRevealDuressPin(true) },
+                      ],
+                    );
+                  }}
                   style={{ padding: 6 }}
                   accessibilityLabel={
                     revealDuressPin ? 'Hide saved PIN' : 'Show saved PIN'

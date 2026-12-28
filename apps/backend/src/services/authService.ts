@@ -93,6 +93,16 @@ export class AuthService {
         email_verified: googlePayload.email_verified,
       };
     } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      // Do NOT send invalid/expired/tampered tokens to tokeninfo URL query string;
+      // only fall back for transient certificate/JWKS fetch failures.
+      if (
+        /wrong number of segments|invalid token signature|token used too late|token used too early|wrong recipient|invalid token payload|malformed/i.test(
+          errMsg,
+        )
+      ) {
+        throw new AppError("Invalid or expired Google ID token", 401);
+      }
       // Fallback: tokeninfo endpoint check with 5s timeout
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
@@ -355,9 +365,9 @@ export class AuthService {
       userAgent,
     });
     if (!result.ok) {
-      const err = new AppError(result.message, 401);
-      (err as any).code = result.code;
-      throw err;
+      // Return HTTP 409 for benign concurrent rotation so older clients also treat it as transient
+      const statusCode = result.code === "TOKEN_ALREADY_ROTATED" ? 409 : 401;
+      throw new AppError(result.message, statusCode, undefined, result.code);
     }
 
     const row = await UserRepository.findById(result.userId);

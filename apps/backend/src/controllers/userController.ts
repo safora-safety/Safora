@@ -600,6 +600,7 @@ export async function approveDeletionRequest(
 
     const outcome = await AccountDeletionService.deleteAccount(targetId, {
       adminApproved: true,
+      requirePendingStatus: true,
     });
 
     await db

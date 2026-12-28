@@ -59,13 +59,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setToken(null);
           setIsLoading(false);
         } else {
+          if (evt.oldValue !== evt.newValue) {
+            initialVerifiedRef.current = false;
+          }
           setToken(evt.newValue);
         }
-      } else if (evt.key === USER_KEY && evt.newValue) {
-        try {
-          setUser(JSON.parse(evt.newValue) as User);
-        } catch {
-          // Ignore malformed JSON
+      } else if (evt.key === REFRESH_TOKEN_KEY && !evt.newValue) {
+        initialVerifiedRef.current = false;
+        setUser(null);
+        setToken(null);
+        setIsLoading(false);
+      } else if (evt.key === USER_KEY) {
+        if (!evt.newValue) {
+          initialVerifiedRef.current = false;
+          setUser(null);
+        } else {
+          try {
+            const parsed = JSON.parse(evt.newValue) as User;
+            if (parsed.role !== 'admin' && parsed.role !== 'moderator') {
+              initialVerifiedRef.current = false;
+              setUser(null);
+              setToken(null);
+              setIsLoading(false);
+            } else {
+              setUser(parsed);
+            }
+          } catch {
+            // Ignore malformed JSON
+          }
         }
       }
     };
@@ -137,7 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password: string) => {
     const res = await authService.login(email, password, false);
     if (!res.user || (res.user.role !== 'admin' && res.user.role !== 'moderator')) {
-      authService.logout(res.refreshToken);
+      authService.logout(res.refreshToken, false);
       const err = new Error('Access Denied: Administrator or Dispatcher privileges required.') as Error & {
         code?: string;
       };

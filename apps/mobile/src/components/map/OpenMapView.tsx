@@ -903,6 +903,12 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
   ) => {
     const webViewRef = useRef<any>(null);
     const [isMapLoaded, setIsMapLoaded] = useState(false);
+    const isMapLoadedRef = useRef(false);
+    const pendingRecenterRef = useRef<{
+      latitude: number;
+      longitude: number;
+      zoom?: number;
+    } | null>(null);
     const [activeLayer, setActiveLayer] = useState<MapLayerType>(mapLayer);
     const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
     const [webViewKey, setWebViewKey] = useState(0);
@@ -944,7 +950,16 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
     useImperativeHandle(ref, () => ({
       recenter: (latitude: number, longitude: number, newZoom?: number) => {
         if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
-        const script = `if (window.recenterMap) { window.recenterMap(${JSON.stringify(latitude)}, ${JSON.stringify(longitude)}, ${JSON.stringify(newZoom || zoom)}); }; true;`;
+        const targetZoom = newZoom || zoom;
+        if (!isMapLoadedRef.current) {
+          pendingRecenterRef.current = {
+            latitude,
+            longitude,
+            zoom: targetZoom,
+          };
+          return;
+        }
+        const script = `if (window.recenterMap) { window.recenterMap(${JSON.stringify(latitude)}, ${JSON.stringify(longitude)}, ${JSON.stringify(targetZoom)}); }; true;`;
         webViewRef.current?.injectJavaScript(script);
       },
       zoomIn: () => {
@@ -1070,16 +1085,23 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
       try {
         const data = JSON.parse(event.nativeEvent.data);
         if (data.type === 'mapReady') {
+          isMapLoadedRef.current = true;
           setIsMapLoaded(true);
-          const c = currentCenterRef.current;
+          const pending = pendingRecenterRef.current;
+          pendingRecenterRef.current = null;
+          const c = pending
+            ? { latitude: pending.latitude, longitude: pending.longitude }
+            : currentCenterRef.current;
+          const initZoom = pending?.zoom || zoom;
           prevCenterRef.current = { lat: c.latitude, lng: c.longitude };
           const initScript = `
             if (window.invalidateMapSize) { window.invalidateMapSize(); }
-            if (window.recenterMap) { window.recenterMap(${JSON.stringify(c.latitude)}, ${JSON.stringify(c.longitude)}, ${JSON.stringify(zoom)}); }
+            if (window.recenterMap) { window.recenterMap(${JSON.stringify(c.latitude)}, ${JSON.stringify(c.longitude)}, ${JSON.stringify(initZoom)}); }
             if (window.renderMarkers) { window.renderMarkers(${JSON.stringify(markers)}); }
             if (window.renderClusters) { window.renderClusters(${JSON.stringify(clusters || [])}); }
             if (window.setSafePlaces) { window.setSafePlaces(${JSON.stringify(safePlaces || [])}); }
             if (window.setRemoteStyleUrls && ${JSON.stringify(Boolean(remoteStyleRef.current))}) { window.setRemoteStyleUrls(${JSON.stringify(remoteStyleRef.current?.light || '')}, ${JSON.stringify(remoteStyleRef.current?.dark || '')}); }
+            if (window.renderAlternatePolylines) { window.renderAlternatePolylines(${JSON.stringify(alternatePolylines || [])}); }
             if (window.renderPolyline) { window.renderPolyline(${JSON.stringify(polyline || [])}, ${JSON.stringify(polylineColor)}, ${JSON.stringify(Boolean(polylineDash))}, ${JSON.stringify(Boolean(showCorridorHalo))}, ${JSON.stringify(corridorHaloColor)}); }
             if (window.set3DTilt) { window.set3DTilt(${JSON.stringify(Boolean(tilt3D))}); }
             if (window.updateMapTheme) { window.updateMapTheme(${JSON.stringify(Boolean(isDark))}); }
@@ -1150,10 +1172,12 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
             );
           }}
           onRenderProcessGone={() => {
+            isMapLoadedRef.current = false;
             setIsMapLoaded(false);
             setWebViewKey(k => k + 1);
           }}
           onError={() => {
+            isMapLoadedRef.current = false;
             setIsMapLoaded(false);
           }}
           onMessage={handleMessage}

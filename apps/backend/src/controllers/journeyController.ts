@@ -220,6 +220,13 @@ export async function updateJourneyStatus(
         status,
         guardianUserIds: updated.trusted_contact_ids,
       });
+      // Close any linked watchdog SOS so resolved journeys don't leave open alerts
+      await JourneyService.resolveLinkedWatchdogSos(
+        id,
+        status === "completed"
+          ? "Journey marked completed by staff"
+          : "Journey cancelled by staff",
+      ).catch(() => {});
     } else if (status === "active") {
       await JourneyRepository.clearDeviatedAt(id);
       deviatedAt = null;

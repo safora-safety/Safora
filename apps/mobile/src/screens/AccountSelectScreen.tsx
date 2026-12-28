@@ -30,10 +30,7 @@ export const AccountSelectScreen: React.FC<AccountSelectScreenProps> = ({
 
   const handleEnterGuest = async () => {
     await enterAsGuest();
-    navigation.reset({
-      index: 0,
-      routes: [{ name: 'MainTabs' }],
-    });
+    // RootNavigator owns auth/guest stack resets cleanly
   };
 
   const handleSelectProfile = (profile: SavedProfile) => {

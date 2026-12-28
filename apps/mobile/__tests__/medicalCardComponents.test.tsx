@@ -35,7 +35,7 @@ describe('Phase 6 — MedicalCardService & MedicalNotesCard', () => {
       );
     });
     const text = JSON.stringify(tree.toJSON());
-    expect(text).toContain('ENCRYPTED');
+    expect(text).toContain('PRIVATE');
     expect(text).toContain('Blood: O+');
     expect(text).toContain('Allergies: Penicillin');
   });

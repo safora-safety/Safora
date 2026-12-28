@@ -20,6 +20,53 @@ export interface TierGuardian {
 }
 
 export class EscalationService {
+  private static activeLadders = new Map<number, number>(); // sosId -> tierNotifiedAtMs
+
+  static async initializeActiveLadders(): Promise<number> {
+    try {
+      const res = await db.query(
+        `SELECT es.sos_id, es.tier_notified_at
+         FROM sos_escalation_state es
+         JOIN sos_alerts sa ON sa.id = es.sos_id
+         WHERE es.acked_at IS NULL
+           AND es.all_clear_sent_at IS NULL
+           AND es.ladder_exhausted_at IS NULL
+           AND es.current_tier < 3
+           AND sa.status <> 'resolved'
+           AND sa.user_id IS NOT NULL;`,
+      );
+      this.activeLadders.clear();
+      for (const row of res.rows) {
+        const notifiedMs = row.tier_notified_at
+          ? new Date(row.tier_notified_at).getTime()
+          : Date.now();
+        this.activeLadders.set(Number(row.sos_id), notifiedMs);
+      }
+      return this.activeLadders.size;
+    } catch (err) {
+      console.warn("[Escalation] Failed to load active ladders:", err);
+      return this.activeLadders.size;
+    }
+  }
+
+  static hasDueLadder(nowMs = Date.now()): boolean {
+    if (this.activeLadders.size === 0) return false;
+    for (const notifiedMs of this.activeLadders.values()) {
+      if (nowMs - notifiedMs >= TIER_ESCALATION_WAIT_MS) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static clearActiveLadder(sosId: number): void {
+    this.activeLadders.delete(Number(sosId));
+  }
+
+  static getActiveLadderCount(): number {
+    return this.activeLadders.size;
+  }
+
   /**
    * Notify a specific list of guardians (all within the same tier) for an SOS event,
    * recording alert_deliveries rows idempotently per (eventId, contact_id, 'fcm').
@@ -221,6 +268,11 @@ export class EscalationService {
           [params.sosId],
         )
         .catch(() => {});
+      this.activeLadders.delete(Number(params.sosId));
+    } else if (hasHigherTier) {
+      this.activeLadders.set(Number(params.sosId), Date.now());
+    } else {
+      this.activeLadders.delete(Number(params.sosId));
     }
 
     // Broadcast to socket rooms (drills NEVER page staff)
@@ -299,6 +351,7 @@ export class EscalationService {
               [row.sos_id, currentTier],
             )
             .catch(() => {});
+          this.activeLadders.delete(Number(row.sos_id));
           continue;
         }
 
@@ -320,7 +373,13 @@ export class EscalationService {
           [row.sos_id, nextTier, currentTier, remainingHigher],
         );
         if (claimRes.rows.length === 0) {
+          this.activeLadders.delete(Number(row.sos_id));
           continue;
+        }
+        if (remainingHigher && nextTier < 3) {
+          this.activeLadders.set(Number(row.sos_id), Date.now());
+        } else {
+          this.activeLadders.delete(Number(row.sos_id));
         }
 
         const tierGuardians = guardians.filter(
@@ -452,6 +511,7 @@ export class EscalationService {
        ON CONFLICT (sos_id) DO NOTHING;`,
       [params.sosId],
     );
+    this.activeLadders.delete(Number(params.sosId));
 
     // Mark matching FCM sent/delivered rows acked (preserve sms and failed rows!)
     if (guardianContactIds.length > 0) {
@@ -494,6 +554,7 @@ export class EscalationService {
     }
 
     if (!alreadyAcked) {
+      this.activeLadders.delete(Number(params.sosId));
       const ackUser = await UserRepository.findById(params.guardianUserId);
       const ackName = ackUser?.name || "A guardian";
 

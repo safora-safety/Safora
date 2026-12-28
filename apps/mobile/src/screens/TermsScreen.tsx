@@ -384,7 +384,7 @@ export const TermsScreen: React.FC<TermsScreenProps> = ({
               )}
             </View>
             <Text style={styles.checkboxLabel}>
-              Emergency SMS sent from my own SIM when offline (APK edition only).
+              Manual SMS composer handoff for emergency alerts when offline.
             </Text>
           </TouchableOpacity>
 

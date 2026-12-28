@@ -48,36 +48,60 @@ export function setTokenRefreshedHandler(
   onTokenRefreshedCallback = fn;
 }
 
-export async function refreshAccessTokenSingleFlight(
+export function refreshAccessTokenSingleFlight(
   failedToken?: string | null,
 ): Promise<RefreshResult> {
   if (refreshPromise) return refreshPromise;
 
-  const isGuest =
-    (await AsyncStorage.getItem('@safora_is_guest').catch(() => null)) ===
-    'true';
-  if (isGuest) return { status: 'invalid' };
-
-  // Adopt any newer tokens rotated by Android background SOS before attempting JS refresh
-  await reconcileTokensWithNative().catch(() => null);
-  const refreshToken = await getRefreshToken();
-  if (!refreshToken) return { status: 'invalid' };
-
-  const staleToken =
-    failedToken ?? (await getAccessToken().catch(() => null));
   const startGeneration = authSessionGeneration;
 
-  refreshPromise = axios
-    .post<{
-      success: boolean;
-      token?: string;
-      refreshToken?: string;
-    }>(
-      `${API_BASE_URL}/auth/refresh`,
-      { refreshToken },
-      { timeout: 30000, headers: { 'Content-Type': 'application/json' } },
-    )
-    .then(async (res): Promise<RefreshResult> => {
+  // Assign refreshPromise SYNCHRONOUSLY before any await so concurrent 401s never send duplicate /auth/refresh POSTs
+  refreshPromise = (async (): Promise<RefreshResult> => {
+    const isGuest =
+      (await AsyncStorage.getItem('@safora_is_guest').catch(() => null)) ===
+      'true';
+    if (isGuest) return { status: 'invalid' };
+
+    // Snapshot staleToken BEFORE adopting any newer native token
+    const staleToken =
+      failedToken ?? (await getAccessToken().catch(() => null));
+
+    // Adopt any newer tokens rotated by Android background SOS before attempting JS refresh
+    const reconciled = await reconcileTokensWithNative().catch(() => null);
+    if (startGeneration !== authSessionGeneration) {
+      return { status: 'transient' };
+    }
+    if (
+      reconciled?.adopted &&
+      reconciled.token &&
+      reconciled.token !== 'guest-session-token' &&
+      reconciled.token !== staleToken
+    ) {
+      onTokenRefreshedCallback?.(
+        reconciled.token,
+        reconciled.refreshToken ?? undefined,
+      );
+      return {
+        status: 'ok',
+        token: reconciled.token,
+        refreshToken: reconciled.refreshToken ?? undefined,
+      };
+    }
+
+    const refreshToken = await getRefreshToken();
+    if (!refreshToken) return { status: 'invalid' };
+
+    try {
+      const res = await axios.post<{
+        success: boolean;
+        token?: string;
+        refreshToken?: string;
+      }>(
+        `${API_BASE_URL}/auth/refresh`,
+        { refreshToken },
+        { timeout: 30000, headers: { 'Content-Type': 'application/json' } },
+      );
+
       // Discard result if user logged out / deleted / switched accounts mid-flight
       if (startGeneration !== authSessionGeneration) {
         return { status: 'transient' };
@@ -87,43 +111,61 @@ export async function refreshAccessTokenSingleFlight(
       if (!nextToken || typeof nextToken !== 'string') {
         return { status: 'invalid' };
       }
+      // Double-check generation right before persisting so we never clobber a newer login
+      if (startGeneration !== authSessionGeneration) {
+        return { status: 'transient' };
+      }
       await setAuthTokens(nextToken, nextRefresh);
       if (startGeneration !== authSessionGeneration) {
-        await clearAuthTokens();
         return { status: 'transient' };
       }
       onTokenRefreshedCallback?.(nextToken, nextRefresh);
       return { status: 'ok', token: nextToken, refreshToken: nextRefresh };
-    })
-    .catch(async (err: any): Promise<RefreshResult> => {
+    } catch (err: any) {
       if (startGeneration !== authSessionGeneration) {
         return { status: 'transient' };
       }
       const status = err?.response?.status;
-      if (status === 401 || status === 403) {
-        const code = err?.response?.data?.code;
-        if (code === 'TOKEN_ALREADY_ROTATED') {
+      const code = err?.response?.data?.code;
+      if (status === 409 || code === 'TOKEN_ALREADY_ROTATED') {
+        // Retry adopting rotated token briefly while the winning writer finishes persisting
+        for (const delayMs of [0, 180, 320]) {
+          if (delayMs > 0) {
+            await new Promise<void>(resolve => setTimeout(resolve, delayMs));
+          }
+          if (startGeneration !== authSessionGeneration) {
+            return { status: 'transient' };
+          }
           await reconcileTokensWithNative().catch(() => null);
-          const latestToken = await getAccessToken().catch(() => null);
+          const [latestToken, latestRefresh] = await Promise.all([
+            getAccessToken().catch(() => null),
+            getRefreshToken().catch(() => null),
+          ]);
           if (
-            startGeneration === authSessionGeneration &&
             latestToken &&
             latestToken !== 'guest-session-token' &&
             Boolean(staleToken) &&
             latestToken !== staleToken
           ) {
-            return { status: 'ok', token: latestToken };
+            onTokenRefreshedCallback?.(latestToken, latestRefresh ?? undefined);
+            return {
+              status: 'ok',
+              token: latestToken,
+              refreshToken: latestRefresh ?? undefined,
+            };
           }
-          return { status: 'transient' };
         }
+        return { status: 'transient' };
+      }
+      if (status === 401 || status === 403) {
         return { status: 'invalid' };
       }
       // Offline, timeout, DNS drop, or Render 5xx cold start: NEVER log out!
       return { status: 'transient' };
-    })
-    .finally(() => {
-      refreshPromise = null;
-    });
+    }
+  })().finally(() => {
+    refreshPromise = null;
+  });
 
   return refreshPromise;
 }

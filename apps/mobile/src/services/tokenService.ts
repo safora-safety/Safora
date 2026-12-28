@@ -96,7 +96,25 @@ export function getJwtIssuedAtMs(token: string | null | undefined): number | nul
  * Prevents refresh-token reuse revocation after a background native SOS
  * (widget / tile / volume / guard) rotated the token while JS was closed.
  */
-export async function reconcileTokensWithNative(): Promise<{
+let reconcilePromise: Promise<{
+  adopted: boolean;
+  token: string | null;
+  refreshToken: string | null;
+}> | null = null;
+
+export function reconcileTokensWithNative(): Promise<{
+  adopted: boolean;
+  token: string | null;
+  refreshToken: string | null;
+}> {
+  if (reconcilePromise) return reconcilePromise;
+  reconcilePromise = reconcileTokensWithNativeInner().finally(() => {
+    reconcilePromise = null;
+  });
+  return reconcilePromise;
+}
+
+async function reconcileTokensWithNativeInner(): Promise<{
   adopted: boolean;
   token: string | null;
   refreshToken: string | null;
@@ -259,12 +277,10 @@ export async function setAuthTokens(
   accessToken: string,
   refreshToken?: string | null,
 ): Promise<boolean> {
+  // Write refresh token BEFORE access token so a mid-write crash/race never leaves newAccess + oldRefresh
+  const refreshOk = refreshToken ? await setRefreshToken(refreshToken) : true;
   const accessOk = await setAccessToken(accessToken);
-  if (refreshToken) {
-    const refreshOk = await setRefreshToken(refreshToken);
-    return accessOk && refreshOk;
-  }
-  return accessOk;
+  return accessOk && refreshOk;
 }
 
 export async function clearAuthTokens(): Promise<void> {

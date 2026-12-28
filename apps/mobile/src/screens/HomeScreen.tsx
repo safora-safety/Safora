@@ -498,7 +498,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       let activeCoords = coords;
       try {
         const fresh = await Promise.race([
-          getCurrentCoordinates(),
+          getCurrentCoordinates({ skipGeocode: true }),
           new Promise<null>(resolve => setTimeout(() => resolve(null), 3500)),
         ]);
         if (

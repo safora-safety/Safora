@@ -68,7 +68,7 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
         'Save Failed',
         err?.response?.data?.message ||
           err?.message ||
-          'Unable to save encrypted medical card.',
+          'Unable to save medical card.',
       );
     } finally {
       setSaving(false);
@@ -78,7 +78,7 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
   const handleDelete = () => {
     Alert.alert(
       'Delete Medical Card?',
-      'Your encrypted medical details will be permanently removed from Safora.',
+      'Your medical details will be permanently removed from Safora.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -129,7 +129,7 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Feather name="lock" size={16} color="#10B981" />
               <Text style={[styles.title, { color: colors.textPrimary }]}>
-                Encrypted Medical Card
+                Emergency Medical Card
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} disabled={saving}>
@@ -138,9 +138,8 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
           </View>
 
           <Text style={[styles.privacyNote, { color: colors.textSecondary }]}>
-            Encrypted at rest with AES-256-GCM. Shown ONLY to participating
-            guardians and responders during an active SOS (staff views are
-            audit-logged).
+            Kept private and secure. Shared only with your guardians and
+            emergency responders if you trigger an SOS.
           </Text>
 
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -266,7 +265,7 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
               {saving ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Text style={styles.saveText}>Save Encrypted Card</Text>
+                <Text style={styles.saveText}>Save Medical Card</Text>
               )}
             </TouchableOpacity>
             {initialCard && (

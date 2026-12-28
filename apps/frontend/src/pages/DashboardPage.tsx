@@ -297,7 +297,7 @@ export const DashboardPage: React.FC = () => {
           <div className="h-[360px] sm:h-[460px] lg:h-[520px]">
             <LiveCommandMap
               hazards={mapHazards}
-              sosAlerts={sosAlerts}
+              sosAlerts={unresolvedSosAlerts}
               onInspectPhoto={(url) => setInspectedPhoto(url)}
               onSelectSos={() => navigate('/sos')}
             />

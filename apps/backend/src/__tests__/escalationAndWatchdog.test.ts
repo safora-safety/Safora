@@ -571,6 +571,33 @@ describe("V2 Phase 3 — Full Escalation Engine", () => {
         expect.objectContaining({ userId: 1, source: "watchdog" }),
       );
     });
+
+    it("Watchdog skips all DB queries when idle (no active journeys, check-ins, or due ladders)", async () => {
+      const dbSpy = jest.spyOn(db, "query").mockResolvedValue({ rows: [] } as any);
+      (WatchdogService as any).activeJourneys.clear();
+      (WatchdogService as any).activeCheckins.clear();
+      (WatchdogService as any).bootstrapped = true;
+      (EscalationService as any).activeLadders.clear();
+
+      // Register a check-in far in the future (> 5 min) — must NOT wake DB yet
+      WatchdogService.registerCheckin(9001, new Date(Date.now() + 20 * 60 * 1000));
+      const res = await WatchdogService.scan();
+
+      expect(res).toEqual({
+        scanned: 0,
+        escalated: 0,
+        laddersAdvanced: 0,
+        checkinsEscalated: 0,
+      });
+      expect(dbSpy).not.toHaveBeenCalled();
+
+      // Register a due check-in (within 5 min) — MUST wake DB
+      WatchdogService.registerCheckin(9002, new Date(Date.now() + 2 * 60 * 1000));
+      await WatchdogService.scan();
+      expect(dbSpy).toHaveBeenCalled();
+      WatchdogService.unregisterCheckin(9001);
+      WatchdogService.unregisterCheckin(9002);
+    });
   });
 
   describe("TRK-10 Battery Dead-Man's Switch", () => {

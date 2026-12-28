@@ -61,8 +61,8 @@ async function startServer(): Promise<void> {
     console.warn("[WARN] Watchdog initialization deferred:", watchdogErr);
   }
 
-  // Start transactional email outbox worker (15s poll)
-  MailService.startWorker(15000);
+  // Start event-driven transactional email outbox worker (zero idle DB polling)
+  MailService.startWorker();
 
   server.listen(PORT, async () => {
     console.log(`[INFO] SAFORA Server running on port ${PORT}`);

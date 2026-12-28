@@ -5,6 +5,8 @@ import { CloudinaryService } from "./cloudinaryService";
 import { MailService } from "../mail/mailService";
 import { WatchdogService } from "./watchdogService";
 import { JourneyService } from "./journeyService";
+import { UserRepository } from "../repositories/userRepository";
+import { RefreshTokenService } from "./refreshTokenService";
 import { disconnectUserSockets } from "../sockets/journeySocket";
 
 export interface DeletionRequestSummary {
@@ -152,6 +154,11 @@ export class AccountDeletionService {
       });
     }
 
+    // Immediately revoke all active sessions across every device (user can log back in within 7 days to cancel)
+    await UserRepository.incrementTokenVersion(userId).catch(() => {});
+    await RefreshTokenService.revokeAllForUser(userId).catch(() => {});
+    disconnectUserSockets(userId);
+
     return {
       scheduledFor,
       status: "pending_review",
@@ -265,6 +272,7 @@ export class AccountDeletionService {
       password?: string;
       confirmEmail?: string;
       adminApproved?: boolean;
+      requirePendingStatus?: boolean;
     } = {},
   ): Promise<{ audioDeleted: number; audioFailed: number; avatarDeleted: boolean }> {
     const userRes = await db.query(
@@ -336,6 +344,20 @@ export class AccountDeletionService {
     const client = await db.connect();
     try {
       await client.query("BEGIN");
+
+      if (options.requirePendingStatus) {
+        const lockRes = await client.query(
+          `SELECT deletion_status FROM users WHERE id = $1 FOR UPDATE;`,
+          [userId],
+        );
+        const lockedRow = lockRes.rows[0];
+        if (!lockedRow || lockedRow.deletion_status !== "pending_review") {
+          throw new AppError(
+            "Deletion request is no longer pending (user may have cancelled).",
+            409,
+          );
+        }
+      }
 
       if (user.role === "admin") {
         // Row-lock active admin accounts to prevent concurrent last-admin deletion

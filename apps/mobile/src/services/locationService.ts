@@ -65,6 +65,28 @@ export async function reverseGeocode(
   }
 }
 
+export async function hasLocationPermission(): Promise<boolean> {
+  if (Platform.OS === 'ios') {
+    return true;
+  }
+  if (Platform.OS === 'android') {
+    try {
+      const [fine, coarse] = await Promise.all([
+        PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        ),
+        PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+        ),
+      ]);
+      return Boolean(fine || coarse);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 let pendingLocationPermission: Promise<boolean> | null = null;
 
 export async function requestLocationPermission(): Promise<boolean> {
@@ -80,25 +102,28 @@ export async function requestLocationPermission(): Promise<boolean> {
 
     pendingLocationPermission = (async () => {
       try {
-        const alreadyGranted = await PermissionsAndroid.check(
-          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        );
-        if (alreadyGranted) {
+        const [alreadyFine, alreadyCoarse] = await Promise.all([
+          PermissionsAndroid.check(
+            PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+          ),
+          PermissionsAndroid.check(
+            PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+          ),
+        ]);
+        if (alreadyFine || alreadyCoarse) {
           return true;
         }
 
-        const granted = await PermissionsAndroid.request(
+        const results = await PermissionsAndroid.requestMultiple([
           PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-          {
-            title: 'SAFORA GPS Permission',
-            message:
-              'SAFORA requires your live GPS location for Safe Walk navigation, instant SOS dispatches, and nearby hazard alerts.',
-            buttonNeutral: 'Ask Later',
-            buttonNegative: 'Cancel',
-            buttonPositive: 'Allow GPS',
-          },
+          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+        ]);
+        return (
+          results[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] ===
+            PermissionsAndroid.RESULTS.GRANTED ||
+          results[PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION] ===
+            PermissionsAndroid.RESULTS.GRANTED
         );
-        return granted === PermissionsAndroid.RESULTS.GRANTED;
       } catch {
         return false;
       } finally {
@@ -189,7 +214,10 @@ const getFallbackCoordinates = async (): Promise<LocationCoordinates> => {
  * 4. Falls back to Network/Wi-Fi location if indoors.
  * 5. Falls back to persistent cache or IP geolocation before default coordinates.
  */
-export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
+export async function getCurrentCoordinates(options?: {
+  skipGeocode?: boolean;
+}): Promise<LocationCoordinates> {
+  const skipGeocode = Boolean(options?.skipGeocode);
   const granted = await requestLocationPermission();
   if (!granted) {
     return getFallbackCoordinates();
@@ -201,9 +229,23 @@ export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
     if (pref === 'false') highAccuracy = false;
   } catch {}
 
+  // Respect Android 12+ Approximate-only location grants (don't fail waiting on FINE GPS)
+  if (Platform.OS === 'android' && highAccuracy) {
+    try {
+      const fineGranted = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+      );
+      if (!fineGranted) {
+        highAccuracy = false;
+      }
+    } catch {}
+  }
+
   return new Promise(resolve => {
     const handleSuccess = async (lat: number, lng: number, acc: number) => {
-      const resolvedName = await reverseGeocode(lat, lng);
+      const resolvedName = skipGeocode
+        ? `${lat.toFixed(4)}, ${lng.toFixed(4)}`
+        : await reverseGeocode(lat, lng);
       const loc: LocationCoordinates = {
         latitude: lat,
         longitude: lng,
@@ -285,7 +327,7 @@ export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
                       }
                     },
                     {
-                      enableHighAccuracy: true,
+                      enableHighAccuracy: highAccuracy,
                       distanceFilter: 1,
                       interval: 1500,
                     },
@@ -295,7 +337,7 @@ export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
                   getFallbackCoordinates().then(resolve);
                 }
               },
-              { enableHighAccuracy: false, timeout: 5000, maximumAge: 30000 },
+              { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 },
             );
           },
           {
@@ -305,7 +347,11 @@ export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
           },
         );
       },
-      { enableHighAccuracy: false, timeout: 2000, maximumAge: 30000 },
+      {
+        enableHighAccuracy: false,
+        timeout: 2500,
+        maximumAge: highAccuracy ? 60000 : 300000,
+      },
     );
   });
 }
@@ -316,31 +362,45 @@ export async function getCurrentCoordinates(): Promise<LocationCoordinates> {
 export function watchUserLocation(
   onUpdate: (coords: LocationCoordinates) => void,
 ): () => void {
-  const watchId = Geolocation.watchPosition(
-    async position => {
-      const lat = position.coords.latitude;
-      const lng = position.coords.longitude;
-      const accuracy = Math.round(position.coords.accuracy || 8);
-      const speed =
-        typeof position.coords.speed === 'number' &&
-        Number.isFinite(position.coords.speed) &&
-        position.coords.speed >= 0
-          ? position.coords.speed
-          : null;
-      onUpdate({
-        latitude: lat,
-        longitude: lng,
-        accuracy,
-        speed,
-        areaName: 'Tracking live...',
-        isLive: true,
-      });
-    },
-    () => {},
-    { enableHighAccuracy: true, distanceFilter: 5, interval: 3000 },
-  );
+  let active = true;
+  let watchId: number | null = null;
+
+  const startWatch = (enableHighAccuracy: boolean) => {
+    if (!active) return;
+    watchId = Geolocation.watchPosition(
+      async position => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const accuracy = Math.round(position.coords.accuracy || 8);
+        const speed =
+          typeof position.coords.speed === 'number' &&
+          Number.isFinite(position.coords.speed) &&
+          position.coords.speed >= 0
+            ? position.coords.speed
+            : null;
+        onUpdate({
+          latitude: lat,
+          longitude: lng,
+          accuracy,
+          speed,
+          areaName: 'Tracking live...',
+          isLive: true,
+        });
+      },
+      () => {},
+      { enableHighAccuracy, distanceFilter: 5, interval: 3000 },
+    );
+  };
+
+  AsyncStorage.getItem('@safora_pref_high_accuracy_gps')
+    .then(pref => startWatch(pref !== 'false'))
+    .catch(() => startWatch(true));
 
   return () => {
-    Geolocation.clearWatch(watchId);
+    active = false;
+    if (watchId !== null) {
+      Geolocation.clearWatch(watchId);
+      watchId = null;
+    }
   };
 }

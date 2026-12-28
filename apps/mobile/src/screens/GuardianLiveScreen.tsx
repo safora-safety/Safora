@@ -195,7 +195,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
 
     // 2. Heartbeat polling fallback to keep live tracking synced even on spotty networks
     const syncEscortLocation = () => {
-      JourneyService.getActiveEscort()
+      JourneyService.getActiveEscortStrict()
         .then(escort => {
           if (!mounted) return;
           if (!escort) {

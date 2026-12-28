@@ -67,11 +67,29 @@ export class MailService {
   private static backupMailer: Mailer | null = null;
   private static configuredKey = "";
   private static workerTimer: NodeJS.Timeout | null = null;
+  private static workerActive = false;
+  private static workerIntervalMs = 15000;
   private static isProcessing = false;
   private static pendingImmediateDrain = false;
   private static isShuttingDown = false;
   private static currentProcessingPromise: Promise<any> | null = null;
   private static lastCapWarnDay = "";
+
+  private static scheduleDrain(delayMs: number): void {
+    if (this.isShuttingDown || !this.workerActive) return;
+    const clampedDelay = Math.max(250, delayMs);
+    if (this.workerTimer) {
+      clearTimeout(this.workerTimer);
+      this.workerTimer = null;
+    }
+    this.workerTimer = setTimeout(() => {
+      this.workerTimer = null;
+      this.processOutbox().catch((err) => {
+        console.warn("[Mail] Outbox worker tick error:", err?.message || err);
+      });
+    }, clampedDelay);
+    this.workerTimer.unref();
+  }
 
   /** Override mailers in unit tests. Pass null to reset to env-based config. */
   static setMailersForTest(primary: Mailer | null, backup: Mailer | null = null): void {
@@ -240,20 +258,26 @@ export class MailService {
     );
     const id = res.rows[0]?.id ? Number(res.rows[0].id) : null;
 
-    // For Priority 1 emails (OTP verify/reset), drain immediately (best-effort)
-    // so Render free tier doesn't sleep or make users wait an extra 15s tick.
-    if (priority === 1 && !options.skipImmediateDrain) {
-      if (this.isProcessing) {
+    // Event-driven drain: wake the outbox worker immediately (P1) or shortly after enqueue
+    // so zero DB polling runs when the outbox is empty.
+    if (!options.skipImmediateDrain) {
+      if (priority === 1) {
+        if (this.isProcessing) {
+          this.pendingImmediateDrain = true;
+        } else {
+          setImmediate(() => {
+            this.processOutbox().catch((err) => {
+              console.warn(
+                "[Mail] Immediate outbox drain failed:",
+                err?.message || err,
+              );
+            });
+          });
+        }
+      } else if (this.isProcessing) {
         this.pendingImmediateDrain = true;
       } else {
-        setImmediate(() => {
-          this.processOutbox().catch((err) => {
-            console.warn(
-              "[Mail] Immediate outbox drain failed:",
-              err?.message || err,
-            );
-          });
-        });
+        this.scheduleDrain(1000);
       }
     }
 
@@ -275,6 +299,7 @@ export class MailService {
     let sent = 0;
     let failed = 0;
     let deferredByCap = false;
+    let nextWakeDelayMs: number | null = null;
 
     const runPromise = (async () => {
       try {
@@ -289,6 +314,17 @@ export class MailService {
         }
 
         if (sentToday >= DAILY_EMAIL_CAP) {
+          // Wait until next UTC midnight + 5s before waking Postgres again
+          const now = new Date();
+          const nextMidnightUtc = Date.UTC(
+            now.getUTCFullYear(),
+            now.getUTCMonth(),
+            now.getUTCDate() + 1,
+            0,
+            0,
+            5,
+          );
+          nextWakeDelayMs = Math.max(60_000, nextMidnightUtc - now.getTime());
           return { processed: 0, sent: 0, failed: 0, deferredByCap: true };
         }
 
@@ -413,6 +449,10 @@ export class MailService {
             } else {
               // Exponential backoff between retries (30s, 120s)
               const delaySec = 30 * Math.pow(4, Math.max(0, nextAttempts - 1));
+              const retryDelayMs = delaySec * 1000;
+              if (nextWakeDelayMs === null || retryDelayMs < nextWakeDelayMs) {
+                nextWakeDelayMs = retryDelayMs;
+              }
               await db.query(
                 `UPDATE email_outbox
                  SET attempts = $1,
@@ -423,6 +463,11 @@ export class MailService {
               );
             }
           }
+        }
+
+        // If batch hit limit, more queued rows may remain — schedule quick follow-up drain
+        if (rows.length >= limit) {
+          nextWakeDelayMs = 1000;
         }
 
         // Prevent unused warning on primary in future changes
@@ -441,6 +486,8 @@ export class MailService {
               );
             });
           });
+        } else if (nextWakeDelayMs !== null && !this.isShuttingDown) {
+          this.scheduleDrain(nextWakeDelayMs);
         }
       }
     })();
@@ -457,20 +504,25 @@ export class MailService {
 
   static startWorker(intervalMs = 15000): void {
     this.isShuttingDown = false;
-    if (this.workerTimer) return;
-    this.workerTimer = setInterval(() => {
+    this.workerActive = true;
+    this.workerIntervalMs = intervalMs;
+    // Run a single startup check for any leftover queued emails, then sleep with ZERO DB polling
+    // until enqueue() or a scheduled retry wakes the worker.
+    void this.workerIntervalMs;
+    setImmediate(() => {
+      if (this.isShuttingDown || !this.workerActive) return;
       this.processOutbox().catch((err) => {
-        console.warn("[Mail] Outbox worker tick error:", err?.message || err);
+        console.warn("[Mail] Startup outbox drain error:", err?.message || err);
       });
-    }, intervalMs);
-    this.workerTimer.unref();
+    });
   }
 
   static stopWorker(): void {
     this.isShuttingDown = true;
+    this.workerActive = false;
     this.pendingImmediateDrain = false;
     if (this.workerTimer) {
-      clearInterval(this.workerTimer);
+      clearTimeout(this.workerTimer);
       this.workerTimer = null;
     }
   }
