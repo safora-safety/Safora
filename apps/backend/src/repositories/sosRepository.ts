@@ -717,6 +717,7 @@ export class SosRepository {
       priority_tier: 1 | 2 | 3;
       fcm_token: string | null;
       name: string;
+      email?: string | null;
     }>
   > {
     const result = await db.query(
@@ -724,7 +725,8 @@ export class SosRepository {
               u.id,
               COALESCE(tc.priority_tier, 1) AS priority_tier,
               u.fcm_token,
-              COALESCE(tc.name, u.name) AS name
+              COALESCE(tc.name, u.name) AS name,
+              u.email
        FROM trusted_contacts tc
        JOIN users u ON u.id = tc.guardian_user_id
        WHERE tc.user_id = $1
@@ -746,6 +748,7 @@ export class SosRepository {
             : 1,
       fcm_token: r.fcm_token || null,
       name: r.name || "Guardian",
+      email: r.email || null,
     }));
   }
 

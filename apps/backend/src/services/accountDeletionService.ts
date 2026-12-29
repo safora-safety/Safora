@@ -385,12 +385,14 @@ export class AccountDeletionService {
         [userId],
       );
 
-      // 1b. Anonymize SOS alerts: keep aggregate stats, strip identity/audio & round coords to ~100 m (3 decimals)
+      // 1b. Anonymize SOS alerts: keep aggregate stats, strip identity/audio/responder PII & round coords to ~100 m (3 decimals)
       await client.query(
         `UPDATE sos_alerts
          SET user_id = NULL,
              journey_id = NULL,
              audio_url = NULL,
+             assigned_responder_name = NULL,
+             assigned_responder_phone = NULL,
              latitude = ROUND(latitude::numeric, 3)::double precision,
              longitude = ROUND(longitude::numeric, 3)::double precision,
              location = ST_SetSRID(

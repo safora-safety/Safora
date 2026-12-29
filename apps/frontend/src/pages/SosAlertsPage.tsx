@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { apiClient } from '../services/api';
 import {
   sosService,
   AdminSosAlert,
@@ -59,7 +60,7 @@ export const SosAlertsPage: React.FC = () => {
   const [callbackNote, setCallbackNote] = useState('');
   const [falseAlarmReason, setFalseAlarmReason] = useState('');
   const [opsSubmitting, setOpsSubmitting] = useState<string | null>(null);
-  const [evidenceDownloading, setEvidenceDownloading] = useState<'json' | 'pdf' | null>(null);
+  const [evidenceDownloading, setEvidenceDownloading] = useState<'json' | 'pdf' | 'cap' | null>(null);
   const [medicalCardState, setMedicalCardState] = useState<{
     alertId: string | number;
     loading: boolean;
@@ -542,6 +543,38 @@ export const SosAlertsPage: React.FC = () => {
       );
     } finally {
       setOpsSubmitting(null);
+    }
+  };
+
+  const handleDownloadCapXml = async () => {
+    if (!selectedAlert || selectedAlert.isTest || evidenceDownloading !== null) return;
+    const targetId = selectedAlert.id;
+    setEvidenceDownloading('cap');
+    try {
+      const res = await apiClient.get(`/sos/${targetId}/cap`, { responseType: 'blob' });
+      const blob = new Blob([res.data], { type: 'application/cap+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `safora-sos-${targetId}.cap.xml`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showFeedback('success', 'CAP 1.2 XML exported (manual export — not sent to live 112 ERSS).');
+    } catch (err: any) {
+      let msg = 'Failed to export CAP 1.2 XML.';
+      try {
+        if (err?.response?.data instanceof Blob) {
+          const parsed = JSON.parse(await err.response.data.text());
+          if (parsed?.message) msg = parsed.message;
+        } else if (err?.response?.data?.message) {
+          msg = err.response.data.message;
+        }
+      } catch {}
+      showFeedback('error', msg);
+    } finally {
+      setEvidenceDownloading(null);
     }
   };
 
@@ -1430,6 +1463,16 @@ export const SosAlertsPage: React.FC = () => {
                         >
                           <FileDown className="w-3.5 h-3.5" />
                           <span>{evidenceDownloading === 'pdf' ? 'Exporting...' : 'Download PDF'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadCapXml}
+                          disabled={evidenceDownloading !== null}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-obsidian-900 hover:bg-obsidian-700 border border-white/15 text-amber-300 text-[11px] font-mono font-semibold transition-colors disabled:opacity-50"
+                          title="Manual OASIS CAP 1.2 XML export (not connected to live 112 ERSS)"
+                        >
+                          <FileDown className="w-3.5 h-3.5" />
+                          <span>{evidenceDownloading === 'cap' ? 'Exporting...' : 'CAP XML'}</span>
                         </button>
                       </div>
                       <span className="text-[10px] font-mono text-gray-500">

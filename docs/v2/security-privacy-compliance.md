@@ -17,7 +17,7 @@
 
 ## 2. Data Inventory and Retention
 
-> **Implementation note (`POST /api/internal/retention`, defaults to `dryRun: true`):** Automated retention purges are **implemented only** for `journey_breadcrumbs` (30 days) and `messages` (30 days). The remaining rows below are **planned/unimplemented** policies (`otp_codes`, `refresh_tokens`, `email_outbox`, `sos_alerts` 90-day anonymization, Cloudinary SOS audio 30-day purge, 24-month inactive accounts, and deferred `tracking_links`).
+> **Implementation note (`POST /api/internal/retention`, defaults to `dryRun: true`):** Automated database retention purges (`RetentionService.purgeAllExpired`) are **implemented** for `journey_breadcrumbs` (30 days), `messages` (30 days), `otp_codes` (1 day past expiry/use), `refresh_tokens` (7 days past expiry/revocation), `email_outbox` (30d sent/skipped, 90d failed), `tracking_links` (7 days past expiry/revocation), and `sos_alerts` (90-day resolved anonymization: clears `user_id` & responder PII, rounds coords to ~100 m). Binary Cloudinary SOS audio deletion and 24-month inactive-account deletion remain **manual/blocked on `PUB-4` legal retention review**.
 
 | Data | Where | Sensitivity | Purpose | Retention & Status |
 |---|---|:---:|---|---|
@@ -28,9 +28,9 @@
 | Guardian names, phones, e-mails | `trusted_contacts` | Medium – **third-party data** | Alerts | Until removed or revoked, or the account is deleted |
 | Hazard reports (location, text, photo) | `reports` | Low to medium | Community map | Kept; identity never public; `user_id` cleared on deletion |
 | Safe Walk route and breadcrumbs | `journeys`, `journey_breadcrumbs` | **High** | Corridor check, escalation | **30 days — implemented** (`POST /api/internal/retention`, default `dryRun: true`) |
-| SOS event (location, battery) | `sos_alerts` | **High** | Response | 90-day anonymization *(planned/unimplemented)* |
-| SOS audio | Cloudinary (signed URL) | **High** | Evidence | 30-day asset purge *(planned/unimplemented)* |
-| Tracking links | `tracking_links` | High | Guardian viewing | **Deferred (`TRK-6`)** |
+| SOS event (location, battery) | `sos_alerts` | **High** | Response | **90-day anonymization — implemented** (`user_id`/responder cleared, coords ~100 m) |
+| SOS audio | Cloudinary (signed URL) | **High** | Evidence | 30-day asset purge *(manual/pending `PUB-4` legal retention sign-off)* |
+| Tracking links | `tracking_links` | High | Guardian viewing | **Implemented (`TRK-6`)**; purged 7 days after expiry/revocation |
 | Chat messages and contacts list | `messages`, `contacts` | Medium to high | Coordination between accepted contacts | **30 days — implemented** (`messages` via retention job); deleted with account |
 | Chat media (voice, images) | Cloudinary (signed, expiring URLs) | High | CHT-3 | Deleted with the message *(30-day hard-cap job planned/unimplemented)* |
 | FCM token | `users` | Medium | Delivery | Until logout, revocation or deletion |

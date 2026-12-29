@@ -2,9 +2,11 @@ import * as MessagingModule from '@react-native-firebase/messaging';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, PermissionsAndroid, Alert, NativeModules } from 'react-native';
 import { apiClient } from './apiClient';
+import { encodeGeohash } from '../utils/geohash';
 
 const { getMessaging, AuthorizationStatus } = MessagingModule;
 const ADVISORY_FCM_TOPIC = 'advisory-uttarakhand';
+const HAZARD_TOPIC_STORAGE_KEY = '@safora_hazard_geohash_topic';
 
 class NotificationService {
   private isInitialized = false;
@@ -13,6 +15,8 @@ class NotificationService {
   private registrationInFlight: Promise<string | null> | null = null;
   private initGeneration = 0;
   private advisoryTopicSubscribed = false;
+  private activeHazardTopic: string | null = null;
+  private hazardTopicSeq = 0;
 
   private get messaging(): any {
     return getMessaging();
@@ -29,7 +33,14 @@ class NotificationService {
     this.isInitialized = false;
     this.lastRegisteredToken = null;
     this.registrationInFlight = null;
+    this.hazardTopicSeq++;
+    const prevHazardTopic = this.activeHazardTopic;
+    const wasAdvisorySubscribed = this.advisoryTopicSubscribed;
+    this.activeHazardTopic = null;
     this.advisoryTopicSubscribed = false;
+    this.unsubscribeOnCleanup(prevHazardTopic, wasAdvisorySubscribed).catch(
+      () => {},
+    );
   }
 
   public async initialize(): Promise<void> {
@@ -166,6 +177,96 @@ class NotificationService {
     return this.registrationInFlight;
   }
 
+  private async unsubscribeOnCleanup(
+    prevHazardTopic: string | null,
+    wasAdvisorySubscribed: boolean,
+  ): Promise<void> {
+    try {
+      const instance = this.messaging;
+      const mod = MessagingModule as any;
+      const unsubscribe = async (topic: string) => {
+        if (typeof mod.unsubscribeFromTopic === 'function') {
+          await mod.unsubscribeFromTopic(instance, topic);
+        } else if (typeof instance?.unsubscribeFromTopic === 'function') {
+          await instance.unsubscribeFromTopic(topic);
+        }
+      };
+      const storedHazard =
+        prevHazardTopic ||
+        (await AsyncStorage.getItem(HAZARD_TOPIC_STORAGE_KEY).catch(() => null));
+      if (storedHazard) {
+        await unsubscribe(storedHazard).catch(() => {});
+      }
+      if (wasAdvisorySubscribed) {
+        await unsubscribe(ADVISORY_FCM_TOPIC).catch(() => {});
+      }
+      await AsyncStorage.removeItem(HAZARD_TOPIC_STORAGE_KEY).catch(() => {});
+    } catch {}
+  }
+
+  /**
+   * MAP-8: Subscribe to the user's ~4.9 km x 4.9 km hazard geohash FCM topic
+   * so high-severity (4-5) nearby reports appear in the phone notification bar.
+   * Unsubscribes from the previous cell topic when moving across cell boundaries.
+   */
+  public async updateHazardGeohash(lat: number, lng: number): Promise<void> {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (lat === 0 && lng === 0) return;
+    const isGuest =
+      (await AsyncStorage.getItem('@safora_is_guest').catch(() => null)) ===
+      'true';
+    if (isGuest || !this.isInitialized) return;
+    const hash = encodeGeohash(lat, lng, 5);
+    if (!hash) return;
+    const nextTopic = `hazard_${hash}`;
+    if (this.activeHazardTopic === nextTopic) return;
+
+    const mySeq = ++this.hazardTopicSeq;
+    const myGen = this.initGeneration;
+    try {
+      const instance = this.messaging;
+      const mod = MessagingModule as any;
+      const subscribe = async (topic: string) => {
+        if (typeof mod.subscribeToTopic === 'function') {
+          await mod.subscribeToTopic(instance, topic);
+        } else if (typeof instance?.subscribeToTopic === 'function') {
+          await instance.subscribeToTopic(topic);
+        }
+      };
+      const unsubscribe = async (topic: string) => {
+        if (typeof mod.unsubscribeFromTopic === 'function') {
+          await mod.unsubscribeFromTopic(instance, topic);
+        } else if (typeof instance?.unsubscribeFromTopic === 'function') {
+          await instance.unsubscribeFromTopic(topic);
+        }
+      };
+
+      const prevTopic =
+        this.activeHazardTopic ||
+        (await AsyncStorage.getItem(HAZARD_TOPIC_STORAGE_KEY).catch(() => null));
+      if (mySeq !== this.hazardTopicSeq || myGen !== this.initGeneration) {
+        return;
+      }
+      if (prevTopic && prevTopic !== nextTopic) {
+        await unsubscribe(prevTopic).catch(() => {});
+      }
+      if (mySeq !== this.hazardTopicSeq || myGen !== this.initGeneration) {
+        return;
+      }
+      await subscribe(nextTopic);
+      if (mySeq !== this.hazardTopicSeq || myGen !== this.initGeneration) {
+        await unsubscribe(nextTopic).catch(() => {});
+        return;
+      }
+      this.activeHazardTopic = nextTopic;
+      await AsyncStorage.setItem(HAZARD_TOPIC_STORAGE_KEY, nextTopic).catch(
+        () => {},
+      );
+    } catch (err) {
+      console.warn('[NotificationService] updateHazardGeohash failed:', err);
+    }
+  }
+
   private async subscribeToAdvisoryTopic(): Promise<void> {
     if (this.advisoryTopicSubscribed) return;
     try {
@@ -230,10 +331,7 @@ class NotificationService {
         typeof NativeModules.SafeWalkService?.showLocalNotification === 'function'
       ) {
         const channelId =
-          remoteMessage.notification?.android?.channelId ||
-          (dataType === 'sos' || dataType === 'sos_alert'
-            ? 'emergency_sos'
-            : 'safety_alerts_v2');
+          remoteMessage.notification?.android?.channelId || 'safety_alerts_v2';
         try {
           const shown = await NativeModules.SafeWalkService.showLocalNotification(
             title,

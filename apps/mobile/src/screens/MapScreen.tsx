@@ -486,9 +486,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         return true;
       }
       if (activeRoute !== null) {
-        routeSeqRef.current++;
-        setIsCalculatingRoute(false);
-        setActiveRoute(null);
+        clearRouteAndSearch();
         return true;
       }
       return false; // Bubble up to MainTabNavigator

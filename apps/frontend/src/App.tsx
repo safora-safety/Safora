@@ -46,6 +46,12 @@ const SettingsPage = React.lazy(() =>
 const SafetyOpsPage = React.lazy(() =>
   import('./pages/SafetyOpsPage').then((m) => ({ default: m.SafetyOpsPage }))
 );
+const SupportReportsPage = React.lazy(() =>
+  import('./pages/SupportReportsPage').then((m) => ({ default: m.SupportReportsPage }))
+);
+const TrackWalkPage = React.lazy(() =>
+  import('./pages/TrackWalkPage').then((m) => ({ default: m.TrackWalkPage }))
+);
 
 // High-visibility Error Boundary
 interface ErrorBoundaryState {
@@ -204,6 +210,36 @@ const AppRoutes: React.FC = () => {
 
   return (
     <Routes>
+      {/* Public Guardian Live-Tracking Link (TRK-6 — read-only, token-gated) */}
+      <Route
+        path="/track"
+        element={
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-slate-950 flex items-center justify-center text-indigo-400 font-mono text-xs">
+                Loading live location...
+              </div>
+            }
+          >
+            <TrackWalkPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/track/:token"
+        element={
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-slate-950 flex items-center justify-center text-indigo-400 font-mono text-xs">
+                Loading live location...
+              </div>
+            }
+          >
+            <TrackWalkPage />
+          </Suspense>
+        }
+      />
+
       {/* Public Login Screen */}
       <Route
         path="/login"
@@ -273,6 +309,7 @@ const AppRoutes: React.FC = () => {
             </AdminOnlyRoute>
           }
         />
+        <Route path="support" element={<SupportReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
 

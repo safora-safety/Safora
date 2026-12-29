@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Date** | December 2026 |
-| **Version** | **V2 complete (`2.0.0`, Phases 0–8)** |
-| **Next** | Public launch ops (`PUB-1..5`), deferred V2 items, and V3 research |
+| **Version** | **V2 complete (`2.0.0`, Phases 0–9)** |
+| **Next** | Real-world launch blockers (`PUB-2`, `PUB-4` legal review, govt 112 ERSS auth) and V3 research |
 
 ## 1. Summary
 
-Version 2.0.0 (Phases 0–8) is **complete**. All core product, security, tracking, routing, chat, environmental hazard, medical card, and moderator/admin operations modules are implemented. Only explicitly deferred external/legal items remain open before wide public launch.
+Version 2.0.0 (Phases 0–9) is **complete**. All buildable product, security, tracking (`TRK-6` web links), support (`PUB-5`), proximity push (`MAP-8`), retention, email, routing, chat, environmental hazard, medical card, and manual CAP 1.2 export items are implemented. Only genuinely non-code / external items remain open (documented with the real problem behind each in [`docs/v2/README.md`](./v2/README.md#still-blocked-outside-code-real-problems)).
 
 ## 2. Module Scorecard
 
@@ -28,21 +28,25 @@ Version 2.0.0 (Phases 0–8) is **complete**. All core product, security, tracki
 
 | Measure | Value |
 |---|---|
-| Automated tests | 35 suites, 300 tests passing (backend 21/220, frontend 3/15, mobile 11/65) |
+| Automated tests | 37 suites, 320 tests passing (backend 23/240, frontend 3/15, mobile 11/65) |
 | Historical field baseline | 143 V1 field cases in 18 areas |
-| API surface | 131 paths / 146 operations documented in `apps/backend/src/docs/openapi.yaml` |
-| Database schema | 32 app/migration tables (35 total in Neon incl. 3 PostGIS built-ins) across 11 SQL migrations (`001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`) |
+| Database schema | 13 SQL migrations (`001` through `013_support_reports_and_tracking_links.sql`; adds `support_reports` & `tracking_links`) |
 | Hazard categories | 11 categories (including `damaged_bridge`) |
-| Android SDK & version | `compileSdk 37` / `targetSdk 36`, version `2.0.0`, flavors `apk` & `play` |
+| Android SDK & version | `compileSdk 37` / `targetSdk 36`, `applicationId "in.amankunwar.safora"`, version `2.0.0`, flavors `apk` & `play` |
 | CI & supply chain | GitHub Actions (shared-types, backend without `--passWithNoTests`, frontend, mobile, gitleaks, informational `npm audit`; Dependabot removed) |
 
-## 4. Deferred / External Items
+## 4. Still Blocked Outside Code (Real Problems)
 
-| Item | Status | Notes |
-|---|---|---|
-| `TRK-6` web tracking link | Deferred | Optional browser view for guardians without the app |
-| `ADM-5` municipal CAD connector | Deferred | External 112 ERSS / CAP v1.2 integration & mTLS |
-| `MAP-2` hosted PMTiles packs | Deferred | Region pack hosting & download pipeline |
+| Item | Real Problem / Blocker |
+|---|---|
+| `PUB-2` always-on hosting | Free Render/Neon sleep on idle (100 CU-hr/mo cap); requires paid plan |
+| `PUB-4` legal review & `AGE-2` teen mode | DPDP Act requires verifiable parental consent & legal review; `parent_links` stays dormant |
+| Live `ADM-5` 112 ERSS dispatch | Manual CAP 1.2 XML export (`/api/sos/:id/cap`) built; live dispatch needs govt authorization |
+| `MAP-2` hosted PMTiles packs | Requires CDN/object storage hosting & bandwidth |
+| `MAP-6` `exclude_polygons` routing | Free routing APIs limit/charge for dynamic polygon avoidance |
+| Sideloaded `AccessibilityService` | India's Play Protect Enhanced Fraud Protection blocks sideloaded APKs declaring `BIND_ACCESSIBILITY_SERVICE`, and UPI apps pause when enabled; `play` flavor excludes both services |
+| Play Store / iOS | Play Console costs \$25 one-time (still bans non-disability Accessibility); iOS needs macOS + \$99/yr Apple Developer |
+| Cloudinary audio & 24-mo account purges | DB purges automated (`RetentionService.purgeAllExpired`); binary/account purges await `PUB-4` legal periods |
 | `AGE-2` teen mode | Dormant | `parent_links` schema exists; stays inactive until `PUB-4` legal review |
 | `PUB-1..5` launch operations | External / Pending | Terms/privacy policy, grievance officer, paid always-on hosting, scheduled backups & restore drill, legal review |
 

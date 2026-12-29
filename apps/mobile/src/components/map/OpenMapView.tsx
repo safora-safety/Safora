@@ -110,7 +110,9 @@ const generateHtml = (
         ? '#F8FAFC'
         : initialLayer === 'tactical'
           ? '#111827'
-          : '#070A11';
+          : isDark
+            ? '#070A11'
+            : '#F8FAFC';
 
   return `<!DOCTYPE html>
 <html>
@@ -260,20 +262,9 @@ const generateHtml = (
     var polylineLayer = null;
     var currentIsDark = ${JSON.stringify(Boolean(isDark))};
     var currentLayer = ${JSON.stringify(initialLayer)};
-    var remoteLightStyleUrl = 'https://tiles.openfreemap.org/styles/positron';
-    var remoteDarkStyleUrl = 'https://tiles.openfreemap.org/styles/dark';
     var leafletInitRetries = 0;
     var MAX_LEAFLET_RETRIES = 15;
     var baseLayerInitialized = false;
-
-    function hasWebGL() {
-      try {
-        var canvas = document.createElement('canvas');
-        return !!(window.WebGLRenderingContext && (canvas.getContext('webgl') || canvas.getContext('experimental-webgl')));
-      } catch (e) {
-        return false;
-      }
-    }
 
     function sanitizeColor(value, fallback) {
       if (typeof value !== 'string') return fallback;
@@ -343,61 +334,7 @@ const generateHtml = (
       });
     }
 
-    function applyEnglishLabels(mlMap) {
-      if (!mlMap || typeof mlMap.getStyle !== 'function') return;
-      var style;
-      try {
-        style = mlMap.getStyle();
-      } catch (e) {
-        return;
-      }
-      if (!style || !Array.isArray(style.layers)) return;
-      var englishExpr = [
-        'coalesce',
-        ['get', 'name:en'],
-        ['get', 'name:latin'],
-        ['get', 'name']
-      ];
-      for (var i = 0; i < style.layers.length; i++) {
-        var layer = style.layers[i];
-        if (layer && layer.type === 'symbol' && layer.layout && layer.layout['text-field']) {
-          var tf = JSON.stringify(layer.layout['text-field']);
-          // Only rewrite name-based labels (leave shields, house numbers, refs untouched)
-          if (tf.indexOf('name') !== -1) {
-            try {
-              mlMap.setLayoutProperty(layer.id, 'text-field', englishExpr);
-            } catch (e) {
-              // Ignore layers that reject dynamic text-field updates
-            }
-          }
-        }
-      }
-    }
-
     function attachBaseLayer(cfg) {
-      if (cfg.kind === 'vector' && hasWebGL() && typeof L.maplibreGL === 'function') {
-        try {
-          var glLayer = L.maplibreGL({
-            style: cfg.styleUrl,
-            attribution: cfg.attribution,
-            interactive: false
-          });
-          glLayer.addTo(map);
-          if (typeof glLayer.getMaplibreMap === 'function') {
-            var mlMap = glLayer.getMaplibreMap();
-            if (mlMap && typeof mlMap.on === 'function') {
-              mlMap.on('styledata', function() { applyEnglishLabels(mlMap); });
-              mlMap.on('load', function() { applyEnglishLabels(mlMap); });
-              if (typeof mlMap.isStyleLoaded === 'function' && mlMap.isStyleLoaded()) {
-                applyEnglishLabels(mlMap);
-              }
-            }
-          }
-          return glLayer;
-        } catch (e) {
-          // WebGL/MapLibre failed in onAdd; fall through cleanly to Esri raster
-        }
-      }
       var raster = createRasterFallback(cfg);
       raster.addTo(map);
       return raster;
@@ -585,16 +522,8 @@ const generateHtml = (
       }
     };
 
-    window.setRemoteStyleUrls = function(lightUrl, darkUrl) {
-      if (typeof lightUrl === 'string' && lightUrl.indexOf('https://') === 0) {
-        remoteLightStyleUrl = lightUrl;
-      }
-      if (typeof darkUrl === 'string' && darkUrl.indexOf('https://') === 0) {
-        remoteDarkStyleUrl = darkUrl;
-      }
-      if (map && (currentLayer === 'default' || currentLayer === 'street')) {
-        window.setMapLayer(currentLayer, true);
-      }
+    window.setRemoteStyleUrls = function() {
+      // Active client basemap uses key-free Esri World_Street_Map raster tiles.
     };
 
     window.setSafePlaces = function(placesList) {

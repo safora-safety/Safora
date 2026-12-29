@@ -242,6 +242,9 @@ export class AuthService {
       userAgent,
     });
 
+    // Wire new-device-login template non-blocking for verified accounts signing in from an unseen device
+    this.maybeNotifyNewDeviceLogin(row, userAgent).catch(() => {});
+
     return { user, token, refreshToken: issuedRefresh.refreshToken };
   }
 
@@ -353,7 +356,46 @@ export class AuthService {
       userAgent,
     });
 
+    // Wire new-device-login template non-blocking for verified accounts signing in from an unseen device
+    this.maybeNotifyNewDeviceLogin(row, userAgent).catch(() => {});
+
     return { user, token, refreshToken: issuedRefresh.refreshToken };
+  }
+
+  private static async maybeNotifyNewDeviceLogin(
+    row: any,
+    userAgent?: string | null,
+  ): Promise<void> {
+    const cleanUa = String(userAgent || "").trim().slice(0, 500);
+    if (!cleanUa || !row?.email || !row?.email_verified_at) return;
+    try {
+      const priorRes = await db.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE user_agent = $2)::int AS same_ua
+         FROM refresh_tokens
+         WHERE user_id = $1
+           AND created_at >= NOW() - INTERVAL '30 days';`,
+        [row.id, cleanUa],
+      );
+      const total = Number(priorRes.rows?.[0]?.total ?? 0);
+      const sameUa = Number(priorRes.rows?.[0]?.same_ua ?? 0);
+      // Only notify if the user already has prior session history (> 1 includes the just-issued token)
+      // and this User-Agent has not been seen before.
+      if (total > 1 && sameUa <= 1) {
+        await MailService.enqueue(
+          "new-device-login",
+          row.email,
+          {
+            name: row.name,
+            deviceHint: cleanUa.slice(0, 200),
+            loggedInAt: new Date().toISOString(),
+          },
+          3,
+        );
+      }
+    } catch {
+      // Never block or fail login on advisory security notice errors
+    }
   }
 
   static async refreshSession(

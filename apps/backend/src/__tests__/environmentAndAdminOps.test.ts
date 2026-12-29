@@ -400,7 +400,7 @@ describe("V2 Phase 8 — WX-1..3 Environmental Hazards & Admin Ops", () => {
 
   it("Routes: internal /retention forwards result.dryRun to ChatService & /app/version enforces https", async () => {
     const retSpy = jest
-      .spyOn(RetentionService, "purgeExpiredBreadcrumbs")
+      .spyOn(RetentionService, "purgeAllExpired")
       .mockResolvedValueOnce({
         dryRun: false,
         retentionDays: 90,

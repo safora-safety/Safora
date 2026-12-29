@@ -139,6 +139,7 @@ class SosAudioPromptActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(dp(12), dp(12), dp(12), dp(6))
             setOnClickListener {
+                NativeSosSender.cancelPendingAudioPromptFallback()
                 finish()
             }
         }
@@ -209,11 +210,13 @@ class SosAudioPromptActivity : Activity() {
     private fun startAudioAndClose() {
         if (started) return
         started = true
+        NativeSosSender.cancelPendingAudioPromptFallback()
         try {
             val svcIntent = Intent(this, SafeWalkService::class.java).apply {
                 action = SafeWalkService.ACTION_RECORD_AUDIO
                 putExtra(SafeWalkService.EXTRA_ALERT_ID, alertId)
-                putExtra(SafeWalkService.EXTRA_FALLBACK_PROMPT_ON_FAIL, true)
+                // User-initiated tap must NOT re-trigger the alarm prompt loop if mic is busy
+                putExtra(SafeWalkService.EXTRA_FALLBACK_PROMPT_ON_FAIL, false)
             }
             ContextCompat.startForegroundService(this, svcIntent)
             // Keep Activity briefly alive so Android 14+ allows mic FGS promotion; SafeWalkService cancels notif 9004 on success

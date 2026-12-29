@@ -78,6 +78,10 @@ object NativeSosSender {
     @Volatile
     private var legacyChannelsCleaned = false
     private val lastAlertId = AtomicReference<String?>(null)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val fallbackLock = Any()
+    private var pendingFallbackRunnable: Runnable? = null
+    private val fallbackGeneration = AtomicLong(0L)
     private val retryQueueLock = Any()
     private val executor = Executors.newSingleThreadExecutor()
     private val retryFlushExecutor = Executors.newSingleThreadExecutor()
@@ -356,7 +360,8 @@ object NativeSosSender {
                             SafeWalkService.isServiceAlive
                         if (!canStartMicFgs) {
                             Log.i(TAG, "Skipping background mic FGS start for source=$effectiveSource on API ${Build.VERSION.SDK_INT}; posting full-screen tap-to-record notification")
-                            showTapToRecordAudioNotification(appCtx, alertId)
+                            val balExempt = effectiveSource == "volume_pattern" || effectiveSource == "accessibility_button"
+                            showTapToRecordAudioNotification(appCtx, alertId, allowDirectFromBackground = balExempt)
                         } else {
                             try {
                                 if (SafeWalkService.isServiceAlive) {
@@ -870,14 +875,27 @@ object NativeSosSender {
         } catch (_: Exception) {}
     }
 
+    internal fun cancelPendingAudioPromptFallback() {
+        fallbackGeneration.incrementAndGet()
+        synchronized(fallbackLock) {
+            pendingFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingFallbackRunnable = null
+        }
+    }
+
     internal fun cancelTapToRecordAudioNotification(context: Context) {
+        cancelPendingAudioPromptFallback()
         try {
             context.getSystemService(NotificationManager::class.java)
                 ?.cancel(AUDIO_PROMPT_NOTIFICATION_ID)
         } catch (_: Exception) {}
     }
 
-    internal fun showTapToRecordAudioNotification(context: Context, alertId: String) {
+    internal fun showTapToRecordAudioNotification(
+        context: Context,
+        alertId: String,
+        allowDirectFromBackground: Boolean = false,
+    ) {
         try {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -917,7 +935,8 @@ object NativeSosSender {
             val recordIntent = Intent(context, SafeWalkService::class.java).apply {
                 action = SafeWalkService.ACTION_RECORD_AUDIO
                 putExtra(SafeWalkService.EXTRA_ALERT_ID, alertId)
-                putExtra(SafeWalkService.EXTRA_FALLBACK_PROMPT_ON_FAIL, true)
+                // User-initiated tap must NOT re-post the alarm banner in a loop if mic is busy
+                putExtra(SafeWalkService.EXTRA_FALLBACK_PROMPT_ON_FAIL, false)
             }
             val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
@@ -1010,27 +1029,40 @@ object NativeSosSender {
                 }
             }
 
-            // Try opening the big over-screen prompt directly first so no small notification appears
-            // when the OS/OEM permits launching SosAudioPromptActivity directly.
-            var directLaunchAttempted = false
-            try {
-                appCtx.startActivity(promptActivityIntent)
-                directLaunchAttempted = true
-                Log.i(TAG, "Requested direct SosAudioPromptActivity launch (alertId=$alertId)")
-            } catch (e: Exception) {
-                Log.w(TAG, "Direct SosAudioPromptActivity launch blocked (${e.message}); posting heads-up banner")
-            }
+            // Cancel any stale delayed fallback before scheduling a new prompt
+            cancelPendingAudioPromptFallback()
 
-            if (directLaunchAttempted) {
-                // Only fall back to the notification banner if Android 14+ silently blocked BAL
-                Handler(Looper.getMainLooper()).postDelayed({
-                    if (!SosAudioPromptActivity.isShowing && !SafeWalkService.isAudioRunning) {
-                        postNotificationFallback()
+            // Direct startActivity works reliably when the app is resumed; from true background
+            // on Android 10-16, post the heads-up / fullScreenIntent notification immediately
+            // so the user doesn't wait 700ms while BAL silently drops the activity launch.
+            if (MainApplication.isMainActivityResumed || allowDirectFromBackground) {
+                var directLaunchAttempted = false
+                try {
+                    appCtx.startActivity(promptActivityIntent)
+                    directLaunchAttempted = true
+                    Log.i(TAG, "Requested direct SosAudioPromptActivity launch (alertId=$alertId)")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Direct SosAudioPromptActivity launch blocked (${e.message}); posting heads-up banner")
+                }
+
+                if (directLaunchAttempted) {
+                    val myGen = fallbackGeneration.get()
+                    val runnable = Runnable {
+                        synchronized(fallbackLock) {
+                            pendingFallbackRunnable = null
+                        }
+                        if (fallbackGeneration.get() == myGen && !SosAudioPromptActivity.isShowing && !SafeWalkService.isAudioRunning) {
+                            postNotificationFallback()
+                        }
                     }
-                }, 700L)
-            } else {
-                postNotificationFallback()
+                    synchronized(fallbackLock) {
+                        pendingFallbackRunnable = runnable
+                    }
+                    mainHandler.postDelayed(runnable, 700L)
+                    return
+                }
             }
+            postNotificationFallback()
         } catch (e: Exception) {
             Log.w(TAG, "Failed showing tap-to-record audio notification: ${e.message}")
         }

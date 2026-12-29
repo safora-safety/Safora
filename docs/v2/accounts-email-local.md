@@ -34,7 +34,8 @@ A `ConsoleMailer` is used locally and in tests. Brevo's free plan allows 300 e-m
 | **Account suspended / reactivated** (`account-suspended`, `account-reactivated`) | Admin updates account status | Notice of suspension or restoration | 2 |
 | **Staff welcome** (`staff-welcome`) | Admin creates a staff account | Role overview and temporary credentials (*redacted from outbox logs*) | 2 |
 | **Role updated** (`role-updated`) | Admin changes a user's role | Previous and new role summary | 2 |
-| *Defined, currently unused:* `sos-escalation-notice`, `new-device-login` | – | Templates exist in `templates.ts` but are not wired to callers yet | – |
+| **SOS escalation notice** (`sos-escalation-notice`) | Real Tier 2+ SOS escalation (non-test) | Guardian name, walker name, tier, location & map link, call 112 notice | 1 |
+| **New device sign-in** (`new-device-login`) | Verified user signs in from an unseen User-Agent (after prior login history) | Timestamp, device hint, warning to reset password if unexpected | 3 |
 
 E-mail is **never** part of SOS delivery, because it is slow and capped. SOS uses FCM push, on-device SMS and, later, the tracking link.
 
