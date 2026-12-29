@@ -1,3 +1,4 @@
 <resources>
-    <string name="volume_panic_service_desc">Lets you trigger an emergency SOS by pressing Volume Up, Up, Down quickly, or by tapping the optional floating Safora button from any screen. Never reads your screen, messages, or passwords.</string>
+    <string name="volume_panic_service_desc">Lets you trigger an emergency SOS by pressing Volume Up, Up, Down quickly. Never reads your screen, messages, or passwords. (If you turn on its shortcut button, that button only toggles this listener on/off.)</string>
+    <string name="quick_sos_button_service_desc">Adds an optional floating 1-tap emergency SOS button from any screen. Tapping it immediately alerts your guardians with live GPS. Never reads your screen, messages, or passwords.</string>
 </resources>

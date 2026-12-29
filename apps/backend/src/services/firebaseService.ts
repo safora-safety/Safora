@@ -144,9 +144,11 @@ export class FirebaseService {
         android: {
           priority: "high",
           notification: {
-            channelId: isTest ? "safety_alerts" : "emergency_sos",
+            channelId: isTest ? "safety_alerts_v2" : "emergency_sos",
             sound: "default",
             color: isTest ? "#38BDF8" : "#EF4444",
+            priority: isTest ? "high" : "max",
+            defaultVibrateTimings: true,
           },
         },
       }));
@@ -193,9 +195,11 @@ export class FirebaseService {
         android: {
           priority: "high",
           notification: {
-            channelId: "safety_alerts",
+            channelId: "safety_alerts_v2",
             sound: "default",
             color: "#F59E0B",
+            priority: "high",
+            defaultVibrateTimings: true,
           },
         },
       }));
@@ -235,9 +239,11 @@ export class FirebaseService {
         android: {
           priority: "high",
           notification: {
-            channelId: "safety_alerts",
+            channelId: "safety_alerts_v2",
             sound: "default",
             color: "#10B981",
+            priority: "high",
+            defaultVibrateTimings: true,
           },
         },
       }));
@@ -277,9 +283,11 @@ export class FirebaseService {
         android: {
           priority: "high",
           notification: {
-            channelId: "safety_alerts",
+            channelId: "safety_alerts_v2",
             sound: "default",
             color: "#10B981",
+            priority: "high",
+            defaultVibrateTimings: true,
           },
         },
       }));
@@ -316,10 +324,12 @@ export class FirebaseService {
           timestamp: new Date().toISOString(),
         },
         android: {
-          priority: "normal",
+          priority: "high",
           notification: {
-            channelId: "safety_alerts",
+            channelId: "safety_alerts_v2",
             sound: "default",
+            priority: "high",
+            defaultVibrateTimings: true,
           },
         },
       }));
@@ -362,9 +372,11 @@ export class FirebaseService {
         android: {
           priority: payload.priority || "high",
           notification: {
-            channelId: payload.channelId || "safety_alerts",
+            channelId: payload.channelId || "safety_alerts_v2",
             sound: "default",
             color: payload.color || "#F59E0B",
+            priority: "high",
+            defaultVibrateTimings: true,
           },
         },
       }));
@@ -408,9 +420,11 @@ export class FirebaseService {
         android: {
           priority: payload.priority || "high",
           notification: {
-            channelId: payload.channelId || "safety_alerts",
+            channelId: payload.channelId || "safety_alerts_v2",
             sound: "default",
             color: payload.color || "#EF4444",
+            priority: "high",
+            defaultVibrateTimings: true,
           },
         },
       });

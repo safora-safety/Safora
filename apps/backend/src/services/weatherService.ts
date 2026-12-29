@@ -13,7 +13,7 @@ const DEFAULT_QUAKE_EXPIRY_HOURS = 48;
 const DEFAULT_SACHET_FEED_URL =
   "https://sachet.ndma.gov.in/cap_public_website/rss/rss_india.xml";
 const DEFAULT_SACHET_EXPIRY_HOURS = 24;
-const ADVISORY_FCM_TOPIC = "advisory-uttarakhand";
+export const ADVISORY_FCM_TOPIC = "advisory-uttarakhand";
 
 const UTTARAKHAND_KEYWORD_RE =
   /\b(?:uttarakhand|dehradun|rishikesh|haridwar|mussoorie|nainital|chamoli|uttarkashi|rudraprayag|pithoragarh|bageshwar|almora|tehri|pauri|champawat|udhamsingh|udham\s*singh)\b/i;

@@ -273,6 +273,10 @@ describe("V2 Phase 8 — WX-1..3 Environmental Hazards & Admin Ops", () => {
       } as any)
       .mockResolvedValueOnce({ rows: [] } as any);
 
+    const topicSpy = jest
+      .spyOn(FirebaseService, "sendTopicAlert")
+      .mockResolvedValue({ messageId: "mock-advisory-push" });
+
     const created = await apiFetch("/api/advisories", {
       method: "POST",
       headers,
@@ -288,6 +292,13 @@ describe("V2 Phase 8 — WX-1..3 Environmental Hazards & Admin Ops", () => {
     expect(created.status).toBe(201);
     expect(created.json.advisory.centerLat).toBe(30.35);
     expect(created.json.advisory.center_lat).toBeUndefined();
+    expect(topicSpy).toHaveBeenCalledWith(
+      "advisory-uttarakhand",
+      expect.objectContaining({
+        body: "Road closed near Rajpur",
+        priority: "high",
+      }),
+    );
   });
 
   it("Routes: non-staff hitting unknown /api/sos path gets 404 (not 403), and resolved assign is blocked", async () => {

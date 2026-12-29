@@ -1,7 +1,12 @@
 package com.mobile
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.NotificationCompat
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -750,6 +755,62 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
             promise.resolve(true)
         } catch (e: Exception) {
             promise.reject("STOP_ERROR", e.message, e)
+        }
+    }
+
+    @ReactMethod
+    fun showLocalNotification(
+        title: String,
+        body: String,
+        channelId: String?,
+        promise: Promise
+    ) {
+        try {
+            val nm = reactContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm == null) {
+                promise.resolve(false)
+                return
+            }
+            val effectiveChannel = if (!channelId.isNullOrBlank()) channelId else "safety_alerts_v2"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val existing = nm.getNotificationChannel(effectiveChannel)
+                if (existing == null) {
+                    val channel = NotificationChannel(
+                        effectiveChannel,
+                        "Safety Alerts & Reminders",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Check-in timers, scheduled walk reminders, weather & hazard advisories, and Safe Walk updates"
+                        enableLights(true)
+                        enableVibration(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                    nm.createNotificationChannel(channel)
+                }
+            }
+            val launchIntent = Intent(reactContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val contentPending = PendingIntent.getActivity(reactContext, 701, launchIntent, pendingFlags)
+            val notifId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+            val notif = NotificationCompat.Builder(reactContext, effectiveChannel)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(contentPending)
+                .build()
+            nm.notify(notifId, notif)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            Log.w("SafeWalkServiceModule", "showLocalNotification failed: ${e.message}")
+            promise.resolve(false)
         }
     }
 

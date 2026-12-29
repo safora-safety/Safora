@@ -722,7 +722,40 @@ const generateHtml = (
           iconAnchor = [18, 18];
         } else {
           var bg = sanitizeColor(m.color, '#F59E0B');
-          htmlIcon = '<div class="hazard-pin" style="background:' + bg + ';"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>';
+          var hazardSvg = '';
+          switch (m.icon) {
+            case 'lightbulb':
+              hazardSvg = '<path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2v.3h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"></path>';
+              break;
+            case 'road':
+              hazardSvg = '<path d="M6 20L9 4"></path><path d="M18 20L15 4"></path><line x1="12" y1="6" x2="12" y2="8"></line><line x1="12" y1="11" x2="12" y2="13"></line><line x1="12" y1="16" x2="12" y2="18"></line>';
+              break;
+            case 'droplet':
+              hazardSvg = '<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>';
+              break;
+            case 'eye-off':
+              hazardSvg = '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line>';
+              break;
+            case 'car':
+              hazardSvg = '<path d="M5 17h14v-5l-2-5H7l-2 5v5z"></path><circle cx="7.5" cy="17.5" r="1.5"></circle><circle cx="16.5" cy="17.5" r="1.5"></circle><path d="M5 12h14"></path>';
+              break;
+            case 'shield-off':
+              hazardSvg = '<path d="M19.69 14a6.9 6.9 0 0 0 .31-2V5l-8-3-3.16 1.18"></path><path d="M4.73 4.73L4 5v7c0 6 8 10 8 10a20.29 20.29 0 0 0 5.62-4.38"></path><line x1="1" y1="1" x2="23" y2="23"></line>';
+              break;
+            case 'alert-octagon':
+              hazardSvg = '<polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line>';
+              break;
+            case 'compass':
+              hazardSvg = '<circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>';
+              break;
+            case 'wifi-off':
+              hazardSvg = '<line x1="1" y1="1" x2="23" y2="23"></line><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line>';
+              break;
+            default:
+              hazardSvg = '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>';
+              break;
+          }
+          htmlIcon = '<div class="hazard-pin" style="background:' + bg + ';"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + hazardSvg + '</svg></div>';
         }
 
         var customIcon = L.divIcon({
