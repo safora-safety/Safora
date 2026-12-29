@@ -25,10 +25,20 @@ const OVERDUE_SOFT_MS = 15 * 60 * 1000; // ETA + 15 min
 const OVERDUE_ESCALATE_MS = 20 * 60 * 1000; // ETA + 20 min
 const CHECKIN_REMINDER_MS = 5 * 60 * 1000; // due_at - 5 min
 const CHECKIN_MISS_GRACE_MS = 60 * 1000; // due_at + 60 s
+const IST_OFFSET_MS = 330 * 60 * 1000; // UTC+05:30
+
+interface ScheduledWalkEntry {
+  userId: number;
+  destinationLabel: string | null;
+  dayOfWeek: number[];
+  timeOfDay: string;
+  lastFiredDateIst: string | null;
+}
 
 export class WatchdogService {
   private static activeJourneys = new Map<number, WatchdogState>();
   private static activeCheckins = new Map<number, number>(); // checkinId -> dueAtMs
+  private static activeScheduledWalks = new Map<number, ScheduledWalkEntry>();
   private static tickInterval: NodeJS.Timeout | null = null;
   private static bootstrapped = false;
   private static initRetryAfterMs = 0;
@@ -81,11 +91,32 @@ export class WatchdogService {
       // Seed active SOS escalation ladders so idle ticks never query Postgres
       const ladderCount = await EscalationService.initializeActiveLadders();
 
+      // Seed active scheduled walk reminders so idle ticks never query Postgres
+      const swRes = await db
+        .query(
+          `SELECT id, user_id, destination_label, day_of_week, time_of_day
+           FROM scheduled_walks
+           WHERE active = TRUE;`,
+        )
+        .catch((swErr: unknown) => {
+          console.warn(
+            "[Watchdog] Failed to seed scheduled walks (will retry on next update):",
+            swErr,
+          );
+          return { rows: [] as any[] };
+        });
+      this.activeScheduledWalks.clear();
+      for (const sw of swRes.rows || []) {
+        if (sw?.id != null && sw?.user_id != null) {
+          this.registerScheduledWalk(sw);
+        }
+      }
+
       this.bootstrapped = true;
       this.initRetryAfterMs = 0;
       this.initBackoffMs = 30 * 1000;
       console.log(
-        `[Watchdog] Bootstrapped with ${this.activeJourneys.size} active journey(s), ${this.activeCheckins.size} check-in(s), ${ladderCount} ladder(s) from database`,
+        `[Watchdog] Bootstrapped with ${this.activeJourneys.size} active journey(s), ${this.activeCheckins.size} check-in(s), ${this.activeScheduledWalks.size} scheduled walk(s), ${ladderCount} ladder(s) from database`,
       );
     } catch (err) {
       this.initRetryAfterMs = Date.now() + this.initBackoffMs;
@@ -105,6 +136,60 @@ export class WatchdogService {
 
   static unregisterCheckin(checkinId: number): void {
     this.activeCheckins.delete(Number(checkinId));
+  }
+
+  static registerScheduledWalk(row: {
+    id: number;
+    user_id: number;
+    destination_label?: string | null;
+    day_of_week: number[];
+    time_of_day: string;
+  }): void {
+    const id = Number(row.id);
+    const userId = Number(row.user_id);
+    if (!Number.isFinite(id) || !Number.isFinite(userId)) return;
+    const dayOfWeek = Array.isArray(row.day_of_week)
+      ? Array.from(
+          new Set(
+            row.day_of_week
+              .map(Number)
+              .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6),
+          ),
+        )
+      : [];
+    const timeOfDay = String(row.time_of_day || "").slice(0, 5);
+    if (dayOfWeek.length === 0 || !/^\d{2}:\d{2}$/.test(timeOfDay)) {
+      this.activeScheduledWalks.delete(id);
+      return;
+    }
+    const existing = this.activeScheduledWalks.get(id);
+    const scheduleUnchanged =
+      existing &&
+      existing.timeOfDay === timeOfDay &&
+      existing.dayOfWeek.length === dayOfWeek.length &&
+      existing.dayOfWeek.every((d) => dayOfWeek.includes(d));
+    this.activeScheduledWalks.set(id, {
+      userId,
+      destinationLabel: row.destination_label
+        ? String(row.destination_label)
+        : null,
+      dayOfWeek,
+      timeOfDay,
+      lastFiredDateIst: scheduleUnchanged ? existing.lastFiredDateIst : null,
+    });
+  }
+
+  static unregisterScheduledWalk(id: number): void {
+    this.activeScheduledWalks.delete(Number(id));
+  }
+
+  static clearScheduledWalksForUser(userId: number): void {
+    const uid = Number(userId);
+    for (const [id, entry] of this.activeScheduledWalks.entries()) {
+      if (entry.userId === uid) {
+        this.activeScheduledWalks.delete(id);
+      }
+    }
   }
 
   private static hasDueCheckin(nowMs: number): boolean {
@@ -184,7 +269,11 @@ export class WatchdogService {
     userId: number,
     title: string,
     body: string,
-    type: "walk_warning" | "checkin_reminder" | "checkin_missed",
+    type:
+      | "walk_warning"
+      | "checkin_reminder"
+      | "checkin_missed"
+      | "scheduled_walk_reminder",
     data?: Record<string, string>,
   ): Promise<boolean> {
     let delivered = false;
@@ -803,6 +892,49 @@ export class WatchdogService {
           laddersAdvanced = ladderRes.advanced;
         } catch (err) {
           console.warn("[Watchdog] Ladder advancement error:", err);
+        }
+      }
+
+      // 6. Scheduled walk reminders — pure in-memory IST check (0 DB queries outside exact scheduled minute)
+      if (this.activeScheduledWalks.size > 0) {
+        const istDate = new Date(now + IST_OFFSET_MS);
+        const istDayOfWeek = istDate.getUTCDay(); // 0..6 (Sunday=0)
+        const currentIstHHMM = `${String(istDate.getUTCHours()).padStart(2, "0")}:${String(istDate.getUTCMinutes()).padStart(2, "0")}`;
+        const todayIst = `${istDate.getUTCFullYear()}-${String(istDate.getUTCMonth() + 1).padStart(2, "0")}-${String(istDate.getUTCDate()).padStart(2, "0")}`;
+
+        for (const [id, entry] of this.activeScheduledWalks.entries()) {
+          if (
+            entry.lastFiredDateIst !== todayIst &&
+            entry.dayOfWeek.includes(istDayOfWeek) &&
+            entry.timeOfDay.slice(0, 5) === currentIstHHMM
+          ) {
+            const prevFired = entry.lastFiredDateIst;
+            entry.lastFiredDateIst = todayIst;
+            const body = entry.destinationLabel
+              ? `Scheduled walk to ${entry.destinationLabel}. Tap to start your Safe Walk.`
+              : "Your scheduled walk reminder is here. Tap to start your Safe Walk.";
+            try {
+              const delivered = await this.notifyWalker(
+                entry.userId,
+                "Time for your Safe Walk?",
+                body,
+                "scheduled_walk_reminder",
+                {
+                  type: "SCHEDULED_WALK_REMINDER",
+                  scheduledWalkId: String(id),
+                },
+              );
+              if (!delivered) {
+                entry.lastFiredDateIst = prevFired;
+              }
+            } catch (err) {
+              entry.lastFiredDateIst = prevFired;
+              console.warn(
+                `[Watchdog] Scheduled walk reminder #${id} failed:`,
+                err,
+              );
+            }
+          }
         }
       }
 

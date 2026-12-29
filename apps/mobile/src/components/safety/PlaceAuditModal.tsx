@@ -19,6 +19,7 @@ import {
   EnvironmentService,
   PlaceAuditPayload,
 } from '../../services/environmentService';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 interface PlaceAuditModalProps {
   visible: boolean;
@@ -68,6 +69,7 @@ export const PlaceAuditModal: React.FC<PlaceAuditModalProps> = ({
 }) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const [scores, setScores] = useState<Record<AuditFactorKey, number>>(INITIAL_SCORES);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -115,7 +117,10 @@ export const PlaceAuditModal: React.FC<PlaceAuditModalProps> = ({
       }}
     >
       <KeyboardAvoidingView
-        style={styles.backdrop}
+        style={[
+          styles.backdrop,
+          { paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0 },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View
@@ -124,7 +129,8 @@ export const PlaceAuditModal: React.FC<PlaceAuditModalProps> = ({
             {
               backgroundColor: colors.backgroundCard,
               borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, 16),
+              paddingBottom:
+                keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 16),
             },
           ]}
         >

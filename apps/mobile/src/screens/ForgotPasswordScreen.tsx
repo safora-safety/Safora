@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AuthService } from '../services/authService';
 import { Feather } from '../components/common/Icon';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface ForgotPasswordScreenProps {
   navigation: any;
@@ -25,6 +26,7 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
   route,
 }) => {
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const topInset = Math.max(
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
@@ -54,7 +56,7 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.container}
     >
       <StatusBar barStyle="light-content" />
@@ -63,7 +65,9 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
           styles.inner,
           {
             paddingTop: topInset + 14,
-            paddingBottom: Math.max(insets.bottom, 24),
+            paddingBottom:
+              Math.max(insets.bottom, 24) +
+              (Platform.OS === 'android' ? keyboardHeight : 0),
           },
         ]}
         keyboardShouldPersistTaps="handled"
@@ -134,7 +138,7 @@ export const ForgotPasswordScreen: React.FC<ForgotPasswordScreenProps> = ({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#070A11' },
-  inner: { flex: 1, paddingHorizontal: 22 },
+  inner: { flexGrow: 1, paddingHorizontal: 22 },
   backBtn: {
     flexDirection: 'row',
     alignItems: 'center',

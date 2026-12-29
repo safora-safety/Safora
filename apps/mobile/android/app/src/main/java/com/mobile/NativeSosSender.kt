@@ -1,7 +1,6 @@
 package com.mobile
 
 import android.Manifest
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,6 +14,8 @@ import android.location.LocationManager
 import android.media.AudioAttributes
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -23,6 +24,7 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -351,10 +353,10 @@ object NativeSosSender {
                             putExtra(SafeWalkService.EXTRA_FALLBACK_PROMPT_ON_FAIL, true)
                         }
                         val canStartMicFgs = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                            isAppProcessForeground() ||
+                            MainApplication.isMainActivityResumed ||
                             SafeWalkService.isServiceAlive
                         if (!canStartMicFgs) {
-                            Log.i(TAG, "Skipping background mic FGS start on API ${Build.VERSION.SDK_INT}; posting tap-to-record notification")
+                            Log.i(TAG, "Skipping background mic FGS start for source=$effectiveSource on API ${Build.VERSION.SDK_INT}; posting full-screen tap-to-record notification")
                             showTapToRecordAudioNotification(appCtx, alertId)
                         } else {
                             try {
@@ -465,13 +467,7 @@ object NativeSosSender {
     }
 
     private fun isAppProcessForeground(): Boolean {
-        return try {
-            val state = ActivityManager.RunningAppProcessInfo()
-            ActivityManager.getMyMemoryState(state)
-            state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-        } catch (_: Exception) {
-            false
-        }
+        return MainApplication.isMainActivityResumed
     }
 
     private fun isRetryableStatus(code: Int): Boolean {
@@ -953,6 +949,14 @@ object NativeSosSender {
                 promptActivityIntent,
                 pendingFlags,
             )
+            val dismissPending = PendingIntent.getBroadcast(
+                context,
+                AUDIO_PROMPT_REQUEST_CODE + 2,
+                Intent(context, AudioPromptDismissReceiver::class.java).apply {
+                    action = AudioPromptDismissReceiver.ACTION_DISMISS
+                },
+                pendingFlags,
+            )
             val body = "Guardians alerted with live GPS. Tap to start 30s ambient audio recording."
             val canUseFsi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 nm.canUseFullScreenIntent()
@@ -962,31 +966,92 @@ object NativeSosSender {
             if (!canUseFsi) {
                 Log.w(TAG, "USE_FULL_SCREEN_INTENT not granted on API ${Build.VERSION.SDK_INT}; posting heads-up tap notification without fullScreenIntent")
             }
-            val notifBuilder = NotificationCompat.Builder(context, CHANNEL_ID_SOS_STATUS)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("SOS sent — tap to record audio")
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setColor(Color.parseColor("#EF4444"))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
-                .setVibrate(longArrayOf(0L, 180L, 90L, 180L))
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setShowWhen(true)
-                .setOnlyAlertOnce(false)
-                .setAutoCancel(true)
-                .setContentIntent(fullScreenPending)
-                .addAction(
-                    R.drawable.ic_notification,
-                    "Record Audio Now",
-                    recordPending,
-                )
-            if (canUseFsi) {
-                notifBuilder.setFullScreenIntent(fullScreenPending, true)
+            val createBaseBuilder = {
+                NotificationCompat.Builder(context, CHANNEL_ID_SOS_STATUS)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("SOS sent — tap to record audio")
+                    .setContentText(body)
+                    .setColor(Color.parseColor("#EF4444"))
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setVibrate(longArrayOf(0L, 180L, 90L, 180L))
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setShowWhen(true)
+                    .setOnlyAlertOnce(false)
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .setContentIntent(fullScreenPending)
+                    .apply {
+                        if (canUseFsi) {
+                            setFullScreenIntent(fullScreenPending, true)
+                        }
+                    }
             }
-            nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, notifBuilder.build())
-            Log.i(TAG, "Posted heads-up tap-to-record audio notification (alertId=$alertId)")
+            val appCtx = context.applicationContext
+            val postNotificationFallback = {
+                var postedCallStyle = false
+                if (canUseFsi) {
+                    try {
+                        val callerPerson = Person.Builder()
+                            .setName("SAFORA Emergency SOS")
+                            .setImportant(true)
+                            .build()
+                        val callStyleNotif = createBaseBuilder()
+                            .setStyle(
+                                NotificationCompat.CallStyle.forIncomingCall(
+                                    callerPerson,
+                                    dismissPending,
+                                    recordPending,
+                                ),
+                            )
+                            .build()
+                        nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, callStyleNotif)
+                        postedCallStyle = true
+                        Log.i(TAG, "Posted CallStyle incoming-call audio notification fallback (alertId=$alertId)")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "CallStyle notification rejected (${e.message}); falling back to BigTextStyle")
+                    }
+                }
+                if (!postedCallStyle) {
+                    try {
+                        val fallbackNotif = createBaseBuilder()
+                            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                            .addAction(
+                                R.drawable.ic_notification,
+                                "Record Audio Now",
+                                recordPending,
+                            )
+                            .build()
+                        nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, fallbackNotif)
+                        Log.i(TAG, "Posted BigTextStyle tap-to-record audio notification fallback (alertId=$alertId)")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed posting tap-to-record audio notification fallback: ${e.message}")
+                    }
+                }
+            }
+
+            // Try opening the big over-screen prompt directly first so no small notification appears
+            // when the OS/OEM permits launching SosAudioPromptActivity directly.
+            var directLaunchAttempted = false
+            try {
+                appCtx.startActivity(promptActivityIntent)
+                directLaunchAttempted = true
+                Log.i(TAG, "Requested direct SosAudioPromptActivity launch (alertId=$alertId)")
+            } catch (e: Exception) {
+                Log.w(TAG, "Direct SosAudioPromptActivity launch blocked (${e.message}); posting heads-up banner")
+            }
+
+            if (directLaunchAttempted) {
+                // Only fall back to the notification banner if Android 14+ silently blocked BAL
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (!SosAudioPromptActivity.isShowing && !SafeWalkService.isAudioRunning) {
+                        postNotificationFallback()
+                    }
+                }, 700L)
+            } else {
+                postNotificationFallback()
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed showing tap-to-record audio notification: ${e.message}")
         }

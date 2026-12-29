@@ -65,11 +65,13 @@
       <service
         android:name=".SafeWalkService"
         android:foregroundServiceType="location|microphone"
+        android:stopWithTask="false"
         android:exported="false" />
 
       <service
         android:name=".GuardForegroundService"
         android:foregroundServiceType="specialUse"
+        android:stopWithTask="false"
         android:exported="false">
         <property
           android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -101,6 +103,10 @@
 
       <receiver
         android:name=".SaforaWidgetActionReceiver"
+        android:exported="false" />
+
+      <receiver
+        android:name=".AudioPromptDismissReceiver"
         android:exported="false" />
     </application>
 </manifest>

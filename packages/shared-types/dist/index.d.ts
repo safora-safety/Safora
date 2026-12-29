@@ -252,7 +252,7 @@ export interface SosNotification {
     senderId?: string | number;
     senderName: string;
     senderPhone?: string;
-    type: 'sos_alert' | 'test_drill' | 'guardian_request' | 'sos_acked' | 'sos_all_clear' | 'low_battery' | 'walk_soft_notice' | 'walk_warning' | 'checkin_reminder' | 'checkin_missed';
+    type: 'sos_alert' | 'test_drill' | 'guardian_request' | 'sos_acked' | 'sos_all_clear' | 'low_battery' | 'walk_soft_notice' | 'walk_warning' | 'checkin_reminder' | 'checkin_missed' | 'scheduled_walk_reminder';
     title: string;
     body: string;
     latitude: number | null;

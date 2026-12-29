@@ -40,6 +40,7 @@ import {
   onChatMessage,
   onChatRead,
 } from '../../services/socketService';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 const QUICK_REPLIES = [
   'On my way',
@@ -112,6 +113,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const { user } = useAuthStore();
   const [thread, setThread] = useState<ChatThread | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -1066,8 +1068,11 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior="padding"
+        style={[
+          styles.backdrop,
+          { paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0 },
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View
           style={[
@@ -1075,7 +1080,10 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
             {
               backgroundColor: colors.backgroundCard,
               borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, 14),
+              height:
+                Platform.OS === 'android' && keyboardHeight > 0 ? '94%' : '78%',
+              paddingBottom:
+                keyboardHeight > 0 ? 10 : Math.max(insets.bottom, 14),
             },
           ]}
         >
@@ -1126,6 +1134,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
               ref={listRef}
               data={messages}
               keyExtractor={item => `${item.id}-${item.clientId}`}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ paddingVertical: 10, gap: 8 }}
               ListEmptyComponent={
                 <Text
@@ -1331,6 +1340,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
           {!isClosed && !errorMsg && (kind === 'journey' || kind === 'sos') && (
             <ScrollView
               horizontal
+              keyboardShouldPersistTaps="handled"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.quickRow}
             >
@@ -1582,6 +1592,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                   ]}
                   value={input}
                   onChangeText={setInput}
+                  onFocus={() => scheduleScrollToEnd(120)}
                   placeholder="Type a message..."
                   placeholderTextColor={colors.textMuted}
                   maxLength={kind === 'direct' ? 2000 : 500}

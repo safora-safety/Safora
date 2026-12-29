@@ -8,6 +8,7 @@ import {
 } from "../validation/schemas";
 import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
+import { WatchdogService } from "../services/watchdogService";
 import { ScheduledWalk } from "@safora/shared-types";
 
 const MAX_SCHEDULED_WALKS = 20;
@@ -109,10 +110,15 @@ router.post(
         ],
       );
 
+      const row = result.rows[0];
+      if (row.active) {
+        WatchdogService.registerScheduledWalk(row);
+      }
+
       res.status(201).json({
         success: true,
         message: "Scheduled walk reminder created",
-        scheduledWalk: mapRow(result.rows[0]),
+        scheduledWalk: mapRow(row),
       });
     } catch (err) {
       next(err);
@@ -181,10 +187,17 @@ router.patch(
         ],
       );
 
+      const row = result.rows[0];
+      if (row.active) {
+        WatchdogService.registerScheduledWalk(row);
+      } else {
+        WatchdogService.unregisterScheduledWalk(id);
+      }
+
       res.status(200).json({
         success: true,
         message: "Scheduled walk updated",
-        scheduledWalk: mapRow(result.rows[0]),
+        scheduledWalk: mapRow(row),
       });
     } catch (err) {
       next(err);
@@ -208,6 +221,8 @@ router.delete(
       if (result.rows.length === 0) {
         throw new AppError("Scheduled walk not found", 404);
       }
+
+      WatchdogService.unregisterScheduledWalk(id);
 
       res.status(200).json({
         success: true,

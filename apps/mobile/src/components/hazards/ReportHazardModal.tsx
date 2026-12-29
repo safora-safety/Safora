@@ -29,6 +29,7 @@ import { navigationRef } from '../../navigation/RootNavigator';
 import { OpenMapView, OpenMapViewRef } from '../map/OpenMapView';
 import { HazardCategoryChips } from './HazardCategoryChips';
 import { Feather } from '../common/Icon';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 interface ReportHazardModalProps {
   visible: boolean;
@@ -60,6 +61,7 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const { isGuest } = useAuthStore();
   const [category, setCategory] = useState<HazardCategory>('lighting');
   const [customCategoryTitle, setCustomCategoryTitle] = useState('');
@@ -514,7 +516,10 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
       }}
     >
       <KeyboardAvoidingView
-        style={styles.modalOverlay}
+        style={[
+          styles.modalOverlay,
+          { paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0 },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View
@@ -546,7 +551,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.form}
+            contentContainerStyle={[styles.form, { paddingBottom: 24 }]}
+            keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             scrollEnabled={!isMapInteracting}
           >
@@ -1301,7 +1307,8 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
               styles.footer,
               {
                 borderTopColor: colors.border,
-                paddingBottom: Math.max(insets.bottom, 16) + 8,
+                paddingBottom:
+                  keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 16) + 8,
               },
             ]}
           >

@@ -64,6 +64,7 @@ import {
 } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface SettingsScreenProps {
   navigation: any;
@@ -73,6 +74,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   navigation,
 }) => {
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const topInset = Math.max(
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
@@ -573,8 +575,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleConfigureVolumeTrigger = () => {
     Alert.alert(
-      'Accessibility Service Disclosure',
-      'Safora Volume Panic Trigger listens ONLY for the hardware key sequence Volume Up → Volume Up → Volume Down within 1.5 seconds.\n\nIt cannot read your screen content, messages, passwords, or apps (canRetrieveWindowContent is strictly disabled). Normal volume control continues to work.\n\nAndroid 13+ sideloaded APK note: If the toggle is grayed out as "Restricted Settings", open App Info → ⋮ (top right) → Allow restricted settings, then return here.\n\nOpen Android Accessibility Settings to toggle it?',
+      'Emergency Button & Volume Trigger',
+      'Turning on Safora Emergency Trigger gives you two quick ways to send SOS:\n\n• Press Volume Up → Up → Down quickly (within 1.5s)\n• Optional floating Accessibility button for 1-tap SOS from any screen\n\nSafora never reads your screen, messages, or passwords. Normal volume controls keep working.\n\nTips:\n• If the toggle is grayed out ("Restricted Settings"), open App Info → ⋮ → Allow restricted settings.\n• Set Battery to Unrestricted / Auto-start so your phone does not turn it off automatically.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -2217,6 +2219,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           style={{
             flex: 1,
             backgroundColor: 'rgba(0,0,0,0.75)',
+            paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0,
           }}
         >
           <ScrollView
@@ -2422,6 +2425,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           style={{
             flex: 1,
             backgroundColor: 'rgba(0,0,0,0.78)',
+            paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0,
           }}
         >
           <ScrollView
@@ -2563,6 +2567,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           style={{
             flex: 1,
             backgroundColor: 'rgba(0,0,0,0.75)',
+            paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0,
           }}
         >
           <ScrollView

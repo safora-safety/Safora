@@ -43,6 +43,7 @@ import {
   syncNativeSosConfig,
 } from '../services/nativeTriggersService';
 import { Feather } from '../components/common/Icon';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface Contact {
   id: string;
@@ -67,6 +68,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   isFocused = true,
 }) => {
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const topInset = Math.max(
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
@@ -1056,7 +1058,10 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { paddingBottom: 40 },
+          {
+            paddingBottom:
+              40 + (Platform.OS === 'android' ? keyboardHeight : 0),
+          },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}

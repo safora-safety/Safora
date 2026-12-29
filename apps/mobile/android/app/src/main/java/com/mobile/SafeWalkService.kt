@@ -1,6 +1,5 @@
 package com.mobile
 
-import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -119,6 +118,7 @@ class SafeWalkService : Service(), LocationListener {
         const val EXTRA_AUTH_TOKEN = "auth_token"
         const val EXTRA_ALERT_ID = "alert_id"
         const val EXTRA_FALLBACK_PROMPT_ON_FAIL = "fallback_prompt_on_fail"
+        const val EXTRA_INITIATED_BY_JS = "initiated_by_js"
         const val EXTRA_REMAINING_DISTANCE = "remaining_distance"
         const val EXTRA_REMAINING_SECONDS = "remaining_seconds"
 
@@ -355,6 +355,7 @@ class SafeWalkService : Service(), LocationListener {
                 val rawAlertId = intent.getStringExtra(EXTRA_ALERT_ID) ?: "emergency"
                 val token = intent.getStringExtra(EXTRA_AUTH_TOKEN)
                 val fallbackPromptOnFail = intent.getBooleanExtra(EXTRA_FALLBACK_PROMPT_ON_FAIL, false)
+                val initiatedByJs = intent.getBooleanExtra(EXTRA_INITIATED_BY_JS, false)
                 if (!token.isNullOrEmpty()) {
                     setAuthToken(token)
                 } else if (authToken.isEmpty()) {
@@ -368,7 +369,7 @@ class SafeWalkService : Service(), LocationListener {
                     synchronized(pendingChunksLock) { pendingNativeChunks.clear() }
                 }
                 if (ensureAudioForegroundNotification()) {
-                    val startedPath = startLockScreenAudio(safeAlertId)
+                    val startedPath = startLockScreenAudio(safeAlertId, initiatedByJs)
                     if (startedPath != null) {
                         NativeSosSender.cancelTapToRecordAudioNotification(applicationContext)
                     } else {
@@ -1060,13 +1061,7 @@ class SafeWalkService : Service(), LocationListener {
     }
 
     private fun isAppProcessForeground(): Boolean {
-        return try {
-            val info = ActivityManager.RunningAppProcessInfo()
-            ActivityManager.getMyMemoryState(info)
-            info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-        } catch (_: Exception) {
-            false
-        }
+        return MainApplication.isMainActivityResumed
     }
 
     /**
@@ -1583,7 +1578,7 @@ class SafeWalkService : Service(), LocationListener {
     }
 
     // Dual-Sink Audio Engine: Slices 5s encoded chunks over OkHttp/JS and saves unbroken master WAV
-    fun startLockScreenAudio(alertId: String): String? {
+    fun startLockScreenAudio(alertId: String, initiatedByJs: Boolean = false): String? {
         var localWakeLock: PowerManager.WakeLock? = null
         var localRecord: AudioRecord? = null
         var localGen = 0L
@@ -1661,6 +1656,7 @@ class SafeWalkService : Service(), LocationListener {
 
             isRecordingAudio = true
             val capturedStartAlertId = resolveActiveAlertId(safeAlertId)
+            val capturedInitiatedByJs = initiatedByJs
             val threadWakeLock = localWakeLock
             val threadRecord = localRecord
             val threadGen = localGen
@@ -1931,11 +1927,14 @@ class SafeWalkService : Service(), LocationListener {
                             }
                         }
 
+                        // Native-triggered recordings (volume, shake, tile, widget, notification)
+                        // have no JS AudioRecorderService listener, so Kotlin MUST always upload
+                        // the pristine, seekable 30s master WAV itself.
                         val shouldUploadMasterNatively =
                             masterSuccess &&
                                 audioFailureReason == null &&
                                 isValidRealAlertId(resolvedAlertId) &&
-                                !isAppProcessForeground() &&
+                                (!capturedInitiatedByJs || !isAppProcessForeground()) &&
                                 localFile.exists()
 
                         if (shouldUploadMasterNatively) {

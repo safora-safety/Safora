@@ -608,6 +608,7 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
             val intent = Intent(reactContext, SafeWalkService::class.java).apply {
                 action = SafeWalkService.ACTION_RECORD_AUDIO
                 putExtra(SafeWalkService.EXTRA_ALERT_ID, alertId)
+                putExtra(SafeWalkService.EXTRA_INITIATED_BY_JS, true)
                 if (!authToken.isNullOrEmpty()) {
                     putExtra(SafeWalkService.EXTRA_AUTH_TOKEN, authToken)
                 }

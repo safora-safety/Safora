@@ -576,6 +576,7 @@ describe("V2 Phase 3 — Full Escalation Engine", () => {
       const dbSpy = jest.spyOn(db, "query").mockResolvedValue({ rows: [] } as any);
       (WatchdogService as any).activeJourneys.clear();
       (WatchdogService as any).activeCheckins.clear();
+      (WatchdogService as any).activeScheduledWalks.clear();
       (WatchdogService as any).bootstrapped = true;
       (EscalationService as any).activeLadders.clear();
 
@@ -597,6 +598,77 @@ describe("V2 Phase 3 — Full Escalation Engine", () => {
       expect(dbSpy).toHaveBeenCalled();
       WatchdogService.unregisterCheckin(9001);
       WatchdogService.unregisterCheckin(9002);
+    });
+
+    it("Scheduled walk reminder uses 0 DB queries outside IST minute and fires once when matched", async () => {
+      // 2026-12-28T18:30:00Z === 2026-12-29 00:00 IST (Tuesday, dayOfWeek = 2)
+      const matchedUtcMs = Date.parse("2026-12-28T18:30:00.000Z");
+      const dateNowSpy = jest.spyOn(Date, "now");
+      const dbSpy = jest
+        .spyOn(db, "query")
+        .mockResolvedValue({ rows: [{ fcm_token: "fcm-sw-1" }] } as any);
+      const notifSpy = jest
+        .spyOn(SosRepository, "createNotification")
+        .mockResolvedValue({ id: 700 } as any);
+      const fcmSpy = jest
+        .spyOn(FirebaseService, "sendSafetyAlert")
+        .mockResolvedValue({ successCount: 1, failureCount: 0 });
+
+      (WatchdogService as any).activeJourneys.clear();
+      (WatchdogService as any).activeCheckins.clear();
+      (WatchdogService as any).activeScheduledWalks.clear();
+      (WatchdogService as any).bootstrapped = true;
+      (EscalationService as any).activeLadders.clear();
+
+      WatchdogService.registerScheduledWalk({
+        id: 77,
+        user_id: 42,
+        destination_label: "Home",
+        day_of_week: [2],
+        time_of_day: "00:00:00",
+      });
+
+      // 1. One minute earlier in IST (Monday 23:59) -> 0 DB queries
+      dateNowSpy.mockReturnValue(matchedUtcMs - 60_000);
+      await WatchdogService.scan();
+      expect(dbSpy).not.toHaveBeenCalled();
+      expect(notifSpy).not.toHaveBeenCalled();
+
+      // 2. Wrong IST day (Wednesday 00:00) -> 0 DB queries
+      dateNowSpy.mockReturnValue(matchedUtcMs + 24 * 60 * 60_000);
+      await WatchdogService.scan();
+      expect(dbSpy).not.toHaveBeenCalled();
+      expect(notifSpy).not.toHaveBeenCalled();
+
+      // 3. Exact IST day + minute -> fires once
+      dateNowSpy.mockReturnValue(matchedUtcMs);
+      await WatchdogService.scan();
+      expect(notifSpy).toHaveBeenCalledTimes(1);
+      expect(notifSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 42,
+          type: "scheduled_walk_reminder",
+          title: "Time for your Safe Walk?",
+          body: "Scheduled walk to Home. Tap to start your Safe Walk.",
+        }),
+      );
+      expect(fcmSpy).toHaveBeenCalledWith(
+        ["fcm-sw-1"],
+        expect.objectContaining({
+          title: "Time for your Safe Walk?",
+          data: { type: "SCHEDULED_WALK_REMINDER", scheduledWalkId: "77" },
+        }),
+      );
+
+      // 4. Second tick within the same IST minute -> NO duplicate send and 0 extra DB queries
+      const dbCallsAfterFire = dbSpy.mock.calls.length;
+      dateNowSpy.mockReturnValue(matchedUtcMs + 30_000);
+      await WatchdogService.scan();
+      expect(notifSpy).toHaveBeenCalledTimes(1);
+      expect(dbSpy.mock.calls.length).toBe(dbCallsAfterFire);
+
+      WatchdogService.clearScheduledWalksForUser(42);
+      expect((WatchdogService as any).activeScheduledWalks.size).toBe(0);
     });
   });
 

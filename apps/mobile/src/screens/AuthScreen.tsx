@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../store/authStore';
 import { GoogleLogo } from '../components/common/GoogleLogo';
 import { Feather } from '../components/common/Icon';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface AuthScreenProps {
   navigation: any;
@@ -26,6 +27,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   route,
 }) => {
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const topInset = Math.max(
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
@@ -128,7 +130,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.container}
     >
       <StatusBar barStyle="light-content" />
@@ -138,7 +140,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           styles.scrollContent,
           {
             paddingTop: topInset + 12,
-            paddingBottom: Math.max(insets.bottom, 24),
+            paddingBottom:
+              Math.max(insets.bottom, 24) +
+              (Platform.OS === 'android' ? keyboardHeight : 0),
           },
         ]}
         keyboardShouldPersistTaps="handled"

@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AuthService } from '../services/authService';
 import { useAuthStore } from '../store/authStore';
 import { Feather } from '../components/common/Icon';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface ResetPasswordScreenProps {
   navigation: any;
@@ -27,6 +28,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
   route,
 }) => {
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const topInset = Math.max(
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
@@ -106,7 +108,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={styles.container}
     >
       <StatusBar barStyle="light-content" />
@@ -115,7 +117,9 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({
           styles.inner,
           {
             paddingTop: topInset + 14,
-            paddingBottom: Math.max(insets.bottom, 24),
+            paddingBottom:
+              Math.max(insets.bottom, 24) +
+              (Platform.OS === 'android' ? keyboardHeight : 0),
           },
         ]}
         keyboardShouldPersistTaps="handled"

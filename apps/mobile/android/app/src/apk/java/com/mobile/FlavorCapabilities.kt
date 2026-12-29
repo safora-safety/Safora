@@ -30,17 +30,36 @@ object FlavorCapabilities {
     }
 
     fun isVolumeTriggerEnabled(context: Context): Boolean {
-        return try {
+        val pkg = context.packageName
+        val fullName = VolumePanicAccessibilityService::class.java.name
+        val shortName = ".VolumePanicAccessibilityService"
+
+        try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-                ?: return false
-            val expectedClass = "${context.packageName}.VolumePanicAccessibilityService"
-            val enabledServices = am.getEnabledAccessibilityServiceList(
-                AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
-            )
-            enabledServices.any {
-                it.resolveInfo.serviceInfo.packageName == context.packageName &&
-                    (it.resolveInfo.serviceInfo.name == expectedClass ||
-                        it.resolveInfo.serviceInfo.name == ".VolumePanicAccessibilityService")
+            if (am != null) {
+                val enabledServices = am.getEnabledAccessibilityServiceList(
+                    AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
+                )
+                val matched = enabledServices.any {
+                    it.resolveInfo.serviceInfo.packageName == pkg &&
+                        (it.resolveInfo.serviceInfo.name == fullName ||
+                            it.resolveInfo.serviceInfo.name == shortName)
+                }
+                if (matched) return true
+            }
+        } catch (_: Exception) {}
+
+        // Fallback: check Settings.Secure directly in case OEM memory cleanup momentarily restarted the service
+        return try {
+            val enabledRaw = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            ) ?: return false
+            val expectedFull = "$pkg/$fullName"
+            val expectedShort = "$pkg/$shortName"
+            enabledRaw.split(':').any { entry ->
+                entry.equals(expectedFull, ignoreCase = true) ||
+                    entry.equals(expectedShort, ignoreCase = true)
             }
         } catch (_: Exception) {
             false

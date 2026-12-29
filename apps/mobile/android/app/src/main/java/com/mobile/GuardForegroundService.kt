@@ -1,5 +1,6 @@
 package com.mobile
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -48,6 +49,9 @@ class GuardForegroundService : Service(), SensorEventListener {
         private const val SHAKE_COOLDOWN_MS = 4000L
         private const val SHAKE_COUNT_REQUIRED = 3
 
+        private const val RESTART_ALARM_REQUEST_CODE = 109
+        private const val RESTART_DELAY_MS = 1500L
+
         @Volatile
         var isRunning: Boolean = false
             private set
@@ -55,6 +59,55 @@ class GuardForegroundService : Service(), SensorEventListener {
         @Volatile
         var isShakeEnabled: Boolean = false
             private set
+
+        private fun buildRestartPendingIntent(context: Context, extraFlags: Int): PendingIntent? {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, GuardForegroundService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_SHAKE_ENABLED, SecureTokenStore.isShakeEnabled(appCtx))
+            }
+            val flags = extraFlags or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(appCtx, RESTART_ALARM_REQUEST_CODE, intent, flags)
+            } else {
+                PendingIntent.getService(appCtx, RESTART_ALARM_REQUEST_CODE, intent, flags)
+            }
+        }
+
+        internal fun cancelRestartAlarm(context: Context) {
+            try {
+                val appCtx = context.applicationContext
+                val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val pi = buildRestartPendingIntent(appCtx, PendingIntent.FLAG_NO_CREATE) ?: return
+                am.cancel(pi)
+                pi.cancel()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed cancelling Guard restart alarm: ${e.message}")
+            }
+        }
+
+        private fun scheduleRestartAlarm(context: Context) {
+            try {
+                val appCtx = context.applicationContext
+                val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val pi = buildRestartPendingIntent(appCtx, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+                val triggerAtMs = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "setAndAllowWhileIdle failed (${e.message}); falling back to AlarmManager.set")
+                        am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
+                    }
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
+                }
+                Log.i(TAG, "Scheduled Guard Mode restart alarm in ${RESTART_DELAY_MS}ms")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed scheduling Guard restart alarm: ${e.message}")
+            }
+        }
     }
 
     private var sensorManager: SensorManager? = null
@@ -104,6 +157,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         when (intent.action) {
             ACTION_STOP -> {
                 SecureTokenStore.setGuardEnabled(applicationContext, false)
+                cancelRestartAlarm(applicationContext)
                 stopShakeListener()
                 isRunning = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -129,6 +183,7 @@ class GuardForegroundService : Service(), SensorEventListener {
                 return START_STICKY
             }
             ACTION_START -> {
+                cancelRestartAlarm(applicationContext)
                 val shake = intent.getBooleanExtra(
                     EXTRA_SHAKE_ENABLED,
                     SecureTokenStore.isShakeEnabled(applicationContext),
@@ -178,9 +233,14 @@ class GuardForegroundService : Service(), SensorEventListener {
         val hasToken = SecureTokenStore.getToken(applicationContext).isNotBlank()
         val hasRefresh = SecureTokenStore.getRefreshToken(applicationContext).isNotBlank()
         if (!SecureTokenStore.isGuardEnabled(applicationContext) || (!hasToken && !hasRefresh)) {
+            cancelRestartAlarm(applicationContext)
             stopShakeListener()
             isRunning = false
             stopSelf()
+        } else {
+            // Schedule an inexact wake-up restart for OEMs (Transsion/Infinix/Tecno/Xiaomi)
+            // that terminate foreground services when the user swipes the app from Recents.
+            scheduleRestartAlarm(applicationContext)
         }
         super.onTaskRemoved(rootIntent)
     }

@@ -16,6 +16,7 @@ import { useTheme } from '../../theme/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SosService } from '../../services/sosService';
 import { Feather, FontAwesome5 } from '../common/Icon';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 export interface EditableContact {
   id?: string;
@@ -60,6 +61,7 @@ export const ContactModal: React.FC<ContactModalProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -214,7 +216,10 @@ export const ContactModal: React.FC<ContactModalProps> = ({
       }}
     >
       <KeyboardAvoidingView
-        style={styles.modalOverlay}
+        style={[
+          styles.modalOverlay,
+          { paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0 },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View
@@ -248,7 +253,8 @@ export const ContactModal: React.FC<ContactModalProps> = ({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.form}
+            contentContainerStyle={[styles.form, { paddingBottom: 24 }]}
+            keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             {formError && (
@@ -553,7 +559,8 @@ export const ContactModal: React.FC<ContactModalProps> = ({
               styles.footer,
               {
                 borderTopColor: colors.border,
-                paddingBottom: Math.max(insets.bottom, 16) + 8,
+                paddingBottom:
+                  keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 16) + 8,
               },
             ]}
           >

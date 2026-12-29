@@ -56,6 +56,7 @@ export async function triggerSOS(
       "quick_tile",
       "widget",
       "volume_pattern",
+      "accessibility_button",
     ]);
     const source = isTest
       ? "test"

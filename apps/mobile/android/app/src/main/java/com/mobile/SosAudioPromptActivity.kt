@@ -28,6 +28,10 @@ class SosAudioPromptActivity : Activity() {
 
     companion object {
         private const val TAG = "SosAudioPromptActivity"
+
+        @Volatile
+        var isShowing: Boolean = false
+            private set
     }
 
     private var alertId: String = "emergency"
@@ -174,6 +178,22 @@ class SosAudioPromptActivity : Activity() {
             ),
         )
         setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isShowing = true
+        NativeSosSender.cancelTapToRecordAudioNotification(applicationContext)
+    }
+
+    override fun onPause() {
+        isShowing = false
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        isShowing = false
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent?) {
