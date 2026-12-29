@@ -16,6 +16,7 @@ import {
   Platform,
   NativeModules,
   Keyboard,
+  Share,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -58,6 +59,7 @@ import { SosService } from '../services/sosService';
 import { AudioRecorderService } from '../services/audioRecorderService';
 import { SirenService } from '../services/sirenService';
 import { getAccessToken } from '../services/tokenService';
+import { apiClient } from '../services/apiClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { joinJourneyRoom, leaveJourneyRoom } from '../services/socketService';
 import { useAuthStore } from '../store/authStore';
@@ -161,6 +163,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     initialDestination ? 600 : 0,
   );
   const [isCalculatingRoute, setIsCalculatingRoute] = useState(false);
+  const [isSharingLink, setIsSharingLink] = useState(false);
+  const sharingLinkRef = useRef(false);
   const [selectedMode, setSelectedMode] = useState<TransportMode>(
     initialMode || 'walk',
   );
@@ -1253,6 +1257,47 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     }
   };
 
+  const handleShareTrackingLink = async () => {
+    const activeId = journeyIdRef.current;
+    if (!activeId || sharingLinkRef.current) return;
+    sharingLinkRef.current = true;
+    setIsSharingLink(true);
+    try {
+      const res = await apiClient.post(`/journeys/${activeId}/tracking-links`, {
+        expiresInHours: 4,
+      });
+      if (
+        !useJourneyStore.getState().isActive ||
+        journeyIdRef.current !== activeId
+      ) {
+        return;
+      }
+      const shareUrl = res.data?.shareUrl;
+      if (!shareUrl) {
+        Alert.alert('Could not create link', 'Please try again.');
+        return;
+      }
+      await Share.share(
+        Platform.OS === 'ios'
+          ? {
+              message: 'Track my live Safora Safe Journey (expires in 4h):',
+              url: shareUrl,
+            }
+          : {
+              message: `Track my live Safora Safe Journey (expires in 4h): ${shareUrl}`,
+            },
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Could not create link',
+        err?.response?.data?.message || 'Check your connection and try again.',
+      );
+    } finally {
+      sharingLinkRef.current = false;
+      setIsSharingLink(false);
+    }
+  };
+
   const handleCancelWalk = () => {
     if (journeyActionInFlightRef.current) return;
     const journeyLabel = getJourneyLabel(
@@ -1848,6 +1893,33 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
               </>
             )}
           </View>
+        )}
+
+        {/* Floating Share Live Link Pill (active walk only — keeps bottom bar strictly 3 controls) */}
+        {isActive && (
+          <TouchableOpacity
+            style={[
+              styles.recenterFab,
+              {
+                backgroundColor: colors.backgroundCard,
+                borderColor: colors.border,
+                bottom: 84,
+                right: 16,
+                opacity: isSharingLink ? 0.6 : 1,
+              },
+            ]}
+            onPress={handleShareTrackingLink}
+            disabled={isSharingLink}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Share live web tracking link"
+          >
+            {isSharingLink ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <Feather name="share-2" size={17} color={colors.primary} />
+            )}
+          </TouchableOpacity>
         )}
 
         {/* Recenter Live GPS Button */}

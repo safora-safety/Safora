@@ -1,8 +1,8 @@
 # Safora Documentation – Version 2 (Product)
 
-> **Status: Implemented (V2 Phases 0–8, version `2.0.0`).** V2 builds on [`../v1/`](../v1/README.md), the frozen V1 baseline. All core V2 phases are implemented in the repository; deferred / intentionally left out items are `TRK-6` (web tracking link), `ADM-5` (112/CAD connector), `MAP-2` (hosted PMTiles packs), dormant `AGE-2` (`parent_links` awaiting legal review), and `PUB-1..5` (legal docs, grievance officer, paid hosting, backups, legal review).
+> **Status: Implemented (V2 Phases 0–9, version `2.0.0`).** V2 builds on [`../v1/`](../v1/README.md), the frozen V1 baseline. All buildable V2 items are now implemented in the repository, including `TRK-6` (guardian web live-tracking links), `PUB-5` (in-app "Report a Problem" queue), `MAP-8` (client geohash proximity push), `sos-escalation-notice` / `new-device-login` email triggers, extended DB retention purges, and manual OASIS CAP 1.2 XML export (`/api/sos/:id/cap`).
 >
-> **Updated 22 September 2026 and October 2026:** the moderator role with an abuse-flag queue (SEC-10), an escalation ladder (TRK-11), a battery dead-man's switch (TRK-10), "walk with me" (TRK-12), scheduled walks (TRK-13), a chat duress code word (CHT-4), verified "safe stops" (MAP-7b), a reporter trust score (MAP-9c), duplicate detection (MAP-9d), a photo EXIF check (MAP-9e), vibration-pattern accessibility (LOC-5), a `parent-of` relationship (AGE-2, dormant), a forensic PDF dossier (ADM-4), weather and earthquake data (WX-1 to WX-3), encrypted safety codes (`011`), profile avatars and 7-day admin-reviewed account deletion (`010`). **Deferred / intentionally left out:** `ADM-5` (112 ERSS / CAD connector), `TRK-6`, `MAP-2`, dormant `AGE-2`, and `PUB-1..5`. **Dropped:** the `volunteer_responder` role and all institution-scoped features.
+> **Updated December 2026:** Added migration `013_support_reports_and_tracking_links.sql`, split Accessibility services in the `apk` flavor into `Safora Volume Trigger` + `Safora Quick SOS Button` (excluded in `play` flavor for Play Protect & UPI compatibility), switched `applicationId` to `in.amankunwar.safora`, replaced `CallStyle` audio fallback with `BigTextStyle` (`Record Audio Now` / `Dismiss`), removed unused MapLibre code in `OpenMapView.tsx`, and added the explicit real-world blockers table below.
 
 ## What V2 Changes
 
@@ -42,15 +42,28 @@ flowchart LR
 
 ## Current Implementation Notes
 
-- **Migrations:** custom idempotent runner (`apps/backend/scripts/migrate.ts`), 11 SQL files (`001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`); 32 unique app/migration tables (35 total in Neon including 3 PostGIS built-ins: `geography_columns`, `geometry_columns`, `spatial_ref_sys`).
-- **API contract:** live OpenAPI 3.0.3 spec in [`apps/backend/src/docs/openapi.yaml`](../../apps/backend/src/docs/openapi.yaml) (131 paths / 146 operations).
+- **Migrations:** custom idempotent runner (`apps/backend/scripts/migrate.ts`), 13 SQL files (`001_report_confirmations_and_abuse_flags.sql` through `013_support_reports_and_tracking_links.sql`); adds `support_reports` (`PUB-5`) and `tracking_links` (`TRK-6`).
 - **Roles:** `'user' | 'moderator' | 'admin'`.
 - **Hazard categories:** 11 categories including `damaged_bridge`.
-- **Map basemaps:** active client default/street basemap is key-free Esri `World_Street_Map` (`.dark-canvas-tiles` CSS inversion in dark mode, full color in light/street mode); no CARTO URLs in `src`. (`geoController.ts` still retains OpenFreeMap defaults and `OpenMapView.tsx` retains unused MapLibre fallback code.)
-- **Mobile navigation & weather:** 5th bottom tab `Chat` (`ChatScreen.tsx`); `SafeWalkScreen.tsx` has only SOS, Hold to Complete, Cancel. Home shows animated `WeatherGreetingCard` (no location/score inside card, no weather/advisory banner on `MapScreen`), with direct Open-Meteo fallback in `environmentService.ts`.
-- **Admin live audio:** auto-play disabled in `SocketContext.tsx` (chunks buffered for on-demand playback); `AudioPlayer.tsx` resumes suspended `AudioContext`, falls back to `audio.seekable`, resets `isPlaying` on error, keyed by URL/id.
-- **Automated tests:** 35 suites, 300 tests (backend 21/220, frontend 3/15, mobile 11/65).
-- **Deferred / intentionally left out:** `TRK-6`, `ADM-5`, `MAP-2`, dormant `AGE-2`, `PUB-1..5`.
+- **Map basemaps:** active client default/street basemap is key-free Esri `World_Street_Map` (`.dark-canvas-tiles` CSS inversion in dark mode, full color in light/street mode); unused MapLibre GL code was removed from `OpenMapView.tsx`.
+- **Mobile navigation & weather:** 5th bottom tab `Chat` (`ChatScreen.tsx`); `SafeWalkScreen.tsx` keeps the 3 bottom controls (SOS, Hold to Complete, Cancel) plus a floating `Share Live Link` icon button during active walks. Home shows animated `WeatherGreetingCard` with direct Open-Meteo fallback.
+- **Notifications & push topics:** `safety_alerts_v2` high-priority channel; foreground notifications render in Android's tray via `SafeWalkServiceModule.showLocalNotification`; mobile subscribes to `advisory-uttarakhand` (manual admin, USGS, and Sachet pushes) and `hazard_<geohash>` (nearby severity 4–5 reports).
+- **Android distribution:** `applicationId "in.amankunwar.safora"`, permanent release keystore signing. **`play` flavor** excludes Accessibility services to avoid India's Play Protect Enhanced Fraud Protection block and UPI/banking app conflicts; **`apk` flavor** keeps opt-in `Safora Volume Trigger` and `Safora Quick SOS Button` separately.
+
+### Still Blocked Outside Code (Real Problems)
+
+| Item | Real Problem / Blocker |
+|---|---|
+| **`PUB-2` Always-on hosting** | Free Render sleeps after 15 min idle and free Neon suspends after 5 min (100 CU-hr/mo cap). Eliminating cold-start latency on first SOS requires a paid always-on backend + DB plan. |
+| **`PUB-4` Legal review & `AGE-2` Teen Mode** | India's DPDP Act requires verifiable parental consent and legal review for under-18 tracking, audio recording, and chat. `parent_links` stays safely dormant until qualified legal review completes. |
+| **`ADM-5` Live 112 ERSS / CAD integration** | Manual OASIS CAP 1.2 XML export (`/api/sos/:id/cap`) is implemented, but real-time dispatch into 112 ERSS requires official government/police authorization and credentials. |
+| **`MAP-2` Hosted PMTiles offline packs** | Building/serving full Uttarakhand PMTiles region packs requires object storage / CDN hosting costs and bandwidth outside free tiers. |
+| **`MAP-6` `exclude_polygons` routing** | Free routing tiers (Stadia / ORS / OSRM) cap or disallow dynamic hazard-polygon avoidance per request; upgrading needs paid routing or self-hosted Valhalla. |
+| **Android `AccessibilityService` on sideloaded APKs** | Google Play prohibits non-disability apps from using `AccessibilityService`; in India, Play Protect Enhanced Fraud Protection blocks sideloaded APKs declaring `BIND_ACCESSIBILITY_SERVICE`, and PhonePe/GPay/bank apps pause when any sideloaded Accessibility service is ON. Use the `play` flavor for everyday users (Shake, Widget, Quick Settings Tile, Lock-screen SOS). |
+| **Google Play Store publishing** | Requires a \$25 one-time Play Console registration fee (free alternatives: Indus Appstore, Samsung Galaxy Store, GitHub Releases). |
+| **iOS app** | Requires macOS/Xcode build hardware and a \$99/yr Apple Developer Program membership. |
+| **Cloudinary SOS audio & 24-month inactive-account purges** | Database retention purges are implemented (`RetentionService.purgeAllExpired`), while binary Cloudinary deletion and inactive-account removal remain manual until `PUB-4` legal retention periods are confirmed. |
+| **`ENG-3` Maestro E2E & `ENG-8` DB restore drill** | Requires physical multi-device test runs and a scheduled Neon backup/restore drill outside code. |
 
 ## Status Labels
 

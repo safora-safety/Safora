@@ -50,6 +50,7 @@ internal object NativeAuthRefresher {
                 if (SafeWalkService.latestAuthToken == failedAccessToken) {
                     SafeWalkService.latestAuthToken = ""
                 }
+                disableGuardAfterSessionLoss(appCtx)
                 return RefreshResult.Rejected
             }
             val bodyJson = JSONObject().apply {
@@ -115,6 +116,7 @@ internal object NativeAuthRefresher {
                                     if (SafeWalkService.latestAuthToken == failedAccessToken) {
                                         SafeWalkService.latestAuthToken = ""
                                     }
+                                    disableGuardAfterSessionLoss(appCtx)
                                 }
                                 RefreshResult.Rejected
                             }
@@ -133,5 +135,22 @@ internal object NativeAuthRefresher {
                 RefreshResult.TransientFailure
             }
         }
+    }
+
+    private fun disableGuardAfterSessionLoss(appCtx: Context) {
+        try {
+            SecureTokenStore.setGuardEnabled(appCtx, false)
+            GuardForegroundService.cancelRestartAlarm(appCtx)
+            if (GuardForegroundService.isRunning) {
+                val stopIntent = android.content.Intent(appCtx, GuardForegroundService::class.java).apply {
+                    action = GuardForegroundService.ACTION_STOP
+                }
+                try {
+                    appCtx.startService(stopIntent)
+                } catch (_: IllegalStateException) {
+                    appCtx.stopService(stopIntent)
+                }
+            }
+        } catch (_: Exception) {}
     }
 }

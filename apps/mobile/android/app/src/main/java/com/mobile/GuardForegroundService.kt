@@ -40,6 +40,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         const val ACTION_SOS = "com.mobile.action.GUARD_SOS"
         const val ACTION_SET_SHAKE = "com.mobile.action.GUARD_SET_SHAKE"
         const val EXTRA_SHAKE_ENABLED = "shake_enabled"
+        const val EXTRA_IS_AUTO_RESTART = "is_auto_restart"
 
         // dt-normalized low-pass gravity filter (~0.32Hz cutoff preserves brisk 1.5–6Hz wrist shakes)
         private const val GRAVITY_FILTER_TAU_SEC = 0.50f
@@ -60,11 +61,37 @@ class GuardForegroundService : Service(), SensorEventListener {
         var isShakeEnabled: Boolean = false
             private set
 
+        internal fun ensureRunningIfEnabled(context: Context) {
+            try {
+                val appCtx = context.applicationContext
+                if (isRunning) return
+                if (!SecureTokenStore.isGuardEnabled(appCtx)) return
+                val hasToken = SecureTokenStore.getToken(appCtx).isNotBlank()
+                val hasRefresh = SecureTokenStore.getRefreshToken(appCtx).isNotBlank()
+                if (!hasToken && !hasRefresh) return
+                val intent = Intent(appCtx, GuardForegroundService::class.java).apply {
+                    action = ACTION_START
+                    putExtra(EXTRA_SHAKE_ENABLED, SecureTokenStore.isShakeEnabled(appCtx))
+                    putExtra(EXTRA_IS_AUTO_RESTART, true)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    appCtx.startForegroundService(intent)
+                } else {
+                    appCtx.startService(intent)
+                }
+                Log.i(TAG, "Restored Guard Mode service (was enabled in preferences)")
+            } catch (e: Exception) {
+                // Do NOT wipe SecureTokenStore.isGuardEnabled — retry on next foreground resume
+                Log.w(TAG, "Could not restore Guard Mode right now: ${e.message}")
+            }
+        }
+
         private fun buildRestartPendingIntent(context: Context, extraFlags: Int): PendingIntent? {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, GuardForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_SHAKE_ENABLED, SecureTokenStore.isShakeEnabled(appCtx))
+                putExtra(EXTRA_IS_AUTO_RESTART, true)
             }
             val flags = extraFlags or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
@@ -90,6 +117,13 @@ class GuardForegroundService : Service(), SensorEventListener {
         private fun scheduleRestartAlarm(context: Context) {
             try {
                 val appCtx = context.applicationContext
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                    if (pm != null && !pm.isIgnoringBatteryOptimizations(appCtx.packageName)) {
+                        Log.d(TAG, "Skipping restart alarm (no battery optimization exemption on API ${Build.VERSION.SDK_INT})")
+                        return
+                    }
+                }
                 val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
                 val pi = buildRestartPendingIntent(appCtx, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
                 val triggerAtMs = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
@@ -148,7 +182,7 @@ class GuardForegroundService : Service(), SensorEventListener {
                 if (isShakeEnabled) startShakeListener() else stopShakeListener()
                 START_STICKY
             } else {
-                SecureTokenStore.setGuardEnabled(applicationContext, false)
+                // Preserve user's isGuardEnabled preference so Guard Mode auto-restores on next foreground/boot
                 stopSelf()
                 START_NOT_STICKY
             }
@@ -167,6 +201,9 @@ class GuardForegroundService : Service(), SensorEventListener {
             ACTION_SOS -> {
                 Log.i(TAG, "Guard notification SOS tapped")
                 NativeSosSender.triggerFromBackground(applicationContext, "guard_notification")
+                if (!isRunning) {
+                    stopSelf()
+                }
                 return if (isRunning) START_STICKY else START_NOT_STICKY
             }
             ACTION_SET_SHAKE -> {
@@ -184,6 +221,20 @@ class GuardForegroundService : Service(), SensorEventListener {
             }
             ACTION_START -> {
                 cancelRestartAlarm(applicationContext)
+                val isAutoRestart = intent.getBooleanExtra(EXTRA_IS_AUTO_RESTART, false)
+                if (isAutoRestart) {
+                    val enabled = SecureTokenStore.isGuardEnabled(applicationContext)
+                    val hasToken = SecureTokenStore.getToken(applicationContext).isNotBlank()
+                    val hasRefresh = SecureTokenStore.getRefreshToken(applicationContext).isNotBlank()
+                    if (!enabled || (!hasToken && !hasRefresh)) {
+                        if (!hasToken && !hasRefresh && enabled) {
+                            SecureTokenStore.setGuardEnabled(applicationContext, false)
+                        }
+                        isRunning = false
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                }
                 val shake = intent.getBooleanExtra(
                     EXTRA_SHAKE_ENABLED,
                     SecureTokenStore.isShakeEnabled(applicationContext),
@@ -195,7 +246,7 @@ class GuardForegroundService : Service(), SensorEventListener {
                     if (isShakeEnabled) startShakeListener() else stopShakeListener()
                     START_STICKY
                 } else {
-                    SecureTokenStore.setGuardEnabled(applicationContext, false)
+                    // Preserve user's isGuardEnabled preference across transient Android 12+ background FGS blocks
                     stopSelf()
                     START_NOT_STICKY
                 }
@@ -410,7 +461,7 @@ class GuardForegroundService : Service(), SensorEventListener {
             .setContentText(statusText)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, "SOS", sosIntent)
             .addAction(0, "Stop", stopIntent)

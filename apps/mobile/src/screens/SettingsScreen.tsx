@@ -25,6 +25,7 @@ import { useAuthStore } from '../store/authStore';
 import { AuthService } from '../services/authService';
 import { formatDeletionDate } from '../utils/avatarPicker';
 import { ChangePasswordModal } from '../components/profile/ChangePasswordModal';
+import { ReportProblemModal } from '../components/settings/ReportProblemModal';
 import { AudioRecorderService } from '../services/audioRecorderService';
 import { useJourneyStore } from '../store/journeyStore';
 import {
@@ -133,6 +134,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [isBatteryUnrestricted, setIsBatteryUnrestricted] = useState(false);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
   const [showBatteryGuideModal, setShowBatteryGuideModal] = useState(false);
+  const [showReportProblemModal, setShowReportProblemModal] = useState(false);
   const batteryTimersRef = useRef<any[]>([]);
 
   useEffect(() => {
@@ -1979,6 +1981,43 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               </Text>
             </View>
           </TouchableOpacity>
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+          <TouchableOpacity
+            style={styles.actionItem}
+            onPress={() => setShowReportProblemModal(true)}
+            activeOpacity={0.7}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Feather
+                  name="message-square"
+                  size={14}
+                  color={colors.textPrimary}
+                  style={{ marginRight: 8 }}
+                />
+                <Text
+                  style={[styles.actionItemText, { color: colors.textPrimary }]}
+                >
+                  Report a Problem
+                </Text>
+              </View>
+              <Text
+                style={{
+                  color: colors.primary,
+                  fontSize: 13,
+                  fontWeight: '700',
+                }}
+              >
+                Send ›
+              </Text>
+            </View>
+          </TouchableOpacity>
         </View>
 
         {/* Section 7: Data & Actions */}
@@ -3033,6 +3072,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </View>
         </View>
       </Modal>
+
+      <ReportProblemModal
+        visible={showReportProblemModal}
+        onClose={() => setShowReportProblemModal(false)}
+      />
     </View>
   );
 };

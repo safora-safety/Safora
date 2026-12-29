@@ -66,7 +66,7 @@ export class RefreshTokenService {
         familyId,
         tokenHash,
         expiresAt,
-        options.userAgent ? String(options.userAgent).slice(0, 500) : null,
+        options.userAgent ? String(options.userAgent).trim().slice(0, 500) : null,
       ],
     );
 

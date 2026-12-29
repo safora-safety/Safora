@@ -40,6 +40,7 @@ class MainApplication : Application(), ReactApplication {
       override fun onActivityResumed(activity: Activity) {
         if (activity is MainActivity) {
           isMainActivityResumed = true
+          GuardForegroundService.ensureRunningIfEnabled(activity)
         }
       }
 
@@ -87,25 +88,27 @@ class MainApplication : Application(), ReactApplication {
       val notificationManager = getSystemService(NotificationManager::class.java)
       notificationManager?.createNotificationChannel(channel)
 
-      // Create high-priority channels for Check-in timers, Scheduled walks, Advisories,
+      // Clean up legacy safety_alerts channel so Notification Settings shows a single entry
+      try {
+        notificationManager?.deleteNotificationChannel("safety_alerts")
+      } catch (_: Exception) {}
+      // Create high-priority channel for Check-in timers, Scheduled walks, Advisories,
       // Safe Walk updates, Weather/Earthquake alerts, and SOS drills so newer Android
       // phones never silently bury them.
       val safetyVibration = longArrayOf(0, 250, 120, 250)
-      listOf("safety_alerts", "safety_alerts_v2").forEach { id ->
-        val safetyChannel = NotificationChannel(
-          id,
-          "Safety Alerts & Reminders",
-          NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-          description = "Check-in timers, scheduled walk reminders, weather & hazard advisories, and Safe Walk updates"
-          enableLights(true)
-          enableVibration(true)
-          vibrationPattern = safetyVibration
-          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-          setSound(defaultSoundUri, audioAttributes)
-        }
-        notificationManager?.createNotificationChannel(safetyChannel)
+      val safetyChannel = NotificationChannel(
+        "safety_alerts_v2",
+        "Safety Alerts & Reminders",
+        NotificationManager.IMPORTANCE_HIGH
+      ).apply {
+        description = "Check-in timers, scheduled walk reminders, weather & hazard advisories, and Safe Walk updates"
+        enableLights(true)
+        enableVibration(true)
+        vibrationPattern = safetyVibration
+        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        setSound(defaultSoundUri, audioAttributes)
       }
+      notificationManager?.createNotificationChannel(safetyChannel)
     }
   }
 }

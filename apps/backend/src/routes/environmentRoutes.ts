@@ -107,7 +107,7 @@ const advisoryCreateSchema = z
   .object({
     headline: z.string().trim().min(5).max(240),
     description: z.string().trim().max(1000).optional().nullable(),
-    event: z.string().trim().max(60).optional().default("manual_notice"),
+    event: z.string().trim().min(1).max(60).optional().default("manual_notice"),
     severity: z
       .enum(["minor", "moderate", "severe", "extreme"])
       .optional()
@@ -262,7 +262,7 @@ advisoriesRouter.post(
       );
       const advisory = serializeAdvisory(result.rows[0]);
       FirebaseService.sendTopicAlert(ADVISORY_FCM_TOPIC, {
-        title: `Safety Advisory: ${advisory.event.replace(/_/g, " ")}`,
+        title: `Safety Advisory: ${(advisory.event || "advisory").replace(/_/g, " ")}`,
         body: advisory.headline,
         data: {
           type: "ADVISORY_ALERT",

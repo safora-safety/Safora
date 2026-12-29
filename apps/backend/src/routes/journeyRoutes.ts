@@ -31,6 +31,7 @@ import {
   batteryWarningRateLimiter,
   journeyStatusReadRateLimiter,
 } from "../middleware/rateLimiter";
+import { registerJourneyTrackingLinkRoutes } from "./trackingLinkRoutes";
 
 const journeyStartRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -85,5 +86,6 @@ router.patch("/:id/complete", completeJourney);
 router.patch("/:id/cancel", cancelJourney);
 router.patch("/:id/status", requireStaff as any, updateJourneyStatus);
 router.delete("/:id", deleteJourney);
+registerJourneyTrackingLinkRoutes(router);
 
 export default router;

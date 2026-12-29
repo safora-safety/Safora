@@ -45,9 +45,12 @@ These extend the minimal V1 versions.
 | GET | `/api/journeys/:id/status` | §4 |
 | POST | `/api/journeys/:id/extend` | Extend active Safe Walk |
 | POST | `/api/journeys/:id/battery-warning` | §6b (TRK-10) |
-| POST | `/api/journeys/:id/tracking-links` | §5 (guardian web link, **deferred**) |
-| DELETE | `/api/tracking-links/:id` | §5 (**deferred**) |
-| GET | `/api/track/:token` | §5 (public, rate limited, **deferred**) |
+| POST | `/api/journeys/:id/tracking-links` | §5 (`TRK-6` guardian web live-tracking link — **implemented**, 5s polling with `Cache-Control: no-store`, SHA-256 token hash) |
+| GET | `/api/journeys/:id/tracking-links` | §5 (`TRK-6` list owner's links — **implemented**) |
+| DELETE | `/api/tracking-links/:id` | §5 (`TRK-6` revoke link — **implemented**) |
+| GET | `/api/track/:token` | §5 (`TRK-6` public, rate-limited, PII-free, identical 404 for unknown/expired/revoked — **implemented**) |
+| GET | `/api/sos/:id/cap` | §12 (`ADM-5` prep: manual OASIS CAP 1.2 XML export, audit-logged; NOT connected to live 112 ERSS) |
+| POST, GET, PATCH | `/api/support` (`/mine`, `/:id`) | `PUB-5` in-app "Report a Problem" queue (**implemented**; PII masked for moderators) |
 | GET, POST, DELETE | `/api/checkins` | §6 (Safety Check timer) |
 | POST | `/api/checkins/:id/extend` and `/:id/ok` | §6 (`/:id/ok` confirms safe for active & escalated check-ins) |
 | POST | `/api/sos/:id/ack` | §2 (TRK-11 escalation ladder ack) |

@@ -60,7 +60,7 @@ router.post(
     try {
       const body = req.body || {};
       const dryRun = typeof body.dryRun === "boolean" ? body.dryRun : undefined;
-      const result = await RetentionService.purgeExpiredBreadcrumbs({ dryRun });
+      const result = await RetentionService.purgeAllExpired({ dryRun });
       const chatResult = await ChatService.purgeExpiredMessages(result.dryRun);
       res.status(200).json({ ...result, chat: chatResult });
     } catch (err) {

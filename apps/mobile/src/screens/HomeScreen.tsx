@@ -52,6 +52,7 @@ import {
   AppVersionInfo,
 } from '../services/environmentService';
 import { CheckinModal } from '../components/safety/CheckinModal';
+import { notificationService } from '../services/notificationService';
 
 const CURRENT_APP_VERSION = '2.0.0';
 
@@ -344,6 +345,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       setCoords(c);
       loadSafetyScore(c.latitude, c.longitude);
       loadWeatherAndAdvisories(c.latitude, c.longitude);
+      if (!isGuest && c.isLive) {
+        notificationService
+          .updateHazardGeohash(c.latitude, c.longitude)
+          .catch(() => {});
+      }
       await checkActiveEscort();
     } catch {
     } finally {
@@ -379,6 +385,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       setCoords(c);
       loadSafetyScore(c.latitude, c.longitude);
       loadWeatherAndAdvisories(c.latitude, c.longitude);
+      if (!isGuest && c.isLive) {
+        notificationService
+          .updateHazardGeohash(c.latitude, c.longitude)
+          .catch(() => {});
+      }
 
       // Prompt microphone permission after GPS resolves so Android doesn't drop overlapping dialogs
       AudioRecorderService.isPermissionGranted().then(granted => {

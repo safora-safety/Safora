@@ -65,11 +65,13 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
         SecureTokenStore.setGuardEnabled(reactContext, false)
         GuardForegroundService.cancelRestartAlarm(reactContext)
         if (GuardForegroundService.isRunning) {
+            val stopIntent = Intent(reactContext, GuardForegroundService::class.java).apply {
+                action = GuardForegroundService.ACTION_STOP
+            }
             try {
-                val stopIntent = Intent(reactContext, GuardForegroundService::class.java).apply {
-                    action = GuardForegroundService.ACTION_STOP
-                }
                 reactContext.startService(stopIntent)
+            } catch (_: IllegalStateException) {
+                reactContext.stopService(stopIntent)
             } catch (_: Exception) {}
         }
         NativeSosSender.cancelTapToRecordAudioNotification(reactContext)
@@ -167,7 +169,13 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun isGuardModeRunning(promise: Promise) {
-        promise.resolve(GuardForegroundService.isRunning)
+        val enabled = SecureTokenStore.isGuardEnabled(reactContext)
+        val hasSession = SecureTokenStore.getToken(reactContext).isNotBlank() ||
+            SecureTokenStore.getRefreshToken(reactContext).isNotBlank()
+        if (enabled && hasSession && !GuardForegroundService.isRunning && reactContext.hasCurrentActivity()) {
+            GuardForegroundService.ensureRunningIfEnabled(reactContext)
+        }
+        promise.resolve(GuardForegroundService.isRunning && hasSession)
     }
 
     @ReactMethod

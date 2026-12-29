@@ -13,6 +13,7 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  LifeBuoy,
   X,
 } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
@@ -186,6 +187,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       adminOnly: true,
     },
     {
+      to: '/support',
+      label: 'Support Reports',
+      icon: LifeBuoy,
+      badge: null,
+    },
+    {
       to: '/settings',
       label: 'Settings & Security',
       icon: Settings,
@@ -305,6 +312,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span className="text-gray-400 font-medium">Full Telemetry</span>
                 <NavLink
                   to="/diagnostics"
+                  onClick={onCloseMobile}
                   className="text-indigo-400 hover:text-indigo-300 font-mono text-[11px]"
                 >
                   Open Diagnostics

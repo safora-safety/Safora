@@ -4,6 +4,7 @@ import { AppError } from "../errors/AppError";
 import { SosRepository } from "../repositories/sosRepository";
 import { UserRepository } from "../repositories/userRepository";
 import { FirebaseService } from "./firebaseService";
+import { MailService } from "../mail/mailService";
 import {
   broadcastSosAlert,
   broadcastSosAcked,
@@ -17,6 +18,7 @@ export interface TierGuardian {
   priority_tier: 1 | 2 | 3;
   fcm_token: string | null;
   name: string;
+  email?: string | null;
 }
 
 export class EscalationService {
@@ -94,6 +96,7 @@ export class EscalationService {
     >();
     const fcmTokens: string[] = [];
     const seenTokens = new Set<string>();
+    const seenEmails = new Set<string>();
     const drillPrefix = params.isTest ? "[DRILL] " : "";
     const showCoords = params.hasLocation !== false;
 
@@ -145,6 +148,37 @@ export class EscalationService {
       if (g.fcm_token && !seenTokens.has(g.fcm_token)) {
         seenTokens.add(g.fcm_token);
         fcmTokens.push(g.fcm_token);
+      }
+
+      // Wire sos-escalation-notice email on real Tier 2+ escalations (non-blocking backup channel, deduped by email)
+      const normalizedEmail = g.email ? String(g.email).trim().toLowerCase() : "";
+      if (
+        !params.isTest &&
+        params.tier >= 2 &&
+        normalizedEmail &&
+        !seenEmails.has(normalizedEmail)
+      ) {
+        seenEmails.add(normalizedEmail);
+        const locationText = showCoords
+          ? `${params.latitude.toFixed(5)}, ${params.longitude.toFixed(5)}`
+          : "Location unavailable";
+        const mapUrl = showCoords
+          ? `https://maps.google.com/?q=${params.latitude.toFixed(5)},${params.longitude.toFixed(5)}`
+          : "";
+        MailService.enqueue(
+          "sos-escalation-notice",
+          normalizedEmail,
+          {
+            name: g.name,
+            walkerName: params.ownerName,
+            tier: params.tier,
+            reason: reasonLabel,
+            locationText,
+            mapUrl,
+            triggeredAt: new Date().toISOString(),
+          },
+          1,
+        ).catch(() => {});
       }
 
       try {

@@ -3,7 +3,7 @@ info:
   title: SAFORA Safety Platform API
   version: 2.0.0
   description: |
-    REST API specification and real-time backend documentation for the SAFORA safety platform (V2 Phases 0–8).
+    REST API specification and real-time backend documentation for the SAFORA safety platform (V2 Phases 0–9).
     Features spatial queries (11 hazard categories), Safe Walk corridor monitoring, escalation ladder,
     progressive dual-pipe audio evidence capture, emergency SOS dispatch, Brevo email & rotating sessions,
     chat, AES-256-GCM encrypted medical card, environmental hazards, and moderator/admin operations.
@@ -2634,3 +2634,135 @@ paths:
                   available: { type: boolean }
         '401':
           description: Invalid internal tick secret
+
+  /support:
+    post:
+      summary: Submit an in-app problem or feedback report (PUB-5)
+      tags: [Support]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Support report created
+    get:
+      summary: List support reports for staff (moderator PII masked)
+      tags: [Support]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [open, in_progress, resolved, dismissed]
+      responses:
+        '200':
+          description: List of support reports
+        '400':
+          description: Invalid status filter
+
+  /support/mine:
+    get:
+      summary: List the authenticated user's own support reports
+      tags: [Support]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User support reports
+
+  /support/{id}:
+    patch:
+      summary: Update status and optional admin note on a support report (admin only)
+      tags: [Support]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Updated support report
+        '404':
+          description: Support report not found
+
+  /journeys/{id}/tracking-links:
+    post:
+      summary: Create a revocable guardian web live-tracking link for an active journey (TRK-6)
+      tags: [Journeys]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '201':
+          description: Tracking link created (raw token returned once; stored hashed)
+        '409':
+          description: Journey is not active
+    get:
+      summary: List tracking links created for an owned journey (TRK-6)
+      tags: [Journeys]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: List of tracking links
+
+  /tracking-links/{id}:
+    delete:
+      summary: Revoke an owned guardian web live-tracking link (TRK-6)
+      tags: [Journeys]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Tracking link revoked
+        '404':
+          description: Tracking link not found
+
+  /track/{token}:
+    get:
+      summary: Public read-only live location view for a valid tracking link (no-store, PII-free)
+      tags: [Journeys]
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Minimal live tracking snapshot
+        '404':
+          description: Tracking link is unavailable (identical for unknown, expired, or revoked)
+
+  /sos/{id}/cap:
+    get:
+      summary: Manual OASIS CAP 1.2 XML export for staff review (not sent to live 112 ERSS)
+      tags: [SOS]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OASIS CAP 1.2 XML document
+        '404':
+          description: Operational SOS alert not found

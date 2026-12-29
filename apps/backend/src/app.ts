@@ -36,6 +36,11 @@ import {
   appMetaRouter,
 } from "./routes/adminOpsRoutes";
 import placeAuditRoutes from "./routes/placeAuditRoutes";
+import supportRoutes from "./routes/supportRoutes";
+import {
+  trackingLinksRouter,
+  publicTrackRouter,
+} from "./routes/trackingLinkRoutes";
 import { errorHandler } from "./middleware/errorHandler";
 import { renderLandingPage } from "./views/landingPage";
 import { AppError } from "./errors/AppError";
@@ -464,6 +469,9 @@ app.use("/api/safe-places", safePlacesRouter);
 app.use("/api/place-audits", placeAuditRoutes);
 app.use("/api/analytics", analyticsRouter);
 app.use("/api/app", appMetaRouter);
+app.use("/api/support", supportRoutes);
+app.use("/api/tracking-links", trackingLinksRouter);
+app.use("/api/track", publicTrackRouter);
 
 // Centralized Error Handling Middleware (Always registered last)
 app.use(errorHandler);

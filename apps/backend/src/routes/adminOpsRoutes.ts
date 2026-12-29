@@ -464,6 +464,122 @@ export function registerSosOpsRoutes(router: Router): void {
       }
     },
   );
+
+  // ADM-5 (prep): OASIS CAP 1.2 XML manual export (NOT connected to live 112 ERSS CAD)
+  router.get(
+    "/:id/cap",
+    requireStaff as any,
+    deliveriesReadRateLimiter,
+    async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+      try {
+        const sosId = parseId(req.params.id);
+        const alert = await SosRepository.findById(sosId);
+        if (!alert || alert.is_test) {
+          throw new AppError("Operational SOS alert not found", 404);
+        }
+
+        await db.query(
+          `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)
+           VALUES ($1, 'cap_xml_export', 'sos_alert', $2, $3::jsonb);`,
+          [
+            req.user?.id ?? null,
+            sosId,
+            JSON.stringify({
+              actorRole: req.user?.role,
+              outcome: "allowed",
+              format: "cap-1.2",
+              ...(alert.user_id != null
+                ? { subjectUserId: Number(alert.user_id) }
+                : {}),
+            }),
+          ],
+        );
+
+        const escXml = (v: unknown) =>
+          String(v ?? "")
+            .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&apos;");
+
+        const formatCapTimestamp = (raw: unknown): string => {
+          const parsed =
+            raw instanceof Date
+              ? raw
+              : raw
+                ? new Date(String(raw))
+                : new Date();
+          const d = Number.isFinite(parsed.getTime()) ? parsed : new Date();
+          // OASIS CAP 1.2 §3.3.2 forbids fractional seconds and 'Z' — requires explicit numeric offset
+          return d.toISOString().replace(/\.\d{3}Z$/, "+00:00");
+        };
+
+        const origSent = formatCapTimestamp(alert.created_at);
+        const isResolved = alert.status === "resolved";
+        const isFalseAlarm = Boolean(alert.is_false_alarm);
+        const sentCap = isResolved && alert.resolved_at
+          ? formatCapTimestamp(alert.resolved_at)
+          : origSent;
+        const lat = Number(alert.latitude);
+        const lng = Number(alert.longitude);
+        const hasCoords =
+          Number.isFinite(lat) &&
+          Number.isFinite(lng) &&
+          (lat !== 0 || lng !== 0);
+        const msgType = isResolved ? "Cancel" : "Alert";
+        const sender = escXml(
+          process.env.CAP_SENDER_EMAIL || "dispatch@safora.local",
+        );
+        const identifier = isResolved
+          ? `safora-sos-${sosId}-cancel`
+          : `safora-sos-${sosId}`;
+
+        const xml = [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">',
+          `  <identifier>${identifier}</identifier>`,
+          `  <sender>${sender}</sender>`,
+          `  <sent>${escXml(sentCap)}</sent>`,
+          `  <status>Actual</status>`,
+          `  <msgType>${msgType}</msgType>`,
+          `  <scope>Restricted</scope>`,
+          `  <restriction>Authorized control-room and 112 ERSS dispatch personnel only.</restriction>`,
+          `  <note>Manual CAP 1.2 export from Safora; not transmitted to live 112 ERSS CAD.</note>`,
+          isResolved
+            ? `  <references>${sender},safora-sos-${sosId},${escXml(origSent)}</references>`
+            : "",
+          `  <info>`,
+          `    <category>Safety</category>`,
+          `    <event>Personal Safety SOS Alert</event>`,
+          `    <urgency>${isResolved || isFalseAlarm ? "Past" : "Immediate"}</urgency>`,
+          `    <severity>${isFalseAlarm ? "Minor" : "Severe"}</severity>`,
+          `    <certainty>${isFalseAlarm ? "Unlikely" : "Observed"}</certainty>`,
+          `    <headline>${escXml(`Safora SOS #${sosId} (${alert.source || "user"})`)}</headline>`,
+          `    <description>${escXml(
+            `Status: ${alert.status}. Battery: ${alert.battery_percentage ?? "unknown"}%. Exported manually for CAD/control-room review.`,
+          )}</description>`,
+          hasCoords
+            ? `    <area>\n      <areaDesc>Citizen GPS coordinates</areaDesc>\n      <circle>${lat.toFixed(5)},${lng.toFixed(5)} 0.1</circle>\n    </area>`
+            : "",
+          `  </info>`,
+          `</alert>`,
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        res.setHeader("Content-Type", "application/cap+xml; charset=utf-8");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="safora-sos-${sosId}.cap.xml"`,
+        );
+        res.status(200).send(xml);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 }
 
 // ---- ADM-3: Response-Time Analytics & CSV Export ----
