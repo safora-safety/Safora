@@ -1,9 +1,10 @@
 import * as MessagingModule from '@react-native-firebase/messaging';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform, PermissionsAndroid, Alert } from 'react-native';
+import { Platform, PermissionsAndroid, Alert, NativeModules } from 'react-native';
 import { apiClient } from './apiClient';
 
 const { getMessaging, AuthorizationStatus } = MessagingModule;
+const ADVISORY_FCM_TOPIC = 'advisory-uttarakhand';
 
 class NotificationService {
   private isInitialized = false;
@@ -11,6 +12,7 @@ class NotificationService {
   private lastRegisteredToken: string | null = null;
   private registrationInFlight: Promise<string | null> | null = null;
   private initGeneration = 0;
+  private advisoryTopicSubscribed = false;
 
   private get messaging(): any {
     return getMessaging();
@@ -27,6 +29,7 @@ class NotificationService {
     this.isInitialized = false;
     this.lastRegisteredToken = null;
     this.registrationInFlight = null;
+    this.advisoryTopicSubscribed = false;
   }
 
   public async initialize(): Promise<void> {
@@ -57,6 +60,7 @@ class NotificationService {
     try {
       await this.registerTokenWithBackend(true);
       if (myGen !== this.initGeneration) return;
+      this.subscribeToAdvisoryTopic().catch(() => {});
       this.setupListeners();
       this.isInitialized = true;
     } catch (err) {
@@ -162,6 +166,30 @@ class NotificationService {
     return this.registrationInFlight;
   }
 
+  private async subscribeToAdvisoryTopic(): Promise<void> {
+    if (this.advisoryTopicSubscribed) return;
+    try {
+      const instance = this.messaging;
+      const mod = MessagingModule as any;
+      if (typeof mod.subscribeToTopic === 'function') {
+        await mod.subscribeToTopic(instance, ADVISORY_FCM_TOPIC);
+      } else if (typeof instance?.subscribeToTopic === 'function') {
+        await instance.subscribeToTopic(ADVISORY_FCM_TOPIC);
+      } else {
+        return;
+      }
+      this.advisoryTopicSubscribed = true;
+      console.log(
+        `[NotificationService] Subscribed to FCM topic: ${ADVISORY_FCM_TOPIC}`,
+      );
+    } catch (err) {
+      console.warn(
+        `[NotificationService] Failed to subscribe to ${ADVISORY_FCM_TOPIC}:`,
+        err,
+      );
+    }
+  }
+
   private setupListeners(): void {
     const instance = this.messaging;
     const mod = MessagingModule as any;
@@ -183,16 +211,40 @@ class NotificationService {
       if (dataType === 'sos' || dataType === 'sos_alert') {
         return;
       }
-      const title =
+      const title = String(
         remoteMessage.notification?.title ||
-        remoteMessage.data?.title ||
-        'Safora Alert';
-      const body =
+          remoteMessage.data?.title ||
+          'Safora Alert',
+      );
+      const body = String(
         remoteMessage.notification?.body ||
-        remoteMessage.data?.body ||
-        'Emergency alert received.';
+          remoteMessage.data?.body ||
+          'Safety alert received.',
+      );
 
-      Alert.alert(String(title), String(body), [{ text: 'OK' }]);
+      // Post to Android's actual notification bar (heads-up banner + tray entry + sound)
+      // even when the app is open, so Check-in, Scheduled, Advisory, and Safe Walk alerts
+      // always appear in the phone notification shade instead of only an in-app Alert.
+      if (
+        Platform.OS === 'android' &&
+        typeof NativeModules.SafeWalkService?.showLocalNotification === 'function'
+      ) {
+        const channelId =
+          remoteMessage.notification?.android?.channelId ||
+          (dataType === 'sos' || dataType === 'sos_alert'
+            ? 'emergency_sos'
+            : 'safety_alerts_v2');
+        try {
+          const shown = await NativeModules.SafeWalkService.showLocalNotification(
+            title,
+            body,
+            channelId,
+          );
+          if (shown) return;
+        } catch {}
+      }
+
+      Alert.alert(title, body, [{ text: 'OK' }]);
     };
 
     const handleTokenRefresh = async (newToken: string) => {

@@ -575,8 +575,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const handleConfigureVolumeTrigger = () => {
     Alert.alert(
-      'Emergency Button & Volume Trigger',
-      'Turning on Safora Emergency Trigger gives you two quick ways to send SOS:\n\n• Press Volume Up → Up → Down quickly (within 1.5s)\n• Optional floating Accessibility button for 1-tap SOS from any screen\n\nSafora never reads your screen, messages, or passwords. Normal volume controls keep working.\n\nTips:\n• If the toggle is grayed out ("Restricted Settings"), open App Info → ⋮ → Allow restricted settings.\n• Set Battery to Unrestricted / Auto-start so your phone does not turn it off automatically.',
+      'Volume Button SOS Trigger',
+      'Turn ON "Safora Volume Trigger" in Accessibility Settings to trigger SOS by pressing Volume Up → Up → Down quickly.\n\nIf you want a separate 1-tap floating SOS button, enable "Safora Quick SOS Button" instead.\n\nSafora never reads your screen, messages, or passwords. Normal volume controls keep working.\n\nTips:\n• If the toggle is grayed out ("Restricted Settings"), open App Info → ⋮ → Allow restricted settings.\n• Some UPI/banking apps pause while any sideloaded Accessibility service is ON — use Shake, Widget, or Quick Settings Tile if needed.\n• Set Battery to Unrestricted / Auto-start so your phone does not turn it off.',
       [
         { text: 'Cancel', style: 'cancel' },
         {

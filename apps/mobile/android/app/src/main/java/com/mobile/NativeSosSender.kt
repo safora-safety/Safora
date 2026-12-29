@@ -24,7 +24,6 @@ import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -973,7 +972,7 @@ object NativeSosSender {
                     .setContentText(body)
                     .setColor(Color.parseColor("#EF4444"))
                     .setPriority(NotificationCompat.PRIORITY_MAX)
-                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setDefaults(NotificationCompat.DEFAULT_ALL)
                     .setVibrate(longArrayOf(0L, 180L, 90L, 180L))
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -990,44 +989,24 @@ object NativeSosSender {
             }
             val appCtx = context.applicationContext
             val postNotificationFallback = {
-                var postedCallStyle = false
-                if (canUseFsi) {
-                    try {
-                        val callerPerson = Person.Builder()
-                            .setName("SAFORA Emergency SOS")
-                            .setImportant(true)
-                            .build()
-                        val callStyleNotif = createBaseBuilder()
-                            .setStyle(
-                                NotificationCompat.CallStyle.forIncomingCall(
-                                    callerPerson,
-                                    dismissPending,
-                                    recordPending,
-                                ),
-                            )
-                            .build()
-                        nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, callStyleNotif)
-                        postedCallStyle = true
-                        Log.i(TAG, "Posted CallStyle incoming-call audio notification fallback (alertId=$alertId)")
-                    } catch (e: Exception) {
-                        Log.w(TAG, "CallStyle notification rejected (${e.message}); falling back to BigTextStyle")
-                    }
-                }
-                if (!postedCallStyle) {
-                    try {
-                        val fallbackNotif = createBaseBuilder()
-                            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                            .addAction(
-                                R.drawable.ic_notification,
-                                "Record Audio Now",
-                                recordPending,
-                            )
-                            .build()
-                        nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, fallbackNotif)
-                        Log.i(TAG, "Posted BigTextStyle tap-to-record audio notification fallback (alertId=$alertId)")
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed posting tap-to-record audio notification fallback: ${e.message}")
-                    }
+                try {
+                    val fallbackNotif = createBaseBuilder()
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                        .addAction(
+                            R.drawable.ic_notification,
+                            "Record Audio Now",
+                            recordPending,
+                        )
+                        .addAction(
+                            0,
+                            "Dismiss",
+                            dismissPending,
+                        )
+                        .build()
+                    nm.notify(AUDIO_PROMPT_NOTIFICATION_ID, fallbackNotif)
+                    Log.i(TAG, "Posted BigTextStyle SOS audio prompt notification fallback (alertId=$alertId)")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed posting tap-to-record audio notification fallback: ${e.message}")
                 }
             }
 

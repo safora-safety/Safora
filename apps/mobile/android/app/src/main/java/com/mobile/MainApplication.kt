@@ -86,6 +86,26 @@ class MainApplication : Application(), ReactApplication {
 
       val notificationManager = getSystemService(NotificationManager::class.java)
       notificationManager?.createNotificationChannel(channel)
+
+      // Create high-priority channels for Check-in timers, Scheduled walks, Advisories,
+      // Safe Walk updates, Weather/Earthquake alerts, and SOS drills so newer Android
+      // phones never silently bury them.
+      val safetyVibration = longArrayOf(0, 250, 120, 250)
+      listOf("safety_alerts", "safety_alerts_v2").forEach { id ->
+        val safetyChannel = NotificationChannel(
+          id,
+          "Safety Alerts & Reminders",
+          NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+          description = "Check-in timers, scheduled walk reminders, weather & hazard advisories, and Safe Walk updates"
+          enableLights(true)
+          enableVibration(true)
+          vibrationPattern = safetyVibration
+          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+          setSound(defaultSoundUri, audioAttributes)
+        }
+        notificationManager?.createNotificationChannel(safetyChannel)
+      }
     }
   }
 }

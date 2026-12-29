@@ -12,9 +12,11 @@ import {
   spatialReadRateLimiter,
 } from "../middleware/rateLimiter";
 import {
+  ADVISORY_FCM_TOPIC,
   isWithinWeatherServiceBounds,
   WeatherService,
 } from "../services/weatherService";
+import { FirebaseService } from "../services/firebaseService";
 import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
 
@@ -259,6 +261,20 @@ advisoriesRouter.post(
         ],
       );
       const advisory = serializeAdvisory(result.rows[0]);
+      FirebaseService.sendTopicAlert(ADVISORY_FCM_TOPIC, {
+        title: `Safety Advisory: ${advisory.event.replace(/_/g, " ")}`,
+        body: advisory.headline,
+        data: {
+          type: "ADVISORY_ALERT",
+          source: advisory.source,
+          advisoryId: String(advisory.id),
+          severity: advisory.severity,
+        },
+        priority:
+          advisory.severity === "extreme" || advisory.severity === "severe"
+            ? "high"
+            : "normal",
+      }).catch(() => {});
       await db
         .query(
           `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)

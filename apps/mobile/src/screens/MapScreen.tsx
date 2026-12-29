@@ -958,27 +958,27 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const getCategoryIcon = (category: string) => {
     switch (category) {
       case 'lighting':
-        return 'sun';
+        return 'lightbulb';
       case 'road_hazard':
-        return 'alert-triangle';
+        return 'road';
       case 'waterlogging':
         return 'droplet';
       case 'isolated_area':
         return 'eye-off';
       case 'traffic':
-        return 'navigation';
+        return 'car';
       case 'harassment':
         return 'shield-off';
-      case 'damaged_bridge':
-        return 'alert-octagon';
       case 'landslide':
         return 'alert-octagon';
+      case 'damaged_bridge':
+        return 'alert-triangle';
       case 'wildlife':
         return 'compass';
       case 'poor_coverage':
         return 'wifi-off';
       default:
-        return 'alert-circle';
+        return 'alert-triangle';
     }
   };
 
@@ -1101,18 +1101,34 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     }
   };
 
+  const clearRouteAndSearch = () => {
+    routeSeqRef.current++;
+    searchSeqRef.current++;
+    setIsCalculatingRoute(false);
+    setIsSearching(false);
+    setIsSearchFocused(false);
+    setActiveRoute(null);
+    setSelectedHazard(null);
+    setSearchQuery('');
+    setSearchResults([]);
+    setVoiceNavEnabled(false);
+    stopSpeaking().catch(() => {});
+  };
+
   const handleStartSafeWalk = () => {
     if (activeRoute) {
-      onNavigateTab?.('SafeWalk', {
-        destination: {
-          latitude: activeRoute.destinationCoord.latitude,
-          longitude: activeRoute.destinationCoord.longitude,
-          name: activeRoute.destinationName,
-        },
-        mode: travelMode,
-      });
+      const dest = {
+        latitude: activeRoute.destinationCoord.latitude,
+        longitude: activeRoute.destinationCoord.longitude,
+        name: activeRoute.destinationName,
+      };
+      const mode = travelMode;
+      clearRouteAndSearch();
+      onNavigateTab?.('SafeWalk', { destination: dest, mode });
     } else {
-      onNavigateTab?.('SafeWalk', { mode: travelMode });
+      const mode = travelMode;
+      clearRouteAndSearch();
+      onNavigateTab?.('SafeWalk', { mode });
     }
   };
 
@@ -1612,13 +1628,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.nextStepCloseBtn}
-                  onPress={() => {
-                    routeSeqRef.current++;
-                    setIsCalculatingRoute(false);
-                    setVoiceNavEnabled(false);
-                    stopSpeaking().catch(() => {});
-                    setActiveRoute(null);
-                  }}
+                  onPress={clearRouteAndSearch}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityRole="button"
                   accessibilityLabel="Close route directions"
@@ -2081,9 +2091,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 },
               ]}
               onPress={() => {
-                routeSeqRef.current++;
-                setIsCalculatingRoute(false);
-                setActiveRoute(null);
+                clearRouteAndSearch();
               }}
             >
               <Feather name="x" size={12} color={colors.textSecondary} />
@@ -2415,14 +2423,14 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             ]}
             onPress={() => {
               if (isCalculatingRoute) return;
-              onNavigateTab?.('SafeWalk', {
-                destination: {
-                  latitude: activeRoute.destinationCoord.latitude,
-                  longitude: activeRoute.destinationCoord.longitude,
-                  name: activeRoute.destinationName,
-                },
-                mode: travelMode,
-              });
+              const dest = {
+                latitude: activeRoute.destinationCoord.latitude,
+                longitude: activeRoute.destinationCoord.longitude,
+                name: activeRoute.destinationName,
+              };
+              const mode = travelMode;
+              clearRouteAndSearch();
+              onNavigateTab?.('SafeWalk', { destination: dest, mode });
             }}
             activeOpacity={0.85}
           >

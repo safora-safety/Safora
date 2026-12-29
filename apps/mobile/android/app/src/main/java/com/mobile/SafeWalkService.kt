@@ -514,10 +514,12 @@ class SafeWalkService : Service(), LocationListener {
             val walkChannel = NotificationChannel(
                 CHANNEL_ID,
                 "Safe Walk Virtual Escort",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Live road corridor and distance tracking notification"
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             notificationManager?.createNotificationChannel(walkChannel)
