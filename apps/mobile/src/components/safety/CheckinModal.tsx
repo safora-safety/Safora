@@ -19,22 +19,27 @@ import { useTheme } from '../../theme/ThemeContext';
 import { Feather } from '../common/Icon';
 import { CheckinService } from '../../services/checkinService';
 import { triggerHapticPattern } from '../../utils/haptics';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 interface CheckinModalProps {
   visible: boolean;
   onClose: () => void;
+  initialTab?: 'timer' | 'scheduled';
 }
 
 const DURATION_PRESETS = [15, 30, 60, 120];
 const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const TIME_24H_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const CheckinModal: React.FC<CheckinModalProps> = ({
   visible,
   onClose,
+  initialTab = 'timer',
 }) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const [activeTab, setActiveTab] = useState<'timer' | 'scheduled'>('timer');
+  const keyboardHeight = useKeyboardHeight();
+  const [activeTab, setActiveTab] = useState<'timer' | 'scheduled'>(initialTab);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,6 +53,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
   const [scheduledWalks, setScheduledWalks] = useState<ScheduledWalk[]>([]);
   const [destLabel, setDestLabel] = useState('');
   const [timeOfDay, setTimeOfDay] = useState('21:00');
+  const [scheduleTimeError, setScheduleTimeError] = useState<string | null>(null);
   const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
 
   const loadData = async () => {
@@ -72,9 +78,11 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
 
   useEffect(() => {
     if (visible) {
+      setActiveTab(initialTab || 'timer');
+      setScheduleTimeError(null);
       loadData();
     }
-  }, [visible]);
+  }, [visible, initialTab]);
 
   const handleStartCheckin = async () => {
     setBusy(true);
@@ -172,10 +180,13 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
 
   const handleCreateScheduledWalk = async () => {
     const trimmedTime = timeOfDay.trim();
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedTime)) {
-      Alert.alert('Invalid Time', 'Enter time in 24-hour HH:MM format (e.g. 21:30).');
+    if (!TIME_24H_REGEX.test(trimmedTime)) {
+      const msg =
+        'Enter a valid 24-hour IST time (00:00–23:59), e.g. 21:30.';
+      setScheduleTimeError(msg);
       return;
     }
+    setScheduleTimeError(null);
     setBusy(true);
     try {
       const created = await CheckinService.createScheduledWalk({
@@ -252,7 +263,10 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
       }}
     >
       <KeyboardAvoidingView
-        style={styles.backdrop}
+        style={[
+          styles.backdrop,
+          { paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0 },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View
@@ -261,7 +275,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
             {
               backgroundColor: colors.backgroundCard,
               borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, 16),
+              paddingBottom: keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 16),
             },
           ]}
         >
@@ -522,6 +536,37 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                 <Text style={[styles.sectionLabel, { color: colors.textPrimary }]}>
                   Add Recurring Walk Reminder
                 </Text>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                    borderColor: 'rgba(56, 189, 248, 0.28)',
+                    borderWidth: 1,
+                    borderRadius: 10,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                  }}
+                >
+                  <Feather
+                    name="bell"
+                    size={13}
+                    color="#38BDF8"
+                    style={{ marginTop: 1 }}
+                  />
+                  <Text
+                    style={{
+                      flex: 1,
+                      color: colors.textSecondary,
+                      fontSize: 11.5,
+                      lineHeight: 16,
+                    }}
+                  >
+                    Sends a reminder notification at your chosen IST time &amp;
+                    days. Never auto-starts tracking.
+                  </Text>
+                </View>
                 <TextInput
                   style={[
                     styles.input,
@@ -537,26 +582,39 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                   placeholderTextColor={colors.textMuted}
                   maxLength={120}
                 />
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
-                    Time (24h):
-                  </Text>
-                  <TextInput
-                    style={[
-                      styles.input,
-                      {
-                        flex: 1,
-                        backgroundColor: colors.backgroundCard,
-                        borderColor: colors.border,
-                        color: colors.textPrimary,
-                      },
-                    ]}
-                    value={timeOfDay}
-                    onChangeText={setTimeOfDay}
-                    placeholder="21:00"
-                    placeholderTextColor={colors.textMuted}
-                    maxLength={5}
-                  />
+                <View style={{ gap: 4 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+                      Time (IST, 24h):
+                    </Text>
+                    <TextInput
+                      style={[
+                        styles.input,
+                        {
+                          flex: 1,
+                          backgroundColor: colors.backgroundCard,
+                          borderColor: scheduleTimeError ? '#EF4444' : colors.border,
+                          color: colors.textPrimary,
+                        },
+                      ]}
+                      value={timeOfDay}
+                      onChangeText={val => {
+                        setTimeOfDay(val);
+                        if (scheduleTimeError) setScheduleTimeError(null);
+                      }}
+                      placeholder="21:00"
+                      placeholderTextColor={colors.textMuted}
+                      keyboardType="numbers-and-punctuation"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={5}
+                    />
+                  </View>
+                  {scheduleTimeError ? (
+                    <Text style={{ color: '#EF4444', fontSize: 11.5, fontWeight: '600' }}>
+                      {scheduleTimeError}
+                    </Text>
+                  ) : null}
                 </View>
                 <View style={styles.daysRow}>
                   {DAY_LABELS.map((label, idx) => {

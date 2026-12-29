@@ -255,6 +255,7 @@ export const sosAlertSchema = z.object({
       "quick_tile",
       "widget",
       "volume_pattern",
+      "accessibility_button",
     ])
     .optional()
     .default("user"),

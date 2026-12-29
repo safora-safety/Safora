@@ -16,6 +16,7 @@ import { useTheme } from '../../theme/ThemeContext';
 import { AuthService } from '../../services/authService';
 import { useAuthStore } from '../../store/authStore';
 import { Feather } from '../common/Icon';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 interface ChangePasswordModalProps {
   visible: boolean;
@@ -27,6 +28,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   onClose,
 }) => {
   const { colors, isDark } = useTheme();
+  const keyboardHeight = useKeyboardHeight();
 
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -109,7 +111,15 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       onRequestClose={handleClose}
     >
       <KeyboardAvoidingView
-        style={styles.modalOverlay}
+        style={[
+          styles.modalOverlay,
+          {
+            paddingBottom:
+              Platform.OS === 'android' && keyboardHeight > 0
+                ? keyboardHeight + 12
+                : 20,
+          },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View
@@ -118,6 +128,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
             {
               backgroundColor: colors.backgroundCard,
               borderColor: colors.border,
+              maxHeight: '92%',
             },
           ]}
         >

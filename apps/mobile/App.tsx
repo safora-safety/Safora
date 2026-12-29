@@ -1,4 +1,4 @@
-import React, { Component, ReactNode, useEffect } from 'react';
+import React, { Component, ReactNode, useEffect, useLayoutEffect } from 'react';
 import {
   StatusBar,
   StyleSheet,
@@ -6,12 +6,17 @@ import {
   Text,
   TouchableOpacity,
   AppState,
+  Platform,
+  PermissionsAndroid,
 } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { notificationService } from './src/services/notificationService';
-import { requestLocationPermission } from './src/services/locationService';
+import {
+  requestLocationPermission,
+  setIncludeNotificationsInStartupPrompt,
+} from './src/services/locationService';
 import { syncSafetyCodesFromServer } from './src/services/safetyCodesSyncService';
 import { reconcileTokensWithNative } from './src/services/tokenService';
 import { ensureSocketConnected } from './src/services/socketService';
@@ -90,6 +95,14 @@ function AppContent(): React.JSX.Element {
   const user = useAuthStore(state => state.user);
   const needsTerms = isAuthenticated && !isGuest && userNeedsTerms(user);
 
+  // Run before child tab useEffects (Home/Map/SafeWalk) so the very first
+  // requestLocationPermission() call bundles POST_NOTIFICATIONS atomically.
+  useLayoutEffect(() => {
+    setIncludeNotificationsInStartupPrompt(
+      Boolean(isHydrated && isAuthenticated && canReceiveAlerts && !needsTerms),
+    );
+  }, [isHydrated, isAuthenticated, canReceiveAlerts, needsTerms]);
+
   useEffect(() => {
     if (!isHydrated || !isAuthenticated || needsTerms) {
       return;
@@ -98,9 +111,7 @@ function AppContent(): React.JSX.Element {
     let cancelled = false;
     let startTimer: ReturnType<typeof setTimeout> | null = null;
     let gapTimer: ReturnType<typeof setTimeout> | null = null;
-    let hasRequestedNotif = !canReceiveAlerts;
-    let hasRequestedLocation = false;
-    let notifGranted = false;
+    let hasRunStartupFlow = false;
     let isRunningSequence = false;
 
     const delay = (ms: number) =>
@@ -109,49 +120,74 @@ function AppContent(): React.JSX.Element {
         gapTimer = t;
       });
 
-    // Request OS runtime permissions sequentially with settle delays so Android 13-15
-    // PermissionController finishes closing dialog #1 and returns window focus before dialog #2.
+    // On Android 13+, requestLocationPermission() atomically bundles POST_NOTIFICATIONS +
+    // FINE/COARSE inside a single PermissionsAndroid.requestMultiple() call so child tabs
+    // (Home/Map/SafeWalk) calling getCurrentCoordinates() on mount can never race ahead and
+    // drop the Notification dialog.
     const runStartupPermissions = async () => {
       if (
         isRunningSequence ||
-        (hasRequestedNotif && hasRequestedLocation) ||
+        hasRunStartupFlow ||
         cancelled ||
         AppState.currentState !== 'active'
       ) {
         return;
       }
       isRunningSequence = true;
+      hasRunStartupFlow = true;
       try {
-        if (!hasRequestedNotif) {
-          hasRequestedNotif = true;
-          try {
-            notifGranted = await notificationService.requestUserPermission();
-          } catch {}
-          if (!cancelled) {
-            // Give Android's PermissionController time to dismiss and restore Activity focus
-            await delay(650);
-          }
-        }
-
-        if (!cancelled && !hasRequestedLocation && AppState.currentState === 'active') {
-          hasRequestedLocation = true;
+        if (Platform.OS === 'android') {
           try {
             await requestLocationPermission();
           } catch {}
-        }
 
-        if (!cancelled && canReceiveAlerts && notifGranted) {
-          notificationService.completeInitializationAfterPermission().catch(() => {});
+          if (!cancelled && canReceiveAlerts) {
+            let notifGranted = true;
+            if (Number(Platform.Version) >= 33) {
+              try {
+                notifGranted = await PermissionsAndroid.check(
+                  PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+                );
+              } catch {
+                notifGranted = false;
+              }
+            }
+            if (!cancelled && notifGranted) {
+              notificationService
+                .completeInitializationAfterPermission()
+                .catch(() => {});
+            }
+          }
+        } else {
+          let notifGranted = false;
+          if (canReceiveAlerts) {
+            try {
+              notifGranted = await notificationService.requestUserPermission();
+            } catch {}
+            if (!cancelled) {
+              await delay(650);
+            }
+          }
+          if (!cancelled && AppState.currentState === 'active') {
+            try {
+              await requestLocationPermission();
+            } catch {}
+          }
+          if (!cancelled && canReceiveAlerts && notifGranted) {
+            notificationService
+              .completeInitializationAfterPermission()
+              .catch(() => {});
+          }
         }
       } finally {
         isRunningSequence = false;
       }
     };
 
-    // Wait briefly for Auth/Terms -> MainTabs navigation transition to settle
+    // Start immediately so startup permission bundling runs before/with tab mounts
     startTimer = setTimeout(() => {
       runStartupPermissions();
-    }, 500);
+    }, 0);
 
     if (canReceiveAlerts) {
       reconcileTokensWithNative()
@@ -166,7 +202,7 @@ function AppContent(): React.JSX.Element {
 
     const subscription = AppState.addEventListener('change', nextState => {
       if (nextState === 'active') {
-        if (!hasRequestedNotif || !hasRequestedLocation) {
+        if (!hasRunStartupFlow) {
           runStartupPermissions();
         }
         if (canReceiveAlerts) {

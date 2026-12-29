@@ -88,6 +88,18 @@ export async function hasLocationPermission(): Promise<boolean> {
 }
 
 let pendingLocationPermission: Promise<boolean> | null = null;
+let pendingNotifWithLocation = false;
+let notifWithLocationAttempted = false;
+
+/**
+ * Allows App.tsx to opt the very first startup Location permission request into
+ * bundling POST_NOTIFICATIONS (Android 13+) inside the SAME atomic requestMultiple()
+ * call so child tabs calling getCurrentCoordinates() on mount can never race ahead
+ * and suppress the Notification permission dialog.
+ */
+export function setIncludeNotificationsInStartupPrompt(enabled: boolean): void {
+  pendingNotifWithLocation = enabled;
+}
 
 export async function requestLocationPermission(): Promise<boolean> {
   if (Platform.OS === 'ios') {
@@ -102,22 +114,57 @@ export async function requestLocationPermission(): Promise<boolean> {
 
     pendingLocationPermission = (async () => {
       try {
-        const [alreadyFine, alreadyCoarse] = await Promise.all([
+        const shouldCheckNotif =
+          pendingNotifWithLocation &&
+          !notifWithLocationAttempted &&
+          Number(Platform.Version) >= 33;
+
+        const [alreadyFine, alreadyCoarse, alreadyNotif] = await Promise.all([
           PermissionsAndroid.check(
             PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
           ),
           PermissionsAndroid.check(
             PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
           ),
+          shouldCheckNotif
+            ? PermissionsAndroid.check(
+                PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+              )
+            : Promise.resolve(true),
         ]);
-        if (alreadyFine || alreadyCoarse) {
+
+        const needLocation = !alreadyFine && !alreadyCoarse;
+        const needNotif = shouldCheckNotif && !alreadyNotif;
+
+        if (!needLocation && !needNotif) {
+          if (shouldCheckNotif) {
+            notifWithLocationAttempted = true;
+          }
           return true;
         }
 
-        const results = await PermissionsAndroid.requestMultiple([
-          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
-        ]);
+        const toRequest: Array<
+          | typeof PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+          | typeof PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION
+          | typeof PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION
+        > = [];
+        if (needNotif) {
+          toRequest.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+        }
+        if (needLocation) {
+          toRequest.push(
+            PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+            PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+          );
+        }
+
+        const results = await PermissionsAndroid.requestMultiple(toRequest);
+        if (needNotif) {
+          notifWithLocationAttempted = true;
+        }
+        if (!needLocation) {
+          return true;
+        }
         return (
           results[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] ===
             PermissionsAndroid.RESULTS.GRANTED ||

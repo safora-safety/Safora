@@ -17,6 +17,7 @@ import { MedicalCardData } from '@safora/shared-types';
 import { useTheme } from '../../theme/ThemeContext';
 import { Feather } from '../common/Icon';
 import { MedicalCardService } from '../../services/medicalCardService';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
@@ -35,6 +36,7 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
 }) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const [bloodGroup, setBloodGroup] = useState('');
   const [allergies, setAllergies] = useState('');
   const [conditions, setConditions] = useState('');
@@ -114,7 +116,10 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
       }}
     >
       <KeyboardAvoidingView
-        style={styles.backdrop}
+        style={[
+          styles.backdrop,
+          { paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0 },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View
@@ -123,7 +128,8 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
             {
               backgroundColor: colors.backgroundCard,
               borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, 20),
+              paddingBottom:
+                keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 20),
             },
           ]}
         >
@@ -144,7 +150,11 @@ export const MedicalCardModal: React.FC<MedicalCardModalProps> = ({
             emergency responders if you trigger an SOS.
           </Text>
 
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: 12 }}
+          >
             <Text style={[styles.label, { color: colors.textSecondary }]}>
               Blood Group
             </Text>

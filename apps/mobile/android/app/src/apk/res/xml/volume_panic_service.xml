@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Key-event filtering ONLY: zero window content access (TRG-4 privacy guarantee) -->
+<!-- Key-event filtering & optional 1-tap floating SOS button ONLY: zero screen content access -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes=""
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagRequestFilterKeyEvents"
+    android:accessibilityFlags="flagRequestFilterKeyEvents|flagRequestAccessibilityButton"
     android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="false"
     android:description="@string/volume_panic_service_desc"
-    android:notificationTimeout="100" />
+    android:notificationTimeout="100"
+    android:settingsActivity="com.mobile.MainActivity" />

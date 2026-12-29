@@ -85,6 +85,7 @@ import {
 } from '../services/ttsService';
 import { AppLanguage } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 export interface SafeWalkScreenProps {
   initialDestination?: {
@@ -127,6 +128,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   isFocused = true,
 }) => {
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const topInset = Math.max(
     insets.top,
     Platform.OS === 'android' ? StatusBar.currentHeight || 28 : 0,
@@ -1760,7 +1762,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                   nestedScrollEnabled
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={true}
-                  style={{ maxHeight: 220 }}
+                  style={{ maxHeight: keyboardHeight > 0 ? 160 : 220 }}
                 >
                   {searchResults.map(item => (
                     <TouchableOpacity
@@ -1867,7 +1869,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
       {/* Bottom Panel: Route Selection Comparison or Active Escort Controls */}
       {!isActive ? (
-        destPos ? (
+        keyboardHeight > 0 && !destPos ? null : destPos ? (
           <MultiModalRouteSheet
             destinationName={destPos.name}
             distanceMeters={routeDistanceMeters}

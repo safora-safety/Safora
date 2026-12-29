@@ -313,7 +313,8 @@ export interface SosNotification {
     | 'walk_soft_notice'
     | 'walk_warning'
     | 'checkin_reminder'
-    | 'checkin_missed';
+    | 'checkin_missed'
+    | 'scheduled_walk_reminder';
   title: string;
   body: string;
   latitude: number | null;

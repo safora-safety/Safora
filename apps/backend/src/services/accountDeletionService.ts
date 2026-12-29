@@ -541,6 +541,7 @@ export class AccountDeletionService {
     for (const cId of activeCheckinIds) {
       WatchdogService.unregisterCheckin(cId);
     }
+    WatchdogService.clearScheduledWalksForUser(userId);
     for (const sId of openSosIds) {
       EscalationService.clearActiveLadder(sId);
     }

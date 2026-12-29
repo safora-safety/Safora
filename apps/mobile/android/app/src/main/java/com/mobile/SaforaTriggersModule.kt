@@ -63,6 +63,7 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
         SafeWalkService.latestAuthToken = ""
         SafeWalkService.clearLegacyPlaintextToken(reactContext)
         SecureTokenStore.setGuardEnabled(reactContext, false)
+        GuardForegroundService.cancelRestartAlarm(reactContext)
         if (GuardForegroundService.isRunning) {
             try {
                 val stopIntent = Intent(reactContext, GuardForegroundService::class.java).apply {
@@ -130,6 +131,7 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
     fun stopGuardMode(promise: Promise) {
         try {
             SecureTokenStore.setGuardEnabled(reactContext, false)
+            GuardForegroundService.cancelRestartAlarm(reactContext)
             if (GuardForegroundService.isRunning) {
                 val intent = Intent(reactContext, GuardForegroundService::class.java).apply {
                     action = GuardForegroundService.ACTION_STOP

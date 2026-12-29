@@ -19,6 +19,7 @@ import { useAuthStore } from '../../store/authStore';
 import { AuthService } from '../../services/authService';
 import { pickAvatarFromLibrary } from '../../utils/avatarPicker';
 import { Feather } from '../common/Icon';
+import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
 interface EditProfileModalProps {
   visible: boolean;
@@ -32,6 +33,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 }) => {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const {
     user,
     isGuest,
@@ -190,6 +192,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             backgroundColor: isDark
               ? 'rgba(5, 8, 15, 0.85)'
               : 'rgba(15, 23, 42, 0.6)',
+            paddingBottom: Platform.OS === 'android' ? keyboardHeight : 0,
           },
         ]}
       >
@@ -199,7 +202,8 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
             {
               backgroundColor: colors.backgroundCard,
               borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, 16) + 12,
+              paddingBottom:
+                keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 16) + 12,
             },
           ]}
         >
@@ -249,6 +253,7 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
           <ScrollView
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.scrollContent}
           >
             {/* Avatar Picker Header */}

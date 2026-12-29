@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -18,6 +19,7 @@ import { useAuthStore } from '../store/authStore';
 import { Feather } from '../components/common/Icon';
 import { ChatService } from '../services/chatService';
 import { ChatThreadModal } from '../components/chat/ChatThreadModal';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface ChatScreenProps {
   isFocused?: boolean;
@@ -27,6 +29,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
   const { colors, isDark } = useTheme();
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const { isGuest } = useAuthStore();
 
   const [contacts, setContacts] = useState<ChatContact[]>([]);
@@ -319,7 +322,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
             </View>
           ) : (
             <ScrollView
-              contentContainerStyle={styles.scrollContent}
+              contentContainerStyle={[
+                styles.scrollContent,
+                {
+                  paddingBottom:
+                    28 + (Platform.OS === 'android' ? keyboardHeight : 0),
+                },
+              ]}
+              keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               refreshControl={
                 <RefreshControl

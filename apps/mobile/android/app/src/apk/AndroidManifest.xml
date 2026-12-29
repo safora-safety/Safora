@@ -4,8 +4,9 @@
     <application>
         <service
             android:name=".VolumePanicAccessibilityService"
-            android:label="Safora Volume Panic Trigger"
+            android:label="Safora Emergency Trigger"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:stopWithTask="false"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

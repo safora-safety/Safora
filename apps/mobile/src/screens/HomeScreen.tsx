@@ -52,7 +52,6 @@ import {
   AppVersionInfo,
 } from '../services/environmentService';
 import { CheckinModal } from '../components/safety/CheckinModal';
-import { ContactsModal } from '../components/chat/ContactsModal';
 
 const CURRENT_APP_VERSION = '2.0.0';
 
@@ -123,7 +122,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [sosHapticsEnabled, setSosHapticsEnabled] = useState(true);
   const [updateBanner, setUpdateBanner] = useState<AppVersionInfo | null>(null);
   const [showCheckinModal, setShowCheckinModal] = useState(false);
-  const [showContactsModal, setShowContactsModal] = useState(false);
+  const [checkinInitialTab, setCheckinInitialTab] = useState<
+    'timer' | 'scheduled'
+  >('timer');
   const [weather, setWeather] = useState<WeatherConditions | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [advisories, setAdvisories] = useState<AdvisoryItem[]>([]);
@@ -1256,7 +1257,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </Text>
         </View>
 
-        {/* Compact Quick Actions: Check-in Timer (TRK-5/13) & Mutual Contacts (CHT-2) */}
+        {/* Compact Quick Actions: Check-in Timer (TRK-5) & Scheduled Walks (TRK-13) */}
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <TouchableOpacity
             style={{
@@ -1292,6 +1293,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 );
                 return;
               }
+              setCheckinInitialTab('timer');
               setShowCheckinModal(true);
             }}
           >
@@ -1328,7 +1330,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               if (isGuest) {
                 Alert.alert(
                   'Sign In Required',
-                  'Sign in to view mutual contacts and start 1:1 chats.',
+                  'Sign in to schedule Safe Walk reminders.',
                   [
                     { text: 'Cancel', style: 'cancel' },
                     {
@@ -1343,10 +1345,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 );
                 return;
               }
-              setShowContactsModal(true);
+              setCheckinInitialTab('scheduled');
+              setShowCheckinModal(true);
             }}
           >
-            <Feather name="message-circle" size={15} color="#38BDF8" />
+            <Feather name="calendar" size={15} color="#38BDF8" />
             <Text
               style={{
                 color: colors.textPrimary,
@@ -1357,7 +1360,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               numberOfLines={1}
               ellipsizeMode="tail"
             >
-              {t('home_mutual_contacts')}
+              Scheduled
             </Text>
           </TouchableOpacity>
         </View>
@@ -1665,13 +1668,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {/* Check-in Timer & Scheduled Walks Modal (TRK-5 / TRK-13) */}
       <CheckinModal
         visible={showCheckinModal}
+        initialTab={checkinInitialTab}
         onClose={() => setShowCheckinModal(false)}
-      />
-
-      {/* Mutual Contacts & Direct Chat Modal (CHT-2) */}
-      <ContactsModal
-        visible={showContactsModal}
-        onClose={() => setShowContactsModal(false)}
       />
 
       {/* 5-Second Emergency SOS Grace-Period Abort Overlay */}
