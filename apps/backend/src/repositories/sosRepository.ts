@@ -543,6 +543,42 @@ export class SosRepository {
     return result.rowCount || 0;
   }
 
+  static async deleteNotification(
+    userId: string | number,
+    notificationId: string | number,
+  ): Promise<boolean> {
+    const result = await db.query(
+      `DELETE FROM notifications WHERE id = $1::bigint AND user_id = $2::integer RETURNING id;`,
+      [notificationId, userId],
+    );
+    return result.rows.length > 0;
+  }
+
+  static async deleteNotificationsBatch(
+    userId: string | number,
+    notificationIds: number[],
+  ): Promise<number> {
+    if (notificationIds.length === 0) return 0;
+    const result = await db.query(
+      `DELETE FROM notifications
+       WHERE user_id = $1::integer
+         AND id = ANY($2::bigint[])
+       RETURNING id;`,
+      [userId, notificationIds],
+    );
+    return result.rowCount || 0;
+  }
+
+  static async clearAllNotifications(
+    userId: string | number,
+  ): Promise<number> {
+    const result = await db.query(
+      `DELETE FROM notifications WHERE user_id = $1::integer;`,
+      [userId],
+    );
+    return result.rowCount || 0;
+  }
+
   static async updateAudioUrl(
     alertId: string | number,
     userId: string | number,

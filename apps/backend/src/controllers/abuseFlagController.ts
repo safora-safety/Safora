@@ -156,6 +156,22 @@ export async function listAbuseFlags(
   }
 }
 
+export async function listGlobalBlocks(
+  _req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const blocks = await AbuseFlagRepository.listGlobalBlocks();
+    res.status(200).json({
+      success: true,
+      ...blocks,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function updateAbuseFlag(
   req: AuthenticatedRequest,
   res: Response,

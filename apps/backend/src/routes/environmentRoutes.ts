@@ -165,11 +165,21 @@ const safeStopPatchSchema = z
       .nullable(),
     openingHours: z.string().trim().max(120).optional().nullable(),
     helpNote: z.string().trim().max(300).optional().nullable(),
+    latitude: z.coerce.number().min(-90).max(90).optional(),
+    longitude: z.coerce.number().min(-180).max(180).optional(),
     isActive: z.boolean().optional(),
   })
   .refine((d) => Object.keys(d).length > 0, {
     message: "At least one field must be provided",
-  });
+  })
+  .refine(
+    (d) =>
+      (d.latitude === undefined && d.longitude === undefined) ||
+      (d.latitude !== undefined && d.longitude !== undefined),
+    {
+      message: "Both latitude and longitude must be provided together",
+    },
+  );
 
 export const weatherRouter = Router();
 
@@ -693,6 +703,15 @@ safePlacesRouter.patch(
         addField("help_note", req.body.helpNote);
       if (req.body.isActive !== undefined)
         addField("is_active", req.body.isActive);
+      if (req.body.latitude !== undefined && req.body.longitude !== undefined) {
+        values.push(req.body.longitude);
+        const lngIdx = values.length;
+        values.push(req.body.latitude);
+        const latIdx = values.length;
+        fields.push(
+          `location = ST_SetSRID(ST_MakePoint($${lngIdx}::double precision, $${latIdx}::double precision), 4326)::geography`,
+        );
+      }
 
       fields.push("updated_at = CURRENT_TIMESTAMP");
       values.push(stopId);

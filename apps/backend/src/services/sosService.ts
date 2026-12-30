@@ -422,6 +422,26 @@ export class SosService {
     return SosRepository.markAllNotificationsAsRead(userId);
   }
 
+  static async deleteNotification(
+    userId: string | number,
+    notificationId: string | number,
+  ): Promise<boolean> {
+    return SosRepository.deleteNotification(userId, notificationId);
+  }
+
+  static async deleteNotificationsBatch(
+    userId: string | number,
+    notificationIds: number[],
+  ): Promise<number> {
+    return SosRepository.deleteNotificationsBatch(userId, notificationIds);
+  }
+
+  static async clearAllNotifications(
+    userId: string | number,
+  ): Promise<number> {
+    return SosRepository.clearAllNotifications(userId);
+  }
+
   static async attachAudio(
     alertId: string | number,
     userId: string | number,

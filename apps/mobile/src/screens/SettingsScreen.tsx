@@ -1115,13 +1115,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <Text
                     style={[styles.settingLabel, { color: colors.textPrimary }]}
                   >
-                    Guard Mode (Persistent Lock-Screen SOS)
+                    {t('settings_guard_title', appLanguage)}
                   </Text>
                   <Text
                     style={[styles.settingSub, { color: colors.textMuted }]}
                   >
-                    Keeps a 1-tap SOS notification ready even when the app is
-                    closed
+                    {t('settings_guard_sub', appLanguage)}
                   </Text>
                 </View>
                 <Switch
@@ -1141,13 +1140,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <Text
                     style={[styles.settingLabel, { color: colors.textPrimary }]}
                   >
-                    Shake-to-SOS Trigger
+                    {t('settings_shake_title', appLanguage)}
                   </Text>
                   <Text
                     style={[styles.settingSub, { color: colors.textMuted }]}
                   >
-                    3 strong shakes in 2s while Guard Mode is ON (may trigger
-                    during running or bumps)
+                    {t('settings_shake_sub', appLanguage)}
                   </Text>
                 </View>
                 <Switch

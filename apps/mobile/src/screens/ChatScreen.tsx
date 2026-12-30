@@ -261,11 +261,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             <Feather name="message-circle" size={28} color="#38BDF8" />
           </View>
           <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-            Sign In to Chat
+            {t('chat_sign_in_title')}
           </Text>
           <Text style={[styles.emptyDesc, { color: colors.textSecondary }]}>
-            Create an account or sign in to chat safely with accepted guardians
-            and share photos or voice notes.
+            {t('chat_sign_in_desc')}
           </Text>
           <TouchableOpacity
             style={[
@@ -280,7 +279,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
             }}
             activeOpacity={0.85}
           >
-            <Text style={styles.guestCtaBtnText}>Sign In</Text>
+            <Text style={styles.guestCtaBtnText}>{t('chat_sign_in_btn')}</Text>
           </TouchableOpacity>
         </View>
       ) : (

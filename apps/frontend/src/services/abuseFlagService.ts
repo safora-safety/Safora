@@ -3,6 +3,40 @@ import { UserRole } from '@safora/shared-types';
 
 export type AbuseFlagStatus = 'open' | 'actioned' | 'dismissed';
 
+export interface ReportedChatMessageContext {
+  id: number;
+  threadKind: 'journey' | 'sos' | 'direct';
+  kind: string;
+  body: string | null;
+  hasMedia: boolean;
+  mediaSeconds: number | null;
+  deleted: boolean;
+  createdAt: string;
+}
+
+export interface GlobalBlockSummary {
+  chatBlocks: Array<{
+    blockerId: number;
+    blockerName: string | null;
+    blockerEmail: string | null;
+    blockedId: number;
+    blockedName: string | null;
+    blockedEmail: string | null;
+    createdAt: string;
+  }>;
+  guardianBlocks: Array<{
+    id: number;
+    blockerId: number;
+    blockerName: string | null;
+    blockerEmail: string | null;
+    blockedId: number;
+    blockedName: string | null;
+    blockedEmail: string | null;
+    reason: string | null;
+    createdAt: string;
+  }>;
+}
+
 export interface AbuseFlag {
   id: string | number;
   flaggedUserId: string | number;
@@ -16,6 +50,7 @@ export interface AbuseFlag {
   flaggedByEmail?: string;
   reason: string;
   evidenceReportIds: Array<string | number>;
+  reportedMessage?: ReportedChatMessageContext | null;
   status: AbuseFlagStatus;
   reviewedByUserId?: string | number | null;
   reviewedByName?: string | null;
@@ -124,6 +159,7 @@ function normalizeAbuseFlag(raw: any): AbuseFlag {
     evidenceReportIds: normalizeEvidenceIds(
       raw.evidenceReportIds ?? raw.evidence_report_ids
     ),
+    reportedMessage: raw.reportedMessage || null,
     status,
     reviewedByUserId:
       raw.reviewedByUserId ??
@@ -212,6 +248,20 @@ export const abuseFlagService = {
     const flags = rawList.map(normalizeAbuseFlag);
     const counts = computeCounts(flags, res.data?.counts);
     return { flags, counts };
+  },
+
+  async getGlobalBlocks(): Promise<GlobalBlockSummary> {
+    const res = await apiClient.get<{
+      success?: boolean;
+      chatBlocks?: GlobalBlockSummary['chatBlocks'];
+      guardianBlocks?: GlobalBlockSummary['guardianBlocks'];
+    }>('/abuse-flags/blocks');
+    return {
+      chatBlocks: Array.isArray(res.data?.chatBlocks) ? res.data.chatBlocks : [],
+      guardianBlocks: Array.isArray(res.data?.guardianBlocks)
+        ? res.data.guardianBlocks
+        : [],
+    };
   },
 
   async reviewAbuseFlag(

@@ -12,10 +12,13 @@ import {
   Animated,
   Platform,
   Alert,
+  BackHandler,
+  Vibration,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
+import { useLanguage } from '../i18n/LanguageContext';
 import { SosService } from '../services/sosService';
 import { MedicalCardService } from '../services/medicalCardService';
 import { ChatThreadModal } from '../components/chat/ChatThreadModal';
@@ -38,6 +41,7 @@ import { Feather, FontAwesome5 } from '../components/common/Icon';
 export const NotificationScreen: React.FC = () => {
   const navigation = useNavigation<any>();
   const { colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const statusBarHeight =
     Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 0;
@@ -60,6 +64,10 @@ export const NotificationScreen: React.FC = () => {
     sosId: number;
     title: string;
   } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const isSelectionMode = selectedIds.length > 0;
+  const selectedSet = new Set(selectedIds);
   const playbackTimerRef = useRef<any>(null);
   const playSeqRef = useRef<number>(0);
   const notifSeqRef = useRef<number>(0);
@@ -163,9 +171,137 @@ export const NotificationScreen: React.FC = () => {
     );
   };
 
+  // Android hardware back exits multi-select mode before navigating away
+  useEffect(() => {
+    if (!isSelectionMode) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSelectedIds([]);
+      return true;
+    });
+    return () => sub.remove();
+  }, [isSelectionMode]);
+
   const handleMarkAllRead = async () => {
     await SosService.markAllNotificationsRead();
     setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+  };
+
+  const enterSelectionMode = (id: string | number) => {
+    try {
+      Vibration.vibrate(25);
+    } catch {}
+    const key = String(id);
+    setSelectedIds(prev => (prev.includes(key) ? prev : [...prev, key]));
+  };
+
+  const toggleSelect = (id: string | number) => {
+    const key = String(id);
+    setSelectedIds(prev =>
+      prev.includes(key) ? prev.filter(item => item !== key) : [...prev, key],
+    );
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === notifications.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(notifications.map(n => String(n.id)));
+    }
+  };
+
+  const stopDeletedPlayback = async () => {
+    playSeqRef.current++;
+    if (playbackTimerRef.current) {
+      clearInterval(playbackTimerRef.current);
+      playbackTimerRef.current = null;
+    }
+    try {
+      Sound.removePlayBackListener();
+      Sound.removePlaybackEndListener();
+    } catch {}
+    if (!guardianSosService.getState().isMasterPlaying) {
+      try {
+        await Sound.stopPlayer();
+      } catch {}
+    }
+    setPlayingId(null);
+    setPlaybackSeconds(0);
+    setPlaybackDurationSec(0);
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedIds.length === 0 || isDeleting) return;
+    const count = selectedIds.length;
+    Alert.alert(
+      `Delete ${count} Alert${count === 1 ? '' : 's'}?`,
+      `Are you sure you want to permanently remove ${
+        count === 1 ? 'this notification' : `these ${count} notifications`
+      }?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setIsDeleting(true);
+            try {
+              const idsToDelete = [...selectedIds];
+              await SosService.deleteNotificationsBatch(idsToDelete);
+              const deleteSet = new Set(idsToDelete);
+              if (playingId != null && deleteSet.has(String(playingId))) {
+                await stopDeletedPlayback();
+              }
+              setNotifications(prev =>
+                prev.filter(n => !deleteSet.has(String(n.id))),
+              );
+              setSelectedIds([]);
+            } catch (err: any) {
+              Alert.alert(
+                'Delete Failed',
+                err?.response?.data?.message ||
+                  'Could not delete selected alerts. Please try again.',
+              );
+            } finally {
+              setIsDeleting(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleClearAll = () => {
+    if (notifications.length === 0 || isDeleting) return;
+    Alert.alert(
+      'Clear All Alerts?',
+      'This will permanently remove all notifications from your Alert Center.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear All',
+          style: 'destructive',
+          onPress: async () => {
+            setIsDeleting(true);
+            try {
+              await SosService.clearAllNotifications();
+              if (playingId != null) {
+                await stopDeletedPlayback();
+              }
+              setNotifications([]);
+              setSelectedIds([]);
+            } catch (err: any) {
+              Alert.alert(
+                'Clear Failed',
+                err?.response?.data?.message ||
+                  'Could not clear alerts. Please try again.',
+              );
+            } finally {
+              setIsDeleting(false);
+            }
+          },
+        },
+      ],
+    );
   };
 
   const handleViewMedicalCard = async (sosAlertId: string | number) => {
@@ -530,17 +666,33 @@ export const NotificationScreen: React.FC = () => {
       source: 'alert_center',
     });
 
+    const isSelected = selectedSet.has(String(item.id));
+
     return (
       <TouchableOpacity
         style={[
           styles.card,
           {
-            backgroundColor: colors.backgroundCard,
-            borderColor: !item.isRead ? badgeColor : colors.border,
+            backgroundColor: isSelected
+              ? isDark
+                ? 'rgba(99, 102, 241, 0.16)'
+                : 'rgba(99, 102, 241, 0.08)'
+              : colors.backgroundCard,
+            borderColor: isSelected
+              ? '#818CF8'
+              : !item.isRead
+                ? badgeColor
+                : colors.border,
           },
         ]}
         activeOpacity={0.9}
+        delayLongPress={320}
+        onLongPress={() => enterSelectionMode(item.id)}
         onPress={() => {
+          if (isSelectionMode) {
+            toggleSelect(item.id);
+            return;
+          }
           handleMarkAsRead(item.id);
           if (canRedirectCard) {
             routeToNotificationDestination({
@@ -698,9 +850,24 @@ export const NotificationScreen: React.FC = () => {
             </View>
             {!item.isRead && <View style={styles.unreadDot} />}
           </View>
-          <Text style={[styles.timeText, { color: colors.textMuted }]}>
-            {formatTime(item.createdAt)}
-          </Text>
+          <View style={styles.headerRight}>
+            <Text style={[styles.timeText, { color: colors.textMuted }]}>
+              {formatTime(item.createdAt)}
+            </Text>
+            {isSelectionMode && (
+              <View
+                style={[
+                  styles.selectCircle,
+                  {
+                    borderColor: isSelected ? '#6366F1' : colors.textMuted,
+                    backgroundColor: isSelected ? '#6366F1' : 'transparent',
+                  },
+                ]}
+              >
+                {isSelected && <Feather name="check" size={12} color="#FFFFFF" />}
+              </View>
+            )}
+          </View>
         </View>
 
         {/* Sender Info & Title */}
@@ -895,7 +1062,7 @@ export const NotificationScreen: React.FC = () => {
                     style={{ marginRight: 4 }}
                   />
                   <Text style={[styles.actionBtnText, { color: '#38BDF8' }]}>
-                    Live Map
+                    {t('notif_live_map')}
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -975,7 +1142,7 @@ export const NotificationScreen: React.FC = () => {
                   style={{ marginRight: 5 }}
                 />
                 <Text style={[styles.actionBtnText, { color: '#38BDF8' }]}>
-                  Medical
+                  {t('notif_medical')}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -1009,12 +1176,12 @@ export const NotificationScreen: React.FC = () => {
                   ]}
                 >
                   {ackState === 'other'
-                    ? 'Already Claimed'
+                    ? t('notif_claimed')
                     : isAcked
-                      ? 'On It ✓'
+                      ? t('notif_on_it_done')
                       : isAcking
-                        ? 'Sending...'
-                        : "I'm on it"}
+                        ? t('common_loading')
+                        : t('notif_im_on_it')}
                 </Text>
               </View>
             </TouchableOpacity>
@@ -1050,46 +1217,120 @@ export const NotificationScreen: React.FC = () => {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
-      {/* Header */}
+      {/* Header (switches cleanly into multi-select toolbar on long-press) */}
       <View
         style={[
           styles.header,
           {
-            backgroundColor: colors.backgroundCard,
-            borderBottomColor: colors.border,
+            backgroundColor: isSelectionMode
+              ? isDark
+                ? '#1E1B4B'
+                : '#EEF2FF'
+              : colors.backgroundCard,
+            borderBottomColor: isSelectionMode ? '#6366F1' : colors.border,
             paddingTop: headerTopPadding,
           },
         ]}
       >
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => navigation.goBack()}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-        >
-          <Text style={[styles.backBtnText, { color: colors.textPrimary }]}>
-            ← Back
-          </Text>
-        </TouchableOpacity>
+        {isSelectionMode ? (
+          <>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => setSelectedIds([])}
+              disabled={isDeleting}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Cancel selection"
+            >
+              <Feather name="x" size={20} color={colors.textPrimary} />
+            </TouchableOpacity>
 
-        <View style={styles.titleWrap}>
-          <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>
-            Safety Alerts Center
-          </Text>
-          {unreadCount > 0 && (
-            <View style={styles.unreadCounterBadge}>
-              <Text style={styles.unreadCounterText}>{unreadCount} New</Text>
-            </View>
-          )}
-        </View>
-
-        {unreadCount > 0 ? (
-          <TouchableOpacity onPress={handleMarkAllRead}>
-            <Text style={[styles.markAllText, { color: colors.accent }]}>
-              Read All
+            <Text style={[styles.headerTitle, { color: colors.textPrimary, flex: 1 }]}>
+              {selectedIds.length} {t('notif_selected')}
             </Text>
-          </TouchableOpacity>
+
+            <View style={styles.headerActionsRow}>
+              <TouchableOpacity
+                onPress={toggleSelectAll}
+                disabled={isDeleting}
+                style={styles.headerPillBtn}
+              >
+                <Text style={[styles.markAllText, { color: colors.accent }]}>
+                  {selectedIds.length === notifications.length
+                    ? t('common_none')
+                    : t('common_all')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleDeleteSelected}
+                disabled={isDeleting}
+                style={[styles.deleteActionBtn, isDeleting && { opacity: 0.6 }]}
+                accessibilityLabel="Delete selected alerts"
+              >
+                {isDeleting ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Feather name="trash-2" size={13} color="#FFFFFF" />
+                    <Text style={styles.deleteActionText}>{t('common_delete')}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </>
         ) : (
-          <View style={{ width: 40 }} />
+          <>
+            <TouchableOpacity
+              style={styles.backBtn}
+              onPress={() => navigation.goBack()}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <Text style={[styles.backBtnText, { color: colors.textPrimary }]}>
+                {t('common_back')}
+              </Text>
+            </TouchableOpacity>
+
+            <View style={[styles.titleWrap, { flex: 1, justifyContent: 'center' }]}>
+              <Text
+                style={[styles.headerTitle, { color: colors.textPrimary }]}
+                numberOfLines={1}
+              >
+                {t('notif_title')}
+              </Text>
+              {unreadCount > 0 && (
+                <View style={styles.unreadCounterBadge}>
+                  <Text style={styles.unreadCounterText}>{unreadCount}</Text>
+                </View>
+              )}
+            </View>
+
+            <View style={styles.headerActionsRow}>
+              {unreadCount > 0 && (
+                <TouchableOpacity onPress={handleMarkAllRead}>
+                  <Text style={[styles.markAllText, { color: colors.accent }]}>
+                    {t('notif_read_all')}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {notifications.length > 0 && (
+                <TouchableOpacity
+                  onPress={handleClearAll}
+                  disabled={isDeleting}
+                  style={[
+                    styles.clearBtn,
+                    {
+                      borderColor: 'rgba(239, 68, 68, 0.35)',
+                      backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                    },
+                  ]}
+                  accessibilityLabel="Clear all alerts"
+                >
+                  <Feather name="trash-2" size={12} color="#EF4444" />
+                  <Text style={styles.clearBtnText}>{t('notif_clear')}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </>
         )}
       </View>
 
@@ -1098,7 +1339,7 @@ export const NotificationScreen: React.FC = () => {
         <View style={styles.loaderArea}>
           <ActivityIndicator size="large" color={colors.accent} />
           <Text style={[styles.loaderText, { color: colors.textMuted }]}>
-            Checking safety notifications...
+            {t('notif_loading')}
           </Text>
         </View>
       ) : (
@@ -1167,14 +1408,12 @@ export const NotificationScreen: React.FC = () => {
                   style={{ marginBottom: 12 }}
                 />
                 <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-                  All Safe & Clear
+                  {t('notif_empty_title')}
                 </Text>
                 <Text
                   style={[styles.emptySubtitle, { color: colors.textSecondary }]}
                 >
-                  No emergency SOS alerts or test drills received. When someone in
-                  your trusted circle triggers SOS, high-priority alerts with live
-                  GPS and dispatch coordinates will appear right here.
+                  {t('notif_empty_subtitle')}
                 </Text>
               </View>
             )
@@ -1239,6 +1478,57 @@ const styles = StyleSheet.create({
   markAllText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  headerPillBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  clearBtnText: {
+    color: '#EF4444',
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  deleteActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+  },
+  deleteActionText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  selectCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   loaderArea: {
     flex: 1,

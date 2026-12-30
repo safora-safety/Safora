@@ -15,6 +15,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '../common/Icon';
 import { useTheme } from '../../theme/ThemeContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useAuthStore } from '../../store/authStore';
 import { apiClient } from '../../services/apiClient';
 import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
@@ -79,6 +80,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
   initialTab = 'new',
 }) => {
   const { colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const isGuest = useAuthStore(s => s.isGuest);
   const keyboardHeight = useKeyboardHeight();
@@ -220,7 +222,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
         >
           <View style={styles.header}>
             <Text style={[styles.title, { color: colors.textPrimary }]}>
-              Report a Problem
+              {t('support_title')}
             </Text>
             <TouchableOpacity
               onPress={handleClose}
@@ -253,7 +255,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
                   { color: activeTab === 'new' ? '#FFFFFF' : colors.textSecondary },
                 ]}
               >
-                New Report
+                {t('support_tab_new')}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -273,7 +275,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
                   { color: activeTab === 'mine' ? '#FFFFFF' : colors.textSecondary },
                 ]}
               >
-                My Reports
+                {t('support_tab_mine')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -281,18 +283,20 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
           {activeTab === 'new' ? (
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <Text style={[styles.sub, { color: colors.textMuted }]}>
-              For immediate emergencies, always call 112 first.
+              {t('support_emergency_hint')}
             </Text>
 
             {isGuest && (
               <View style={styles.guestBanner}>
                 <Text style={styles.guestBannerText}>
-                  Sign in to your Safora account to send problem reports to our team.
+                  {t('support_guest_new')}
                 </Text>
               </View>
             )}
 
-            <Text style={[styles.label, { color: colors.textSecondary }]}>Category</Text>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              {t('support_category')}
+            </Text>
             <View style={styles.chipRow}>
               {CATEGORIES.map(c => {
                 const active = category === c.id;
@@ -317,14 +321,16 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
                         { color: active ? activeChipText : colors.textSecondary },
                       ]}
                     >
-                      {c.label}
+                      {t(`support_cat_${c.id}`)}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
-            <Text style={[styles.label, { color: colors.textSecondary }]}>Summary</Text>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              {t('support_summary')}
+            </Text>
             <TextInput
               style={[
                 styles.input,
@@ -334,7 +340,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
                   borderColor: colors.border,
                 },
               ]}
-              placeholder="Short title (e.g. Map marker didn't load)"
+              placeholder={t('support_summary_placeholder')}
               placeholderTextColor={colors.textMuted}
               value={subject}
               onChangeText={setSubject}
@@ -342,7 +348,9 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
               maxLength={160}
             />
 
-            <Text style={[styles.label, { color: colors.textSecondary }]}>Details</Text>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              {t('support_details')}
+            </Text>
             <TextInput
               style={[
                 styles.input,
@@ -353,7 +361,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
                   borderColor: colors.border,
                 },
               ]}
-              placeholder="What happened? What were you trying to do?"
+              placeholder={t('support_details_placeholder')}
               placeholderTextColor={colors.textMuted}
               value={description}
               onChangeText={setDescription}
@@ -377,7 +385,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
               {submitting ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Text style={styles.submitText}>Submit Report</Text>
+                <Text style={styles.submitText}>{t('support_submit')}</Text>
               )}
             </TouchableOpacity>
           </ScrollView>
@@ -386,7 +394,7 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
             {isGuest ? (
               <View style={styles.guestBanner}>
                 <Text style={styles.guestBannerText}>
-                  Sign in to view your submitted reports and team replies.
+                  {t('support_guest_mine')}
                 </Text>
               </View>
             ) : loadingMine ? (
@@ -402,12 +410,14 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
                   onPress={loadMyReports}
                   style={[styles.chip, { borderColor: colors.primary }]}
                 >
-                  <Text style={[styles.chipText, { color: colors.primary }]}>Retry</Text>
+                  <Text style={[styles.chipText, { color: colors.primary }]}>
+                    {t('common_retry')}
+                  </Text>
                 </TouchableOpacity>
               </View>
             ) : myReports.length === 0 ? (
               <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 28 }}>
-                You haven&apos;t submitted any reports yet.
+                {t('support_empty_mine')}
               </Text>
             ) : (
               myReports.map(rep => {

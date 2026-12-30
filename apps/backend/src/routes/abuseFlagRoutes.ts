@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createAbuseFlag,
   listAbuseFlags,
+  listGlobalBlocks,
   listMyAbuseFlags,
   updateAbuseFlag,
 } from "../controllers/abuseFlagController";
@@ -29,6 +30,14 @@ router.get(
   authMiddleware as any,
   requireStaff as any,
   listMyAbuseFlags as any,
+);
+
+// Admin-only global chat & guardian block list summary (PUB-3)
+router.get(
+  "/blocks",
+  authMiddleware as any,
+  requireAdmin as any,
+  listGlobalBlocks as any,
 );
 
 // Admin-only abuse flag queue management

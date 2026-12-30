@@ -216,6 +216,37 @@ export class SosService {
   }
 
   /**
+   * Delete a single notification owned by the signed-in user
+   */
+  static async deleteNotification(id: string | number): Promise<void> {
+    await apiClient.delete(`/notifications/${id}`);
+  }
+
+  /**
+   * Delete multiple notifications owned by the signed-in user
+   */
+  static async deleteNotificationsBatch(
+    ids: Array<string | number>,
+  ): Promise<number> {
+    const res = await apiClient.post<{
+      success: boolean;
+      deletedCount?: number;
+    }>('/notifications/delete-batch', { ids });
+    return Number(res.data?.deletedCount ?? ids.length);
+  }
+
+  /**
+   * Clear all notifications owned by the signed-in user
+   */
+  static async clearAllNotifications(): Promise<number> {
+    const res = await apiClient.delete<{
+      success: boolean;
+      deletedCount?: number;
+    }>('/notifications');
+    return Number(res.data?.deletedCount ?? 0);
+  }
+
+  /**
    * Upload real ambient audio evidence to backend Cloudinary service
    */
   static async uploadAudio(audioUri: string): Promise<{ audioUrl: string }> {

@@ -301,6 +301,85 @@ export async function markAllNotificationsRead(
   }
 }
 
+export async function deleteNotification(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+
+    const notificationId = parsePositiveIntId(req.params.id, "notification ID");
+    const deleted = await SosService.deleteNotification(
+      req.user.id,
+      notificationId,
+    );
+    if (!deleted) {
+      throw new AppError("Notification not found", 404);
+    }
+    res.status(200).json({
+      success: true,
+      deletedCount: 1,
+      message: "Notification deleted",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteNotificationsBatch(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      throw new AppError("Provide at least one notification ID", 400);
+    }
+    if (rawIds.length > 200) {
+      throw new AppError("Maximum 200 notifications per batch delete", 400);
+    }
+    const ids = Array.from(
+      new Set(
+        rawIds.map((raw) => parsePositiveIntId(String(raw), "notification ID")),
+      ),
+    );
+    const deletedCount = await SosService.deleteNotificationsBatch(
+      req.user.id,
+      ids,
+    );
+    res.status(200).json({
+      success: true,
+      deletedCount,
+      message: `${deletedCount} notification(s) deleted`,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function clearAllNotifications(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw new AppError("Unauthorized", 401);
+
+    const deletedCount = await SosService.clearAllNotifications(req.user.id);
+    res.status(200).json({
+      success: true,
+      deletedCount,
+      message: `${deletedCount} notification(s) cleared`,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function attachAudio(
   req: AuthenticatedRequest,
   res: Response,

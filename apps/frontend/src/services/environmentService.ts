@@ -74,6 +74,8 @@ export interface UpdateSafeStopInput {
   phone?: string | null;
   openingHours?: string | null;
   helpNote?: string | null;
+  latitude?: number;
+  longitude?: number;
   isActive?: boolean;
 }
 

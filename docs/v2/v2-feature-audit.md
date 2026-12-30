@@ -59,7 +59,7 @@
 | `TRK-12` | "Walk with me" mode | Lightweight guardian-accompanied journey |
 | `TRK-13` | Scheduled/recurring walks | Create, **edit**, pause/resume, delete, reminder notifications |
 | `TRG-1` | Native Kotlin trigger core | Keystore-backed token store + native HTTPS SOS sender (`NativeSosSender.kt`) |
-| `TRG-2` | Guard foreground service | Persistent shake detection (`maxReportLatencyUs = 0`, 2s window), boot receiver, battery checklist |
+| `TRG-2` | Guard foreground service | Persistent shake detection (`maxReportLatencyUs = 0`, 2s window), `onTaskRemoved` + guarded `onDestroy` `1.5s` restart alarm, boot receiver, battery checklist |
 | `TRG-3` | Widget, Quick Tile & actions | Home screen widget, Quick Settings tile, notification triggers |
 | `TRG-4` | Volume-pattern trigger | `VolumePanicAccessibilityService` (`apk` flavor only; opt-in) |
 | `TRG-5` | Shake trigger | Opt-in 3-shake trigger via Guard Mode |
@@ -76,7 +76,7 @@
 | `MAP-5` | Turn-by-turn navigation | Voice guidance, earphone-only/haptic options, re-routing |
 | `MAP-6` | Safest route scoring | Ranks route polyline against active hazards (not user point); dynamic `exclude_polygons` remains blocked on free APIs (see §2) |
 | `MAP-7` | Safe places overlay | `/api/safe-places/nearby` + 30-min cached Overpass fallback |
-| `MAP-7b` | Verified Safe Stops | Create, **edit**, activate/deactivate in Safety Ops console |
+| `MAP-7b` | Verified Safe Stops | Create, full edit (**incl. coordinates & map relocation**), activate/deactivate in Safety Ops console |
 | `MAP-8` | Hazard proximity push | Geohash FCM topics (`hazard_<geohash>`), updated from Home, Map & Safe Walk |
 | `MAP-9` | Decay & confirmations | Category half-lives + `"still there / cleared"` community votes |
 | `MAP-9c` | Reporter trust score | Recomputed from confirmations & moderation outcomes |
@@ -103,12 +103,15 @@
 | `ADM-3` | Analytics & CSV export | Time-of-day heat map, guardian ack metrics, Blob-safe CSV export |
 | `ADM-4` | Forensic evidence packet | JSON + PDF dossier export, audit-logged |
 | `ADM-5` *(partial)* | Manual CAP 1.2 XML export | `GET /api/sos/:id/cap` downloadable from SOS Alerts page (live 112 webhook still blocked; see §2) |
-| `LOC-1` | English & Hindi (EN/HI) | `LanguageContext` + `translations.ts`, TTS voice support |
+| `LOC-1` | English & Hindi (EN/HI) | `LanguageContext` + expanded `translations.ts` across tabs, Home, Weather Card, Alert Center, Report Problem, Check-in/Scheduled, Chat, Settings, and TTS voice |
 | `LOC-2` | Uttarakhand hazard categories | 11 categories incl. `damaged_bridge`, matching icons across form/filter/map |
 | `LOC-3` | Advisories & Sachet RSS | Admin advisory publish (FCM push to `advisory-uttarakhand`) + `/api/internal/sachet-check` |
 | `LOC-4` | Place audit ratings | `/api/place-audits` + summary in Safety Ops console |
 | `LOC-5` | Vibration-only alerts | Accessibility vibration patterns |
+| `PUB-3` *(code)* | Moderation queues & blocks | Hazards, `abuse_flags` (with **reported chat message context preview** for `[chat_msg:{id}]`), global **Chat & Guardian Block Lists** tab (`GET /api/abuse-flags/blocks`), and `support_reports` |
 | `PUB-5` | In-app support reports | `support_reports` (`013`), mobile **New Report / My Reports** tabs, admin `In Progress`/`Resolve`/`Dismiss`/`Reopen`, user push notification on update |
+| — | Alert Center delete & Clear All | `DELETE /api/notifications/:id`, `POST /api/notifications/delete-batch`, `DELETE /api/notifications` + long-press multi-select & `Clear` button |
+| — | Realistic Weather Card | Multi-stop sky bands, golden hour, crescent moon, volumetric clouds, branching lightning, 3-depth rain/snow, fog banks, wind/precip readouts |
 
 ### G. Engineering & Retention
 
@@ -123,19 +126,21 @@
 
 ---
 
-## 2. Remaining / Blocked Outside Code
+## 2. Dropped / Deferred Right Now (Cannot Do in Free Code)
 
 | ID / Item | Status | Real Reason / Blocker |
 |---|---|---|
-| `PUB-1` Legal docs | Pending (non-code) | Final Terms of Use, Privacy Policy & named grievance officer contact needed before public launch |
-| `PUB-2` Always-on hosting | Pending (cost) | Free Render sleeps after 15m idle; free Neon suspends after 5m (`100 CU-hr/mo` cap) — paid plan needed to eliminate cold-start SOS delay |
-| `PUB-3` Full moderation ops | Partial / ops | Hazard, abuse-flag & support queues exist; operational moderation staffing & SLAs are external |
-| `PUB-4` Legal review | Pending (non-code) | DPDP Act review required for minors, chat/media, audio recording, and final retention periods |
-| `AGE-2` Teen Mode | Dormant | `parent_links` table exists; intentionally inactive until `PUB-4` legal review completes |
+| `PUB-1` Legal docs | Deferred (non-code) | Final Terms of Use, Privacy Policy & named grievance officer contact needed before public launch |
+| `PUB-2` Always-on hosting | Deferred (cost) | Free Render sleeps after 15m idle; free Neon suspends after 5m (`100 CU-hr/mo` cap) — paid plan needed to eliminate cold-start SOS delay |
+| `PUB-3` *(ops)* Moderation staffing | Ops external | Code queues, message context preview & block lists are built; human staffing & SLAs are external |
+| `PUB-4` Legal review | Deferred (non-code) | DPDP Act review required for minors, chat/media, audio recording, and final retention periods |
+| `AGE-2` Teen Mode | Dormant / dropped for now | `parent_links` table exists; intentionally inactive until `PUB-4` legal review completes |
 | `ADM-5` Live 112 ERSS / CAD | Blocked (external) | Manual CAP 1.2 XML export is built; live dispatch webhook requires official government/police authorization & credentials |
-| `MAP-2` Offline PMTiles packs | Deferred (cost) | Hosting full Uttarakhand PMTiles region packs requires object storage + CDN bandwidth outside free tiers |
-| `MAP-6` `exclude_polygons` | Blocked (free API) | Free routing tiers (`Stadia`/`ORS`/`OSRM`) cap or disallow per-request hazard polygon exclusion |
+| `MAP-2` Offline PMTiles packs | Dropped / deferred (cost) | Hosting full Uttarakhand PMTiles region packs requires object storage + CDN bandwidth outside free tiers |
+| `MAP-6` `exclude_polygons` | Blocked (free API) | Free routing tiers (`Stadia`/`ORS`/`OSRM`) cap or disallow per-request hazard polygon exclusion *(hazard-scored ranking is live)* |
+| `ENG-5` Sentry crash reporting | Deferred (external) | Structured logs + DB-checking `/api/health` are live; Sentry needs external DSN/account & native SDK setup |
 | Binary/inactive purges | Deferred on `PUB-4` | DB retention is automated; Cloudinary SOS audio deletion & 24-month inactive-account deletion await legal retention sign-off |
+| `ENG-2` Large-screen refactor | Dropped for now | Internal splitting only — high regression risk with no user-facing benefit |
 | `ENG-3` Maestro E2E | Needs physical devices | Requires multi-device real-phone runs (outside automated Jest/Vitest) |
 | `ENG-8` DB restore drill | Ops task | Requires scheduled Neon backup & restore verification outside code |
 | Play Store / iOS release | Cost / hardware | Play Console costs \$25 one-time (and restricts Accessibility); iOS needs macOS/Xcode + \$99/yr Apple Developer |

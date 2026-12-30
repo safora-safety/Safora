@@ -449,6 +449,8 @@ export const SafetyOpsPage: React.FC = () => {
           phone: trimmedPhone || null,
           openingHours: stopHours.trim() || null,
           helpNote: stopHelpNote.trim() || null,
+          latitude: lat,
+          longitude: lng,
         });
         setSafeStops((prev) =>
           prev.map((s) => (s.id === editingStopId ? updated : s)),
@@ -985,10 +987,9 @@ export const SafetyOpsPage: React.FC = () => {
                     type="number"
                     step="any"
                     required
-                    disabled={editingStopId !== null}
                     value={stopLat}
                     onChange={(e) => setStopLat(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none disabled:opacity-50"
+                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none"
                   />
                 </div>
                 <div>
@@ -997,28 +998,21 @@ export const SafetyOpsPage: React.FC = () => {
                     type="number"
                     step="any"
                     required
-                    disabled={editingStopId !== null}
                     value={stopLng}
                     onChange={(e) => setStopLng(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none disabled:opacity-50"
+                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none"
                   />
                 </div>
               </div>
 
-              {editingStopId === null ? (
-                <button
-                  type="button"
-                  onClick={() => setMapPickerTarget('stop')}
-                  className="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
-                >
-                  <MapIcon className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>Pick Safe Stop on Map</span>
-                </button>
-              ) : (
-                <p className="text-[10px] font-mono text-gray-500">
-                  Coordinates are fixed after creation. Deactivate and create a new stop to relocate.
-                </p>
-              )}
+              <button
+                type="button"
+                onClick={() => setMapPickerTarget('stop')}
+                className="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <MapIcon className="w-3.5 h-3.5 text-emerald-300" />
+                <span>{editingStopId !== null ? 'Reposition Safe Stop on Map' : 'Pick Safe Stop on Map'}</span>
+              </button>
             </div>
 
             <button
