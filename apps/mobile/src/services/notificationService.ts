@@ -422,6 +422,14 @@ class NotificationService {
       const nativeSub = DeviceEventEmitter.addListener(
         'onSaforaNotificationTap',
         (event: any) => {
+          if (
+            typeof NativeModules.SafeWalkService
+              ?.clearPendingNotificationData === 'function'
+          ) {
+            NativeModules.SafeWalkService.clearPendingNotificationData().catch(
+              () => {},
+            );
+          }
           setTimeout(() => routeFromJson(event?.dataJson), 120);
         },
       );

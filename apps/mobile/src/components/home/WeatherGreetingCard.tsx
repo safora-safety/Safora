@@ -12,14 +12,19 @@ import { WeatherConditions } from '@safora/shared-types';
 import { Feather, Ionicons, MaterialCommunityIcons } from '../common/Icon';
 import { useLanguage } from '../../i18n/LanguageContext';
 
+const SUNRISE_BG = require('../../assets/weather/sunrise_bg.jpg');
 const SUNSET_BG = require('../../assets/weather/sunset_bg.jpg');
 const CLOUDY_BG = require('../../assets/weather/cloudy_bg.jpg');
+const CLOUDY_NIGHT_BG = require('../../assets/weather/cloudy_night_bg.jpg');
 const NIGHT_BG = require('../../assets/weather/night_bg.jpg');
 const STORM_BG = require('../../assets/weather/storm_bg.jpg');
 const STORM_BOLT = require('../../assets/weather/storm_bolt.png');
 const RAIN_BG = require('../../assets/weather/rain_bg.jpg');
+const RAIN_NIGHT_BG = require('../../assets/weather/rain_night_bg.jpg');
 const SNOW_BG = require('../../assets/weather/snow_bg.jpg');
 const FOG_SMOKE = require('../../assets/weather/fog_smoke.png');
+
+type SolarPhase = 'sunrise' | 'day' | 'sunset' | 'night';
 
 type WeatherThemeKey =
   | 'rain'
@@ -32,14 +37,81 @@ type WeatherThemeKey =
 
 interface WeatherTheme {
   key: WeatherThemeKey;
+  solarPhase: SolarPhase;
   bg: string;
-  glow: string;
+  tintOverlay: string | null;
   border: string;
   accent: string;
   greetingSub: string;
   isNight: boolean;
-  isGoldenHour: boolean;
+  isSunrise: boolean;
   isSunset: boolean;
+}
+
+// Seasonal sunrise/sunset fallback (minutes from midnight) for North India / Uttarakhand
+// Used only when Open-Meteo daily sunrise/sunset strings are absent.
+const SEASONAL_SOLAR_MIN: Array<[number, number]> = [
+  [434, 1054], // Jan ~07:14 / 17:34
+  [416, 1086], // Feb ~06:56 / 18:06
+  [386, 1108], // Mar ~06:26 / 18:28
+  [352, 1126], // Apr ~05:52 / 18:46
+  [327, 1146], // May ~05:27 / 19:06
+  [318, 1162], // Jun ~05:18 / 19:22
+  [328, 1158], // Jul ~05:28 / 19:18
+  [346, 1136], // Aug ~05:46 / 18:56
+  [364, 1100], // Sep ~06:04 / 18:20
+  [382, 1064], // Oct ~06:22 / 17:44
+  [404, 1038], // Nov ~06:44 / 17:18
+  [428, 1040], // Dec ~07:08 / 17:20
+];
+
+function parseLocalMinutes(iso?: string | null): number | null {
+  if (typeof iso !== 'string') return null;
+  const m = iso.match(/T(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function formatMinutesHHMM(totalMin: number): string {
+  const clamped = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function resolveSolarTiming(
+  now: Date,
+  weather: WeatherConditions | null,
+): { phase: SolarPhase; sunriseMin: number; sunsetMin: number; eventLabel: string } {
+  const [fallbackRise, fallbackSet] =
+    SEASONAL_SOLAR_MIN[now.getMonth()] || [390, 1080];
+  const sunriseMin = parseLocalMinutes(weather?.sunriseIso) ?? fallbackRise;
+  const sunsetMin = parseLocalMinutes(weather?.sunsetIso) ?? fallbackSet;
+  const curMin = now.getHours() * 60 + now.getMinutes();
+
+  let phase: SolarPhase;
+  if (curMin >= sunriseMin - 25 && curMin <= sunriseMin + 55) {
+    phase = 'sunrise';
+  } else if (curMin >= sunsetMin - 55 && curMin <= sunsetMin + 25) {
+    phase = 'sunset';
+  } else if (curMin > sunriseMin + 55 && curMin < sunsetMin - 55) {
+    phase = weather?.isDay === false ? 'night' : 'day';
+  } else {
+    phase = 'night';
+  }
+
+  const eventLabel =
+    curMin < sunriseMin
+      ? `↑ ${formatMinutesHHMM(sunriseMin)}`
+      : curMin < sunsetMin + 25
+        ? `↓ ${formatMinutesHHMM(sunsetMin)}`
+        : `↑ ${formatMinutesHHMM(sunriseMin)}`;
+
+  return { phase, sunriseMin, sunsetMin, eventLabel };
 }
 
 function getGreetingKey(hour: number): string {
@@ -70,23 +142,26 @@ function isSnowWmoCode(code: unknown): boolean {
 
 function resolveWeatherTheme(
   weather: WeatherConditions | null,
-  hour: number,
+  solarPhase: SolarPhase,
 ): WeatherTheme {
   const label = (weather?.conditionLabel || '').toLowerCase();
-  const isNight = hour >= 19 || hour < 5;
-  const isGoldenHour = (hour >= 5 && hour < 8) || (hour >= 17 && hour < 19);
+  const isNight = solarPhase === 'night';
+  const isSunrise = solarPhase === 'sunrise';
+  const isSunset = solarPhase === 'sunset';
+  const isGolden = isSunrise || isSunset;
 
   if (label.includes('thunder') || label.includes('storm')) {
     return {
       key: 'storm',
+      solarPhase,
       bg: '#101A2C',
-      glow: 'rgba(96, 165, 250, 0.14)',
-      border: 'rgba(148, 163, 184, 0.22)',
+      tintOverlay: isNight ? 'rgba(6, 10, 22, 0.24)' : null,
+      border: 'rgba(148, 163, 184, 0.24)',
       accent: '#93C5FD',
       greetingSub: 'weather_sub_storm',
       isNight,
-      isGoldenHour: false,
-      isSunset: false,
+      isSunrise,
+      isSunset,
     };
   }
 
@@ -97,14 +172,15 @@ function resolveWeatherTheme(
   ) {
     return {
       key: 'rain',
-      bg: '#102235',
-      glow: 'rgba(56, 189, 248, 0.14)',
-      border: 'rgba(125, 211, 252, 0.22)',
-      accent: '#7DD3FC',
+      solarPhase,
+      bg: isNight ? '#0A1324' : '#102235',
+      tintOverlay: isGolden ? 'rgba(180, 83, 9, 0.16)' : null,
+      border: isNight ? 'rgba(148, 163, 184, 0.22)' : 'rgba(125, 211, 252, 0.22)',
+      accent: isNight ? '#93C5FD' : '#7DD3FC',
       greetingSub: 'weather_sub_rain',
       isNight,
-      isGoldenHour: false,
-      isSunset: false,
+      isSunrise,
+      isSunset,
     };
   }
 
@@ -115,14 +191,19 @@ function resolveWeatherTheme(
   ) {
     return {
       key: 'snow',
-      bg: '#162942',
-      glow: 'rgba(224, 242, 254, 0.14)',
+      solarPhase,
+      bg: isNight ? '#0E1A2E' : '#162942',
+      tintOverlay: isNight
+        ? 'rgba(7, 13, 28, 0.36)'
+        : isGolden
+          ? 'rgba(251, 146, 60, 0.14)'
+          : null,
       border: 'rgba(186, 230, 253, 0.26)',
       accent: '#E0F2FE',
       greetingSub: 'weather_sub_snow',
       isNight,
-      isGoldenHour: false,
-      isSunset: false,
+      isSunrise,
+      isSunset,
     };
   }
 
@@ -133,59 +214,69 @@ function resolveWeatherTheme(
   ) {
     return {
       key: 'fog',
-      bg: '#1F2A37',
-      glow: 'rgba(203, 213, 225, 0.12)',
-      border: 'rgba(203, 213, 225, 0.2)',
-      accent: '#CBD5E1',
+      solarPhase,
+      bg: isNight ? '#121A26' : isGolden ? '#33262B' : '#1F2A37',
+      tintOverlay: null,
+      border: 'rgba(203, 213, 225, 0.22)',
+      accent: isGolden ? '#FDE68A' : '#CBD5E1',
       greetingSub: 'weather_sub_fog',
       isNight,
-      isGoldenHour: false,
-      isSunset: false,
-    };
-  }
-
-  if (isNight) {
-    return {
-      key: 'night',
-      bg: '#0E162B',
-      glow: 'rgba(129, 140, 248, 0.14)',
-      border: 'rgba(165, 180, 252, 0.22)',
-      accent: '#C7D2FE',
-      greetingSub: 'weather_sub_night',
-      isNight: true,
-      isGoldenHour: false,
-      isSunset: false,
+      isSunrise,
+      isSunset,
     };
   }
 
   if (label.includes('clear') || label.includes('sun')) {
+    if (isNight) {
+      return {
+        key: 'night',
+        solarPhase,
+        bg: '#0E162B',
+        tintOverlay: null,
+        border: 'rgba(165, 180, 252, 0.22)',
+        accent: '#C7D2FE',
+        greetingSub: 'weather_sub_night',
+        isNight: true,
+        isSunrise: false,
+        isSunset: false,
+      };
+    }
     return {
       key: 'sunny',
-      bg: isGoldenHour ? '#4C2111' : '#163F6E',
-      glow: isGoldenHour
-        ? 'transparent'
-        : 'rgba(253, 224, 71, 0.18)',
-      border: isGoldenHour
+      solarPhase,
+      bg: isSunset ? '#4C2111' : isSunrise ? '#3E2942' : '#163F6E',
+      tintOverlay: null,
+      border: isGolden
         ? 'rgba(253, 186, 116, 0.34)'
         : 'rgba(255, 255, 255, 0.22)',
-      accent: isGoldenHour ? '#FED7AA' : '#FDE68A',
+      accent: isGolden ? '#FED7AA' : '#FDE68A',
       greetingSub: 'weather_sub_sunny',
       isNight: false,
-      isGoldenHour,
-      isSunset: isGoldenHour && hour >= 12,
+      isSunrise,
+      isSunset,
     };
   }
 
+  // Cloudy / Partly Cloudy / Fair across ALL 4 solar phases
   return {
     key: 'cloudy',
-    bg: '#16293E',
-    glow: 'transparent',
-    border: 'rgba(255, 255, 255, 0.18)',
-    accent: '#BAE6FD',
-    greetingSub: 'weather_sub_cloudy',
-    isNight: false,
-    isGoldenHour: false,
-    isSunset: false,
+    solarPhase,
+    bg: isNight ? '#0B1222' : isGolden ? '#2A2334' : '#16293E',
+    tintOverlay: isSunset
+      ? 'rgba(234, 88, 12, 0.20)'
+      : isSunrise
+        ? 'rgba(244, 114, 182, 0.14)'
+        : null,
+    border: isNight
+      ? 'rgba(148, 163, 184, 0.22)'
+      : isGolden
+        ? 'rgba(253, 186, 116, 0.28)'
+        : 'rgba(255, 255, 255, 0.18)',
+    accent: isNight ? '#CBD5E1' : isGolden ? '#FDBA74' : '#BAE6FD',
+    greetingSub: isNight ? 'weather_sub_night' : 'weather_sub_cloudy',
+    isNight,
+    isSunrise,
+    isSunset,
   };
 }
 
@@ -238,11 +329,11 @@ const WeatherEmblem: React.FC<{ theme: WeatherTheme }> = ({ theme }) => {
     case 'sunny':
       return (
         <View style={styles.emblemBox}>
-          {theme.isGoldenHour ? (
+          {theme.isSunrise || theme.isSunset ? (
             <MaterialCommunityIcons
               name={theme.isSunset ? 'weather-sunset-down' : 'weather-sunset-up'}
               size={34}
-              color="#FDBA74"
+              color={theme.isSunset ? '#FDBA74' : '#FDE68A'}
             />
           ) : (
             <Ionicons name="sunny" size={34} color="#FBBF24" />
@@ -348,9 +439,13 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
     return clean ? clean.split(/\s+/)[0] : '';
   }, [userName]);
 
+  const solar = useMemo(
+    () => resolveSolarTiming(now, weather),
+    [now, weather],
+  );
   const theme = useMemo(
-    () => resolveWeatherTheme(weather, hour),
-    [weather, hour],
+    () => resolveWeatherTheme(weather, solar.phase),
+    [weather, solar.phase],
   );
 
   const [isAppActive, setIsAppActive] = useState(
@@ -361,6 +456,7 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
     const interval = setInterval(() => {
       const next = new Date();
       setNow(prev =>
+        prev.getMinutes() === next.getMinutes() &&
         prev.getHours() === next.getHours() &&
         prev.getDate() === next.getDate()
           ? prev
@@ -650,11 +746,11 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         },
       ]}
     >
-      {/* Rain: moody overcast raincloud & mist backdrop */}
+      {/* Rain: day vs night moody overcast raincloud backdrops */}
       {theme.key === 'rain' && (
         <Image
           pointerEvents="none"
-          source={RAIN_BG}
+          source={theme.isNight ? RAIN_NIGHT_BG : RAIN_BG}
           resizeMode="cover"
           style={styles.bgPhoto}
         />
@@ -670,8 +766,31 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         />
       )}
 
-      {/* Golden Hour / Evening Sunset: real warm orange ocean-sunset photograph */}
-      {theme.key === 'sunny' && theme.isGoldenHour && (
+      {/* Sunrise: soft peach-rose dawn breaking over misty hills */}
+      {theme.key === 'sunny' && theme.isSunrise && (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Animated.Image
+            source={SUNRISE_BG}
+            resizeMode="cover"
+            style={[
+              styles.bgPhoto,
+              {
+                transform: [
+                  {
+                    scale: sunFlareAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [1.0, 1.045],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          />
+        </View>
+      )}
+
+      {/* Sunset: real warm orange ocean-sunset photograph */}
+      {theme.key === 'sunny' && theme.isSunset && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <Animated.Image
             source={SUNSET_BG}
@@ -693,11 +812,11 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         </View>
       )}
 
-      {/* Partly Cloudy: real sunlit silver-lining cumulus cloud photograph with gentle drift */}
+      {/* Cloudy / Partly Cloudy: moonlit night clouds vs sunlit silver-lining clouds */}
       {theme.key === 'cloudy' && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <Animated.Image
-            source={CLOUDY_BG}
+            source={theme.isNight ? CLOUDY_NIGHT_BG : CLOUDY_BG}
             resizeMode="cover"
             style={[
               styles.bgPhoto,
@@ -737,8 +856,16 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         />
       )}
 
+      {/* Subtle time-of-day atmospheric tint (cloudy sunrise/sunset, snowy night, rainy dawn) */}
+      {theme.tintOverlay && (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: theme.tintOverlay }]}
+        />
+      )}
+
       {/* Sunny (Midday): starburst lens-flare light rays radiating from sun */}
-      {theme.key === 'sunny' && !theme.isGoldenHour && (
+      {theme.key === 'sunny' && !theme.isSunrise && !theme.isSunset && (
         <Animated.View
           pointerEvents="none"
           style={[
@@ -935,17 +1062,15 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
       {/* Top Row: Date + Greeting (left) | Solid Weather Emblem + Temp (right) */}
       <View style={styles.topRow}>
         <View style={styles.textCol}>
-          <Text style={[styles.eyebrowText, { color: theme.accent }]}>
-            {eyebrowDate}
+          <Text style={[styles.eyebrowText, { color: theme.accent }]} numberOfLines={1}>
+            {eyebrowDate} · {solar.eventLabel}
           </Text>
           <Text style={styles.greetingText} numberOfLines={1}>
             {greeting}
             {firstName ? `, ${firstName}` : ''}
           </Text>
           <Text style={styles.subText} numberOfLines={1}>
-            {weather?.cautionBanner
-              ? weather.cautionBanner
-              : t(theme.greetingSub)}
+            {t(theme.greetingSub)}
           </Text>
         </View>
 

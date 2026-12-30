@@ -35,6 +35,17 @@ function parsePositiveId(raw: unknown, label = "ID"): number {
   return num;
 }
 
+function computeExpectedDurationMins(
+  startedAt?: Date | string | null,
+  expectedArrivalAt?: Date | string | null,
+): number {
+  if (!startedAt || !expectedArrivalAt) return 15;
+  const startMs = new Date(startedAt).getTime();
+  const arrivalMs = new Date(expectedArrivalAt).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(arrivalMs)) return 15;
+  return Math.max(1, Math.round((arrivalMs - startMs) / 60000));
+}
+
 export async function getActiveJourneys(
   req: AuthenticatedRequest,
   res: Response,
@@ -86,7 +97,10 @@ export async function getActiveJourneys(
             ? r.started_at.toISOString()
             : String(r.started_at),
         expectedArrivalAt: r.expected_arrival_at,
-        expectedDurationMins: 15,
+        expectedDurationMins: computeExpectedDurationMins(
+          r.started_at,
+          r.expected_arrival_at,
+        ),
       };
     });
 
@@ -167,7 +181,10 @@ export async function getAllJourneys(
         deviatedAt: r.deviated_at || null,
         battery: (r as any).battery ?? null,
         speed: (r as any).speed ?? null,
-        expectedDurationMins: 15,
+        expectedDurationMins: computeExpectedDurationMins(
+          r.started_at,
+          r.expected_arrival_at,
+        ),
       };
     });
 

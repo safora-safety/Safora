@@ -9,6 +9,7 @@ import {
   Animated,
   Platform,
   StatusBar,
+  ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -222,16 +223,20 @@ export const GuardianSosLiveModal: React.FC = () => {
       statusBarTranslucent
       onRequestClose={() => setMinimized(true)}
     >
-      <View style={styles.backdrop}>
-        <View
-          style={[
-            styles.hudContainer,
-            {
-              paddingTop: Math.max(insets.top, 24) + 12,
-              paddingBottom: Math.max(insets.bottom, 20) + 16,
-            },
-          ]}
-        >
+      <View
+        style={[
+          styles.backdrop,
+          {
+            paddingTop: Math.max(insets.top, 16),
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ]}
+      >
+        <View style={styles.hudContainer}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.hudScrollContent}
+          >
           {/* Header Bar */}
           <View style={styles.headerRow}>
             <View style={styles.beaconBadge}>
@@ -472,6 +477,7 @@ export const GuardianSosLiveModal: React.FC = () => {
               <Text style={styles.dismissBtnText}>Dismiss Emergency Alert</Text>
             </TouchableOpacity>
           </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -488,16 +494,21 @@ const styles = StyleSheet.create({
   hudContainer: {
     width: '92%',
     maxWidth: 420,
+    maxHeight: '88%',
     backgroundColor: '#0F172A',
     borderRadius: 28,
     borderWidth: 1.5,
     borderColor: '#EF4444',
-    paddingHorizontal: 20,
+    overflow: 'hidden',
     shadowColor: '#EF4444',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.5,
     shadowRadius: 24,
     elevation: 24,
+  },
+  hudScrollContent: {
+    paddingHorizontal: 20,
+    paddingVertical: 18,
   },
   headerRow: {
     flexDirection: 'row',

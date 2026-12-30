@@ -96,6 +96,7 @@ function isSameCalendarDay(aIso: string, bIso: string): boolean {
 
 interface ChatThreadModalProps {
   visible: boolean;
+  threadId?: string;
   kind: ChatThreadKind;
   refId?: number;
   peerUserId?: number;
@@ -105,6 +106,7 @@ interface ChatThreadModalProps {
 
 export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   visible,
+  threadId,
   kind,
   refId,
   peerUserId,
@@ -121,6 +123,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   const [clockTick, setClockTick] = useState(0);
   const [pendingOfflineClientIds, setPendingOfflineClientIds] = useState<Set<string>>(() => new Set());
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
@@ -202,7 +205,18 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
 
     ChatService.flushOfflineQueue().catch(() => {});
 
-    ChatService.openThread({ kind, refId, peerUserId })
+    const openPromise: Promise<ChatThread> =
+      threadId && !peerUserId && !refId
+        ? Promise.resolve({
+            id: threadId,
+            kind,
+            createdAt: new Date().toISOString(),
+            isMuted: false,
+            closedAt: null,
+          })
+        : ChatService.openThread({ kind, refId, peerUserId });
+
+    openPromise
       .then(async t => {
         if (cancelled) return;
         activeThreadId = t.id;
@@ -353,7 +367,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
       setInput('');
       setFailedMedia(null);
     };
-  }, [visible, kind, refId, peerUserId, user?.id]);
+  }, [visible, threadId, kind, refId, peerUserId, user?.id, retryTick]);
 
   const triggerSilentCodewordSos = async () => {
     // CHT-4: ZERO visible confirmation, countdown, toast, vibration, or alert.
@@ -1100,6 +1114,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
               <TouchableOpacity
                 onPress={handleToggleMute}
                 style={{ paddingHorizontal: 10 }}
+                hitSlop={8}
               >
                 <Feather
                   name={thread.isMuted ? 'bell-off' : 'bell'}
@@ -1108,7 +1123,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
                 />
               </TouchableOpacity>
             )}
-            <TouchableOpacity onPress={onClose}>
+            <TouchableOpacity onPress={onClose} hitSlop={8}>
               <Feather name="x" size={20} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -1118,7 +1133,7 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
               <ActivityIndicator color={colors.primary} />
             </View>
           ) : errorMsg ? (
-            <View style={styles.center}>
+            <View style={[styles.center, { gap: 12, paddingHorizontal: 20 }]}>
               <Text
                 style={{
                   color: '#EF4444',
@@ -1128,6 +1143,24 @@ export const ChatThreadModal: React.FC<ChatThreadModalProps> = ({
               >
                 {errorMsg}
               </Text>
+              <TouchableOpacity
+                onPress={() => setRetryTick(x => x + 1)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: colors.primary,
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                }}
+                hitSlop={6}
+              >
+                <Feather name="refresh-cw" size={13} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' }}>
+                  Retry
+                </Text>
+              </TouchableOpacity>
             </View>
           ) : (
             <FlatList

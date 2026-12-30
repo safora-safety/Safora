@@ -621,7 +621,7 @@ export class SosRepository {
     const conditions: string[] = [];
     const params: any[] = [];
     if (!includeTests) {
-      conditions.push("is_test = FALSE");
+      conditions.push("COALESCE(is_test, FALSE) = FALSE");
     }
     if (status) {
       params.push(status);
@@ -653,7 +653,7 @@ export class SosRepository {
     const conditions: string[] = [];
     const params: any[] = [limit, offset];
     if (!includeTests) {
-      conditions.push("s.is_test = FALSE");
+      conditions.push("COALESCE(s.is_test, FALSE) = FALSE");
     }
     if (status) {
       params.push(status);

@@ -55,9 +55,9 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
   return (
     <div
       role="alert"
-      className="bg-amber-500/15 border-b border-amber-500/40 px-4 py-2 text-amber-200 text-xs font-mono flex items-center justify-between backdrop-blur-md animate-fade-in"
+      className="bg-amber-500/15 border-b border-amber-500/40 px-4 py-2 text-amber-200 text-xs font-mono flex flex-wrap items-center justify-between gap-2 sm:gap-3 backdrop-blur-md animate-fade-in"
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <WifiOff className="w-4 h-4 text-amber-400 shrink-0 animate-pulse" />
         <div>
           <span className="font-bold text-amber-300">
@@ -70,7 +70,7 @@ export const OfflineFailoverBanner: React.FC<OfflineFailoverBannerProps> = ({
       <button
         type="button"
         onClick={handleForceReconnect}
-        className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 hover:text-white transition-colors text-[11px] font-semibold shrink-0 ml-3"
+        className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 hover:text-white transition-colors text-[11px] font-semibold shrink-0"
       >
         <RefreshCw className={`w-3 h-3 ${isReconnecting ? 'animate-spin' : ''}`} />
         <span>Reconnect Now</span>

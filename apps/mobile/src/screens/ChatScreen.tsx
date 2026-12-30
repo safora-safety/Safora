@@ -24,6 +24,7 @@ import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 interface ChatScreenProps {
   isFocused?: boolean;
   incomingThread?: {
+    threadId?: string;
     kind?: string;
     refId?: number;
     peerUserId?: number;
@@ -50,6 +51,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
   const [busyId, setBusyId] = useState<number | null>(null);
   const loadReqIdRef = useRef(0);
   const [chatPeer, setChatPeer] = useState<{
+    threadId?: string;
     userId?: number;
     kind: 'direct' | 'journey' | 'sos';
     refId?: number;
@@ -68,6 +70,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       lastIncomingChatSeqRef.current = incomingThread.navSeq;
       const match = contacts.find(c => Number(c.userId) === Number(incomingThread.peerUserId));
       setChatPeer({
+        threadId: incomingThread.threadId,
         kind: 'direct',
         userId: Number(incomingThread.peerUserId),
         name: match?.name || incomingThread.senderName || 'Chat',
@@ -75,9 +78,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
     } else if ((k === 'journey' || k === 'sos') && incomingThread.refId) {
       lastIncomingChatSeqRef.current = incomingThread.navSeq;
       setChatPeer({
+        threadId: incomingThread.threadId,
         kind: k,
         refId: Number(incomingThread.refId),
         name: incomingThread.senderName || (k === 'journey' ? 'Safe Walk Chat' : 'SOS Chat'),
+      });
+    } else if (incomingThread.threadId) {
+      lastIncomingChatSeqRef.current = incomingThread.navSeq;
+      setChatPeer({
+        threadId: String(incomingThread.threadId),
+        kind: k,
+        name:
+          incomingThread.senderName ||
+          (k === 'journey' ? 'Safe Walk Chat' : k === 'sos' ? 'SOS Chat' : 'Chat'),
       });
     }
   }, [incomingThread, contacts]);
@@ -638,6 +651,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({
       {chatPeer && (
         <ChatThreadModal
           visible={Boolean(chatPeer)}
+          threadId={chatPeer.threadId}
           kind={chatPeer.kind}
           peerUserId={chatPeer.kind === 'direct' ? chatPeer.userId : undefined}
           refId={chatPeer.kind !== 'direct' ? chatPeer.refId : undefined}

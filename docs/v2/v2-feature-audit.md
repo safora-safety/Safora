@@ -7,7 +7,7 @@
 | Metric | Current Value |
 |---|---|
 | V2 Code Status | **All buildable V2 features implemented (Phases 0–9)** |
-| Automated Tests | **38/38 suites, 335/335 tests passing** (backend `24/255`, frontend `3/15`, mobile `11/65`) |
+| Automated Tests | **37/37 suites, 320/320 tests passing** (backend `23/240`, frontend `3/15`, mobile `11/65`) |
 | DB Migrations | **14 SQL files** (`001`–`014_notification_journey_id.sql`), **34 app tables** (+3 PostGIS built-ins) |
 | Email Templates | **17 Brevo templates** (all actively wired) |
 | Android Release | `applicationId "in.amankunwar.safora"`, `compileSdk 37` / `targetSdk 36`, flavors `play` & `apk` |
@@ -47,7 +47,7 @@
 | ID | Feature | Notes |
 |---|---|---|
 | `ACC-5-lite` | Verified guardian handshake | `pending → accepted / declined / revoked`, email-verified Safora accounts, in-app + FCM + email on invite/accept/decline/leave |
-| `TRK-1` | `journey_breadcrumbs` | Persists each update, `last_seen_at`, lateral latest `(battery, speed)` for admin & escort views |
+| `TRK-1` | `journey_breadcrumbs` | Persists each update, `last_seen_at`, lateral latest `(battery, speed)` for admin & escort views; mobile uses `FusedLocationProviderClient` w/ `LocationManager` fallback + adaptive 4s/20s heartbeat sampling |
 | `TRK-2` | Mobile Socket.IO client | JWT auth, room rejoin, single-flight token refresh on auth error |
 | `TRK-3` | Admin live radar | Real data, live audio autoplay OFF, on-demand playback + Voice Clarity DSP |
 | `TRK-4` | Full watchdog engine | Deviation, lost-contact, overdue, and check-in rules with soft notices & `confirm-safe` |
@@ -119,7 +119,8 @@
 |---|---|---|
 | `ENG-1` | SQL migration runner | Custom idempotent `scripts/migrate.ts` (`001`–`014`), mirrored in `initDatabase()` |
 | `ENG-4` | GitHub Actions CI | Builds, typechecks, unit tests, informational `npm audit`, `gitleaks` |
-| `ENG-5` | Logs & health check | Structured logs + DB-checking `/api/health` (`503 degraded` shown properly in Diagnostics) |
+| `ENG-5` | Logs, health, Crashlytics & Sentry | Structured logs + DB-checking `/api/health` (`503 degraded`), Firebase Crashlytics (mobile, release-only, zero PII), `@sentry/node` (backend `5xx`/crashes, DSN-gated, PII scrubbed) |
+| `ENG-8` | Automated DB backup workflow | Weekly AES-256 encrypted Postgres 18 `pg_dump` (`.github/workflows/db-backup.yml`) + restore guide (`db-backup-and-restore.md`); GitHub Secrets & periodic restore drill remain ops |
 | `ENG-6` | OpenAPI spec | `apps/backend/src/docs/openapi.yaml` (138 paths) |
 | `ENG-7` | App update check & signing | `/api/app/version`, permanent release keystore, ProGuard/R8 |
 | — | Automated DB retention | `RetentionService.purgeAllExpired()` (30d breadcrumbs, 1d OTP, 7d refresh tokens & tracking links, 30d/90d outbox, 90d resolved SOS anonymization) |
@@ -138,11 +139,11 @@
 | `ADM-5` Live 112 ERSS / CAD | Blocked (external) | Manual CAP 1.2 XML export is built; live dispatch webhook requires official government/police authorization & credentials |
 | `MAP-2` Offline PMTiles packs | Dropped / deferred (cost) | Hosting full Uttarakhand PMTiles region packs requires object storage + CDN bandwidth outside free tiers |
 | `MAP-6` `exclude_polygons` | Blocked (free API) | Free routing tiers (`Stadia`/`ORS`/`OSRM`) cap or disallow per-request hazard polygon exclusion *(hazard-scored ranking is live)* |
-| `ENG-5` Sentry crash reporting | Deferred (external) | Structured logs + DB-checking `/api/health` are live; Sentry needs external DSN/account & native SDK setup |
+| `ENG-5` Crash reporting (external accounts) | Code complete / keys external | Firebase Crashlytics (mobile) & `@sentry/node` (backend, DSN-gated no-op) are wired in code; enable Crashlytics in Firebase & set `SENTRY_DSN` in Render |
 | Binary/inactive purges | Deferred on `PUB-4` | DB retention is automated; Cloudinary SOS audio deletion & 24-month inactive-account deletion await legal retention sign-off |
 | `ENG-2` Large-screen refactor | Dropped for now | Internal splitting only — high regression risk with no user-facing benefit |
 | `ENG-3` Maestro E2E | Needs physical devices | Requires multi-device real-phone runs (outside automated Jest/Vitest) |
-| `ENG-8` DB restore drill | Ops task | Requires scheduled Neon backup & restore verification outside code |
+| `ENG-8` DB restore drill | Workflow built / ops test pending | Automated weekly encrypted backup workflow (`.github/workflows/db-backup.yml`) is implemented; GitHub Secrets & one-time restore drill (`db-backup-and-restore.md`) remain ops |
 | Play Store / iOS release | Cost / hardware | Play Console costs \$25 one-time (and restricts Accessibility); iOS needs macOS/Xcode + \$99/yr Apple Developer |
 | Sideloaded Accessibility | OS / UPI policy | India Play Protect blocks sideloaded APKs declaring `BIND_ACCESSIBILITY_SERVICE` and UPI apps pause when enabled (`play` flavor ships clean without them) |
 | Biometric app lock | Not built | Not part of V2 roadmap items; no biometric library installed |

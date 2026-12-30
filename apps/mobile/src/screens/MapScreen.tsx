@@ -90,6 +90,8 @@ export interface MapScreenProps {
     params?: {
       showHeatmap?: boolean;
       openReport?: boolean;
+      latitude?: number;
+      longitude?: number;
       timestamp?: number;
     };
   };
@@ -455,21 +457,41 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     };
   }, [searchQuery, userLivePos.latitude, userLivePos.longitude]);
 
-  // Handle incoming deep navigation route params (e.g. Report Hazard from Home or Heatmap trigger)
+  // Handle incoming deep navigation route params (e.g. Report Hazard from Home, Heatmap trigger, or hazard alert coordinates)
   useEffect(() => {
     const hasOpenReport = Boolean(route?.params?.openReport);
     const hasShowHeatmap = route?.params?.showHeatmap !== undefined;
-    if (!hasOpenReport && !hasShowHeatmap) return;
+    const lat = Number(route?.params?.latitude);
+    const lng = Number(route?.params?.longitude);
+    const hasCoords =
+      route?.params?.latitude != null &&
+      route?.params?.longitude != null &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      (lat !== 0 || lng !== 0);
+    if (!hasOpenReport && !hasShowHeatmap && !hasCoords) return;
     if (hasOpenReport) {
       handlePinHazardPress();
     }
     if (hasShowHeatmap) {
       setShowHeatmap(Boolean(route?.params?.showHeatmap));
     }
+    if (hasCoords) {
+      hasCenteredOnLiveRef.current = true;
+      setCoords(prev => ({
+        ...prev,
+        latitude: lat,
+        longitude: lng,
+        areaName: 'Alert Location',
+      }));
+      mapRef.current?.recenter(lat, lng, 16);
+    }
     onConsumeMapParams?.();
   }, [
     route?.params?.openReport,
     route?.params?.showHeatmap,
+    route?.params?.latitude,
+    route?.params?.longitude,
     route?.params?.timestamp,
     onConsumeMapParams,
     isGuest,
@@ -1190,7 +1212,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           polylineDash={false}
           layerSwitcherTop={
             searchOverlayHeight > 0
-              ? topInset + searchOverlayHeight + 14
+              ? topInset + Math.min(searchOverlayHeight, activeRoute ? 210 : 156) + 14
               : topInset + (activeRoute ? 210 : 152)
           }
           onMapPress={handleMapPress}
@@ -1208,6 +1230,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
           style={[styles.searchOverlay, { top: topInset + 8 }]}
           pointerEvents="box-none"
           onLayout={e => {
+            const isDropdownOpen =
+              isSearchFocused &&
+              (searchResults.length > 0 ||
+                (searchQuery.trim().length < 2 && recentSearches.length > 0));
+            if (isDropdownOpen) return;
             const h = Math.round(e.nativeEvent.layout.height);
             if (Math.abs(h - searchOverlayHeight) > 2) {
               setSearchOverlayHeight(h);
@@ -1845,6 +1872,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             <TouchableOpacity
               onPress={() => setSelectedHazard(null)}
               style={styles.cardCloseBtn}
+              hitSlop={10}
             >
               <Feather name="x" size={18} color={colors.textMuted} />
             </TouchableOpacity>
@@ -2026,10 +2054,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                           {
                             color:
                               activeRoute.safetyScore >= 75
-                                ? '#10B981'
+                                ? isDark
+                                  ? '#10B981'
+                                  : '#047857'
                                 : activeRoute.safetyScore >= 50
-                                  ? '#F59E0B'
-                                  : '#EF4444',
+                                  ? isDark
+                                    ? '#F59E0B'
+                                    : '#B45309'
+                                  : isDark
+                                    ? '#EF4444'
+                                    : '#B91C1C',
                           },
                         ]}
                       >
@@ -2058,10 +2092,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                             {
                               color:
                                 activeRoute.etaFactors.trafficLabel === 'Free-flow'
-                                  ? '#38BDF8'
+                                  ? isDark
+                                    ? '#38BDF8'
+                                    : '#0369A1'
                                   : activeRoute.etaFactors.trafficLabel === 'Heavy rush'
-                                    ? '#F87171'
-                                    : '#FBBF24',
+                                    ? isDark
+                                      ? '#F87171'
+                                      : '#B91C1C'
+                                    : isDark
+                                      ? '#FBBF24'
+                                      : '#B45309',
                             },
                           ]}
                         >
@@ -2076,13 +2116,48 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                         { backgroundColor: 'rgba(59, 130, 246, 0.16)' },
                       ]}
                     >
-                      <Text style={[styles.etaChipText, { color: '#60A5FA' }]}>
+                      <Text
+                        style={[
+                          styles.etaChipText,
+                          { color: isDark ? '#60A5FA' : '#1D4ED8' },
+                        ]}
+                      >
                         {activeRoute.etaFactors.weatherLabel}
                       </Text>
                     </View>
                   )}
                 </View>
               )}
+              {activeRoute.warning ? (
+                <View
+                  style={[
+                    styles.routeWarningStrip,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(245, 158, 11, 0.14)'
+                        : '#FFFBEB',
+                      borderColor: isDark
+                        ? 'rgba(245, 158, 11, 0.35)'
+                        : '#FDE68A',
+                    },
+                  ]}
+                >
+                  <Feather
+                    name="alert-triangle"
+                    size={12}
+                    color={isDark ? '#FBBF24' : '#B45309'}
+                  />
+                  <Text
+                    style={[
+                      styles.routeWarningText,
+                      { color: isDark ? '#FDE68A' : '#92400E' },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {activeRoute.warning}
+                  </Text>
+                </View>
+              ) : null}
             </View>
             <TouchableOpacity
               style={[
@@ -3011,6 +3086,22 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 0.2,
+  },
+  routeWarningStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  routeWarningText: {
+    flex: 1,
+    fontSize: 10.5,
+    fontWeight: '600',
+    lineHeight: 14,
   },
   altRoutesRow: {
     flexDirection: 'row',

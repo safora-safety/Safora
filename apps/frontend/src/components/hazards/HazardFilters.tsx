@@ -38,7 +38,7 @@ export const HazardFilters: React.FC<HazardFiltersProps> = ({
       </div>
 
       {/* Category Filter */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Filter className="w-4 h-4 text-gray-400" />
         <select
           value={selectedCategory}

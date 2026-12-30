@@ -75,11 +75,9 @@ export async function processSosAudioChunk(
   }
 
   const isOwner =
-    String(alert.user_id) === String(data.userId) ||
-    Number(alert.user_id) === Number(data.userId);
-  const isStaff = data.userRole === "admin" || data.userRole === "moderator";
+    alert.user_id != null && String(alert.user_id) === String(data.userId);
 
-  if (!isOwner && !isStaff) {
+  if (!isOwner) {
     throw new AppError(
       "Forbidden: Cannot stream audio for unowned SOS alert",
       403,

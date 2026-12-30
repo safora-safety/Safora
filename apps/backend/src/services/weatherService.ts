@@ -157,6 +157,10 @@ export function classifyWeatherCode(code: number | null, precipMm: number): {
         "Moderate rain active — watch for waterlogged stretches and slippery roads.",
     };
   }
+  // Snow (71-77, 85-86)
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) {
+    return { label: "Snow", multiplier: 1.0, cautionBanner: null };
+  }
   // Fog (45, 48)
   if (c === 45 || c === 48) {
     return {
@@ -331,7 +335,8 @@ export class WeatherService {
           `https://api.open-meteo.com/v1/forecast` +
           `?latitude=${encodeURIComponent(gridLat)}` +
           `&longitude=${encodeURIComponent(gridLng)}` +
-          `&current=temperature_2m,precipitation,wind_speed_10m,weather_code`;
+          `&current=temperature_2m,precipitation,wind_speed_10m,weather_code,is_day` +
+          `&daily=sunrise,sunset&timezone=auto&forecast_days=1`;
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
         let data: any;
@@ -357,6 +362,16 @@ export class WeatherService {
           cur.wind_speed_10m != null ? Number(cur.wind_speed_10m) : NaN;
         const windSpeedKmh =
           Number.isFinite(rawWind) && rawWind >= 0 ? rawWind : null;
+        const isDay =
+          cur.is_day === 1 ? true : cur.is_day === 0 ? false : null;
+        const sunriseIso =
+          typeof data?.daily?.sunrise?.[0] === "string"
+            ? data.daily.sunrise[0]
+            : null;
+        const sunsetIso =
+          typeof data?.daily?.sunset?.[0] === "string"
+            ? data.daily.sunset[0]
+            : null;
 
         const { label, multiplier, cautionBanner } = classifyWeatherCode(
           weatherCode,
@@ -372,6 +387,9 @@ export class WeatherService {
           conditionLabel: label,
           cautionBanner,
           waterloggingMultiplier: multiplier,
+          sunriseIso,
+          sunsetIso,
+          isDay,
           attribution: "Weather data by Open-Meteo.com (CC BY 4.0)",
           fetchedAt: new Date().toISOString(),
         };

@@ -767,7 +767,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <Text
               style={[
                 styles.badgeText,
-                { color: isGuest ? '#F59E0B' : colors.primary },
+                {
+                  color: isGuest
+                    ? isDark
+                      ? '#F59E0B'
+                      : '#B45309'
+                    : colors.primary,
+                },
               ]}
             >
               {isGuest
@@ -799,7 +805,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <Feather
             name="download-cloud"
             size={15}
-            color={updateBanner.criticalUpdate ? '#EF4444' : '#38BDF8'}
+            color={
+              updateBanner.criticalUpdate
+                ? '#EF4444'
+                : isDark
+                  ? '#38BDF8'
+                  : '#0284C7'
+            }
           />
           <Text
             style={{
@@ -821,7 +833,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             >
               <Text
                 style={{
-                  color: updateBanner.criticalUpdate ? '#EF4444' : '#38BDF8',
+                  color: updateBanner.criticalUpdate
+                    ? '#EF4444'
+                    : isDark
+                      ? '#38BDF8'
+                      : '#0284C7',
                   fontSize: 12,
                   fontWeight: '800',
                 }}
@@ -1196,8 +1212,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   { flexDirection: 'row', alignItems: 'center', gap: 4 },
                 ]}
               >
-                <Feather name="lock" size={10} color="#F59E0B" />
-                <Text style={styles.guestLockedBadgeText}>GUEST LOCKED</Text>
+                <Feather
+                  name="lock"
+                  size={10}
+                  color={isDark ? '#F59E0B' : '#B45309'}
+                />
+                <Text
+                  style={[
+                    styles.guestLockedBadgeText,
+                    { color: isDark ? '#F59E0B' : '#B45309' },
+                  ]}
+                >
+                  GUEST LOCKED
+                </Text>
               </View>
             )}
           </View>
@@ -1262,8 +1289,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             onPress={dispatchOfflineSmsSos}
             activeOpacity={0.8}
           >
-            <Feather name="radio" size={14} color="#38BDF8" />
-            <Text style={styles.offlineSmsBtnText}>
+            <Feather
+              name="radio"
+              size={14}
+              color={isDark ? '#38BDF8' : '#0284C7'}
+            />
+            <Text
+              style={[
+                styles.offlineSmsBtnText,
+                { color: isDark ? '#38BDF8' : '#0284C7' },
+              ]}
+            >
               {isGuest
                 ? 'Offline SMS SOS (Requires Account)'
                 : 'Offline SMS SOS (No Internet / Basements)'}
@@ -1369,7 +1405,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               setShowCheckinModal(true);
             }}
           >
-            <Feather name="calendar" size={15} color="#38BDF8" />
+            <Feather
+              name="calendar"
+              size={15}
+              color={isDark ? '#38BDF8' : '#0284C7'}
+            />
             <Text
               style={{
                 color: colors.textPrimary,
@@ -1397,7 +1437,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         >
           <View style={styles.escapeHeaderRow}>
             <View style={styles.escapeIconCircle}>
-              <Feather name="shield" size={20} color="#38BDF8" />
+              <Feather
+                name="shield"
+                size={20}
+                color={isDark ? '#38BDF8' : '#0284C7'}
+              />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.escapeTitle, { color: colors.textPrimary }]}>
@@ -1460,8 +1504,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               onPress={() => setShowDecoyCalculator(true)}
               activeOpacity={0.8}
             >
-              <Feather name="grid" size={13} color="#F59E0B" />
-              <Text style={styles.decoyBtnText}>Calculator Decoy</Text>
+              <Feather
+                name="grid"
+                size={13}
+                color={isDark ? '#F59E0B' : '#B45309'}
+              />
+              <Text
+                style={[
+                  styles.decoyBtnText,
+                  { color: isDark ? '#F59E0B' : '#B45309' },
+                ]}
+              >
+                Calculator Decoy
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1488,7 +1543,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               borderRadius: 20,
               backgroundColor: isSirenActive
                 ? 'rgba(239, 68, 68, 0.25)'
-                : 'rgba(255, 255, 255, 0.08)',
+                : isDark
+                  ? 'rgba(255, 255, 255, 0.08)'
+                  : 'rgba(15, 23, 42, 0.06)',
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -1562,7 +1619,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               key: 'Report Hazard',
               iconName: 'alert-triangle',
               iconFamily: 'feather' as const,
-              iconColor: '#F59E0B',
+              iconColor: isDark ? '#F59E0B' : '#B45309',
               title: t('home_report_hazard'),
               desc: 'Pin broken lights with photo proof',
               action: 'Pin Hazard →',
@@ -1572,7 +1629,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               key: 'Live Heatmap',
               iconName: 'map',
               iconFamily: 'feather' as const,
-              iconColor: '#38BDF8',
+              iconColor: isDark ? '#38BDF8' : '#0284C7',
               title: t('home_live_heatmap'),
               desc: 'Verified street safety scores & search bar',
               action: 'View Map →',
@@ -2097,7 +2154,6 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: 16,
     borderWidth: 1.5,
-    marginBottom: 16,
   },
   guardianLiveIconCircle: {
     width: 42,

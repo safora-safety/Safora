@@ -177,7 +177,7 @@ export class AbuseFlagRepository {
     if (uniqueMsgIds.size > 0) {
       try {
         const msgRes = await db.query(
-          `SELECT m.id, m.kind, m.body, m.media_url, m.media_seconds,
+          `SELECT m.id, m.kind, m.body, m.media_url, m.media_public_id, m.media_seconds,
                   m.deleted_at, m.created_at, t.kind AS thread_kind
            FROM messages m
            JOIN threads t ON t.id = m.thread_id
@@ -192,7 +192,7 @@ export class AbuseFlagRepository {
             threadKind: r.thread_kind,
             kind: r.kind,
             body: isDeleted ? null : r.body || null,
-            hasMedia: !isDeleted && Boolean(r.media_url),
+            hasMedia: !isDeleted && Boolean(r.media_public_id || r.media_url),
             mediaSeconds:
               !isDeleted && r.media_seconds != null
                 ? Number(r.media_seconds)

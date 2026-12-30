@@ -486,6 +486,12 @@ export class AuthService {
     if (normalizedEmail) {
       const current = await UserRepository.findById(userId);
       if (current && current.email.toLowerCase().trim() !== normalizedEmail) {
+        if (current.google_id) {
+          throw new AppError(
+            "Email is managed by your Google account and cannot be changed here.",
+            400,
+          );
+        }
         emailChanged = true;
         previousEmail = current.email.toLowerCase().trim();
       }

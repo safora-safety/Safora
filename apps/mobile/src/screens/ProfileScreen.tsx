@@ -62,10 +62,14 @@ const CONTACTS_STORAGE_KEY = '@safora_custom_emergency_contacts';
 
 interface ProfileScreenProps {
   isFocused?: boolean;
+  initialGuardianTab?: 'guardians' | 'escorting';
+  guardianTabSeq?: number;
 }
 
 export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   isFocused = true,
+  initialGuardianTab,
+  guardianTabSeq,
 }) => {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
@@ -95,6 +99,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [activeGuardianTab, setActiveGuardianTab] = useState<
     'guardians' | 'escorting'
   >('guardians');
+
+  useEffect(() => {
+    if (!guardianTabSeq || !initialGuardianTab) return;
+    setActiveGuardianTab(initialGuardianTab);
+  }, [initialGuardianTab, guardianTabSeq]);
   const [pendingRequests, setPendingRequests] = useState<any[]>([]);
   const [escortWards, setEscortWards] = useState<any[]>([]);
   const [isRespondingRequest, setIsRespondingRequest] = useState<
@@ -1146,7 +1155,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               <View style={{ flex: 1 }}>
                 <Text
                   style={{
-                    color: '#FBBF24',
+                    color: isDark ? '#FBBF24' : '#B45309',
                     fontSize: 13,
                     fontWeight: '800',
                   }}
@@ -1254,7 +1263,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 isGuest ? styles.guestBadge : styles.memberBadge,
               ]}
             >
-              <Text style={styles.badgeText}>
+              <Text
+                style={[
+                  styles.badgeText,
+                  isGuest && { color: isDark ? '#F59E0B' : '#B45309' },
+                ]}
+              >
                 {isGuest ? 'GUEST CITIZEN' : 'VERIFIED SAFORA CITIZEN'}
               </Text>
             </View>
@@ -1609,6 +1623,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                             gap: 3,
                           },
                         ]}
+                        hitSlop={6}
                         onPress={() => handleOpenEditModal(contact)}
                       >
                         <Feather
@@ -1629,6 +1644,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                             gap: 3,
                           },
                         ]}
+                        hitSlop={6}
                         onPress={() => handleDeleteContact(contact)}
                       >
                         <Feather name="trash-2" size={11} color="#EF4444" />
@@ -1654,6 +1670,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                                   resendingInviteId === contact.id ? 0.5 : 1,
                               },
                             ]}
+                            hitSlop={6}
                             disabled={resendingInviteId === contact.id}
                             onPress={() => handleResendInvite(contact)}
                           >
@@ -1678,6 +1695,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                             contact.status === 'accepted' &&
                             styles.testBtnSafora,
                         ]}
+                        hitSlop={6}
                         onPress={() => testAlert(contact)}
                       >
                         <Text
@@ -1863,7 +1881,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                         <Feather
                           name="x"
                           size={13}
-                          color={colors.textSecondary}
+                          color="#EF4444"
                         />
                         <Text style={styles.declineBtnText}>Decline</Text>
                       </TouchableOpacity>
@@ -2096,7 +2114,9 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               width: 36,
               height: 36,
               borderRadius: 18,
-              backgroundColor: 'rgba(255, 255, 255, 0.06)',
+              backgroundColor: isDark
+                ? 'rgba(255, 255, 255, 0.06)'
+                : 'rgba(15, 23, 42, 0.06)',
               alignItems: 'center',
               justifyContent: 'center',
             }}
@@ -2458,11 +2478,11 @@ const styles = StyleSheet.create({
   },
   contactActionsCol: {
     alignItems: 'flex-end',
-    gap: 5,
+    gap: 6,
   },
   actionPill: {
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 9,
     borderRadius: 6,
     backgroundColor: 'rgba(148, 163, 184, 0.14)',
   },

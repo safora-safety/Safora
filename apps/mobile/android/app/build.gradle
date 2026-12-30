@@ -141,6 +141,7 @@ gradle.taskGraph.whenReady { taskGraph ->
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
@@ -156,5 +157,6 @@ apply from: file("../../../../node_modules/react-native-vector-icons/fonts.gradl
 apply from: project(':react-native-config').projectDir.getPath() + "/dotenv.gradle"
 if (file("google-services.json").exists()) {
     apply plugin: "com.google.gms.google-services"
+    apply plugin: "com.google.firebase.crashlytics"
 }
 

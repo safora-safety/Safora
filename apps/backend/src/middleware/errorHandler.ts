@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { AppError } from "../errors/AppError";
 import { SystemLogService } from "../services/systemLogService";
+import { captureBackendException } from "../config/sentry";
 
 export function errorHandler(
   err: Error,
@@ -24,6 +25,12 @@ export function errorHandler(
         err.stack,
         metadata,
       );
+      captureBackendException(err, {
+        source: "errorHandler",
+        method: metadata.method,
+        url: metadata.url,
+        statusCode: err.statusCode,
+      });
     } else if (errCode === "TOKEN_ALREADY_ROTATED") {
       // Benign concurrent token refresh inside 10s grace window — log at INFO, not WARN
       SystemLogService.recordLog(
@@ -86,6 +93,12 @@ export function errorHandler(
     err.stack,
     metadata,
   );
+  captureBackendException(err, {
+    source: "errorHandler.unhandled",
+    method: metadata.method,
+    url: metadata.url,
+    statusCode: 500,
+  });
   res.status(500).json({
     success: false,
     error: "Internal server error",

@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { useTheme } from '../../theme/ThemeContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HazardCategory, HazardReport } from '@safora/shared-types';
 import { ReportService } from '../../services/reportService';
@@ -60,6 +61,7 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
   onReportCreated,
 }) => {
   const { colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const { isGuest } = useAuthStore();
@@ -1273,15 +1275,15 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                           { color: colors.textPrimary },
                         ]}
                       >
-                        Show my first name publicly
+                        {t('report_show_name_label')}
                       </Text>
                     </View>
                     <Text
                       style={[styles.anonDesc, { color: colors.textSecondary }]}
                     >
                       {isSensitiveCategory
-                        ? 'Always anonymous for sensitive reports.'
-                        : 'Off by default — your report stays anonymous unless enabled.'}
+                        ? t('report_sensitive_anon_hint')
+                        : t('report_show_name_hint')}
                     </Text>
                   </View>
                   <Switch
@@ -1292,7 +1294,7 @@ export const ReportHazardModal: React.FC<ReportHazardModalProps> = ({
                       }
                     }}
                     disabled={isSensitiveCategory}
-                    accessibilityLabel="Show my first name publicly"
+                    accessibilityLabel={t('report_show_name_label')}
                     trackColor={{ false: '#334155', true: colors.primary }}
                     thumbColor="#FFFFFF"
                   />

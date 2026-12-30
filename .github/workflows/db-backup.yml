@@ -1,0 +1,94 @@
+name: SAFORA Weekly Database Backup
+
+on:
+  schedule:
+    # Weekly on Sundays at 02:30 UTC (08:00 IST) — minimal Neon free-tier CU-hr usage
+    - cron: '30 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safora-db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Encrypted pg_dump Backup (Postgres 18)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify required secrets are configured
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$DATABASE_URL_DIRECT" ] || [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "::error::Missing GitHub Secrets. Add DATABASE_URL_DIRECT and BACKUP_ENCRYPTION_KEY under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install PostgreSQL 18 client
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y curl ca-certificates gnupg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -y
+          sudo apt-get install -y postgresql-client-18
+          pg_dump --version
+
+      - name: Dump, encrypt (AES-256), and verify archive
+        env:
+          DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          STAMP="$(date -u +%Y%m%d_%H%M%S)"
+          DUMP_FILE="safora_${STAMP}.dump"
+          ENC_FILE="${DUMP_FILE}.gpg"
+
+          # Use direct (non-pooled) connection for reliable pg_dump
+          pg_dump "$DATABASE_URL_DIRECT" \
+            --format=custom \
+            --no-owner \
+            --no-acl \
+            --file="$DUMP_FILE"
+
+          # Encrypt with AES-256 symmetric passphrase (never store plaintext dumps)
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" | gpg \
+            --symmetric \
+            --cipher-algo AES256 \
+            --batch \
+            --yes \
+            --passphrase-fd 0 \
+            --output "$ENC_FILE" \
+            "$DUMP_FILE"
+
+          rm -f "$DUMP_FILE"
+
+          # Verify the encrypted backup can be decrypted and read by pg_restore
+          LIST_FILE="safora_verify.list"
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" | gpg --decrypt --batch --quiet --passphrase-fd 0 "$ENC_FILE" | pg_restore --list > "$LIST_FILE"
+          TABLE_COUNT="$(grep -c 'TABLE DATA' "$LIST_FILE" || true)"
+          rm -f "$LIST_FILE"
+          echo "Verified backup archive: ${ENC_FILE} (${TABLE_COUNT} data tables)"
+          if [ "${TABLE_COUNT}" -lt 1 ]; then
+            echo "::error::Backup verification found 0 TABLE DATA entries — refusing to upload empty backup."
+            exit 1
+          fi
+
+          echo "BACKUP_FILE=${ENC_FILE}" >> "$GITHUB_ENV"
+
+      - name: Upload encrypted backup artifact (30-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: safora-db-backup-${{ github.run_id }}
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Cleanup runner files
+        if: always()
+        run: rm -f safora_*.dump safora_*.dump.gpg

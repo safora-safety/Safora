@@ -102,6 +102,10 @@ export const MainTabNavigator: React.FC = () => {
   );
   const [safeWalkHandoffSeq, setSafeWalkHandoffSeq] = useState<number>(0);
   const [mapParams, setMapParams] = useState<any>(undefined);
+  const [profileGuardianTab, setProfileGuardianTab] = useState<
+    'guardians' | 'escorting' | undefined
+  >(undefined);
+  const [profileGuardianTabSeq, setProfileGuardianTabSeq] = useState<number>(0);
   const [tabHistory, setTabHistory] = useState<TabKey[]>(['Home']);
   const lastBackPressRef = useRef<number>(0);
   const lastNavSeqRef = useRef<number | null>(null);
@@ -113,11 +117,32 @@ export const MainTabNavigator: React.FC = () => {
     if (!targetTab || !navSeq || navSeq === lastNavSeqRef.current) return;
     if (!TABS.some(item => item.key === targetTab)) return;
     lastNavSeqRef.current = navSeq;
+    if (
+      targetTab === 'Map' &&
+      route?.params?.latitude != null &&
+      route?.params?.longitude != null
+    ) {
+      setMapParams({
+        latitude: route.params.latitude,
+        longitude: route.params.longitude,
+        timestamp: navSeq,
+      });
+    }
+    if (targetTab === 'Profile' && route?.params?.profileSubTab) {
+      setProfileGuardianTab(route.params.profileSubTab);
+      setProfileGuardianTabSeq(navSeq);
+    }
     setActiveTab(targetTab);
     setTabHistory(prev =>
       prev[prev.length - 1] === targetTab ? prev : [...prev, targetTab],
     );
-  }, [route?.params?.targetTab, route?.params?.tabNavSeq]);
+  }, [
+    route?.params?.targetTab,
+    route?.params?.tabNavSeq,
+    route?.params?.latitude,
+    route?.params?.longitude,
+    route?.params?.profileSubTab,
+  ]);
 
   // Smooth spring animations
   const indicatorX = useRef(new Animated.Value(0)).current;
@@ -352,6 +377,10 @@ export const MainTabNavigator: React.FC = () => {
             incomingThread={
               route?.params?.chatNavSeq
                 ? {
+                    threadId:
+                      route.params.threadId != null
+                        ? String(route.params.threadId)
+                        : undefined,
                     kind: route.params.chatKind,
                     refId: route.params.chatRefId,
                     peerUserId: route.params.chatPeerUserId,
@@ -371,6 +400,8 @@ export const MainTabNavigator: React.FC = () => {
         >
           <ProfileScreen
             isFocused={isMainTabsFocused && activeTab === 'Profile'}
+            initialGuardianTab={profileGuardianTab}
+            guardianTabSeq={profileGuardianTabSeq}
           />
         </View>
       </View>

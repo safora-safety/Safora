@@ -246,7 +246,7 @@ export interface SosAlert {
     isFalseAlarm?: boolean;
     createdAt?: string;
 }
-export type NotificationType = 'sos_alert' | 'test_drill' | 'guardian_request' | 'guardian_accepted' | 'guardian_declined' | 'guardian_left' | 'sos_acked' | 'sos_all_clear' | 'low_battery' | 'walk_soft_notice' | 'walk_warning' | 'checkin_reminder' | 'checkin_due' | 'checkin_ok' | 'checkin_missed' | 'scheduled_walk_reminder' | 'support_update' | 'safe_walk_started' | 'safe_walk_deviation' | 'safe_walk_arrived' | 'safe_walk_cancelled' | 'hazard_alert' | 'hazard_update' | 'advisory_alert' | 'chat_message';
+export type NotificationType = 'sos_alert' | 'test_drill' | 'guardian_request' | 'guardian_accepted' | 'guardian_declined' | 'guardian_left' | 'guardian_removed' | 'sos_acked' | 'sos_all_clear' | 'low_battery' | 'lost_contact_warning' | 'overdue_warning' | 'walk_soft_notice' | 'walk_warning' | 'checkin_reminder' | 'checkin_due' | 'checkin_ok' | 'checkin_missed' | 'scheduled_walk_reminder' | 'support_update' | 'safe_walk_started' | 'safe_walk_deviation' | 'safe_walk_arrived' | 'safe_walk_cancelled' | 'hazard_alert' | 'hazard_update' | 'advisory_alert' | 'chat_message';
 export interface SosNotification {
     id: string | number;
     userId: string | number;
@@ -348,6 +348,9 @@ export interface WeatherConditions {
     conditionLabel: string;
     cautionBanner: string | null;
     waterloggingMultiplier: number;
+    sunriseIso?: string | null;
+    sunsetIso?: string | null;
+    isDay?: boolean | null;
     attribution: string;
     fetchedAt: string;
 }

@@ -78,7 +78,7 @@ export const StatCard: React.FC<StatCardProps> = ({
           {renderIcon()}
         </div>
       </div>
-      <div className="mt-4 flex items-baseline gap-2">
+      <div className="mt-4 flex flex-wrap items-baseline gap-2">
         <span className="text-3xl font-bold font-mono tracking-tight text-white">
           {value}
         </span>

@@ -30,7 +30,16 @@ export interface CreateAdvisoryInput {
 
 export interface SafePlaceRecord {
   id: number;
-  type: 'police' | 'hospital' | 'clinic' | 'pharmacy' | 'shop_24h' | string;
+  type:
+    | 'police'
+    | 'hospital'
+    | 'clinic'
+    | 'pharmacy'
+    | 'shop_24h'
+    | 'fire_station'
+    | 'fuel'
+    | 'transit'
+    | string;
   name: string;
   phone: string | null;
   openingHours: string | null;

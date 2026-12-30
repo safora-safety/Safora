@@ -1,6 +1,10 @@
 import http from "http";
 import { Server as SocketIOServer } from "socket.io";
+import { initSentry, captureBackendException, flushSentry } from "./config/sentry";
 import { app } from "./app";
+
+// Initialize Sentry early when SENTRY_DSN is configured (safe no-op otherwise)
+initSentry();
 import { initDatabase, pool } from "./config/database";
 import { runSystemDiagnostics } from "./config/diagnostics";
 import { SystemLogService } from "./services/systemLogService";
@@ -105,6 +109,7 @@ function handleShutdown(signal: string): void {
       try {
         await MailService.waitForIdle();
       } catch {}
+      await flushSentry(1500);
       try {
         await pool.end();
       } catch (poolErr) {
@@ -125,6 +130,7 @@ process.on("unhandledRejection", (reason: any) => {
   const stack = reason instanceof Error ? reason.stack : undefined;
   console.error("[CRASH UNHANDLED REJECTION]", reason);
   SystemLogService.recordLog("CRASH", "process.unhandledRejection", msg, stack);
+  captureBackendException(reason, { source: "process.unhandledRejection" });
 });
 
 process.on("uncaughtException", (error: Error) => {
@@ -135,8 +141,8 @@ process.on("uncaughtException", (error: Error) => {
     error.message,
     error.stack,
   );
-  // Exit non-zero so container orchestrator restarts cleanly
-  process.exit(1);
+  captureBackendException(error, { source: "process.uncaughtException" });
+  flushSentry(1500).finally(() => process.exit(1));
 });
 
 startServer().catch((err) => {

@@ -36,6 +36,9 @@ export type RootStackParamList = {
     | {
         targetTab?: 'Home' | 'Map' | 'SafeWalk' | 'Chat' | 'Profile';
         tabNavSeq?: number;
+        latitude?: number;
+        longitude?: number;
+        profileSubTab?: 'guardians' | 'escorting';
         threadId?: string | number;
         chatKind?: string;
         chatRefId?: number;

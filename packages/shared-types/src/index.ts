@@ -304,9 +304,12 @@ export type NotificationType =
   | 'guardian_accepted'
   | 'guardian_declined'
   | 'guardian_left'
+  | 'guardian_removed'
   | 'sos_acked'
   | 'sos_all_clear'
   | 'low_battery'
+  | 'lost_contact_warning'
+  | 'overdue_warning'
   | 'walk_soft_notice'
   | 'walk_warning'
   | 'checkin_reminder'
@@ -433,6 +436,9 @@ export interface WeatherConditions {
   conditionLabel: string;
   cautionBanner: string | null;
   waterloggingMultiplier: number; // 1.0 | 1.3 | 1.5
+  sunriseIso?: string | null;
+  sunsetIso?: string | null;
+  isDay?: boolean | null;
   attribution: string;
   fetchedAt: string;
 }

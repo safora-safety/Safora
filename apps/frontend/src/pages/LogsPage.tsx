@@ -36,6 +36,7 @@ export const LogsPage: React.FC = () => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isForbidden, setIsForbidden] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isClearing, setIsClearing] = useState(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -71,14 +72,17 @@ export const LogsPage: React.FC = () => {
     try {
       const res = await apiClient.get<{ logs: SystemLogEntry[] }>('/diagnostics/logs');
       setLogs(res.data.logs || []);
+      setLoadError(null);
     } catch (err: any) {
       if (err?.response?.status === 403) {
         setIsForbidden(true);
+        setLoadError('Access denied (403): Administrator privileges required.');
         setAutoRefresh(false);
         showToast('Administrator privileges required to view system logs.');
         return;
       }
       console.warn('Failed to fetch system logs:', err);
+      setLoadError(err?.response?.data?.message || 'Failed to connect to log telemetry stream.');
       if (!quiet) showToast('Failed to connect to log telemetry stream');
     } finally {
       if (!quiet) setIsLoading(false);
@@ -187,6 +191,26 @@ export const LogsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Fetch Error Banner */}
+      {loadError && !isForbidden && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchLogs()}
+            className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -280,12 +304,16 @@ export const LogsPage: React.FC = () => {
             System Stability
           </span>
           <span className="text-2xl font-extrabold text-emerald-400 font-mono mt-1 block">
-            {crashCount === 0 && errorCount === 0
+            {isForbidden || loadError
+              ? '—'
+              : crashCount === 0 && errorCount === 0
               ? '100%'
               : `${Math.max(0, 100 - crashCount * 5 - errorCount * 2).toFixed(1)}%`}
           </span>
           <span className="text-[11px] text-gray-500 mt-1 block">
-            {crashCount} crash(es) &bull; {errorCount} error(s)
+            {isForbidden || loadError
+              ? 'Telemetry unavailable'
+              : `${crashCount} crash(es) • ${errorCount} error(s)`}
           </span>
         </div>
       </div>
@@ -344,9 +372,19 @@ export const LogsPage: React.FC = () => {
                 <tr>
                   <td colSpan={5} className="py-12 text-center text-gray-500">
                     <Terminal className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                    <p className="font-semibold">No log events match your filter criteria.</p>
+                    <p className="font-semibold">
+                      {isForbidden
+                        ? 'System logs unavailable (access denied).'
+                        : loadError
+                        ? 'Unable to load system logs.'
+                        : 'No log events match your filter criteria.'}
+                    </p>
                     <p className="text-[11px] text-gray-600 mt-1">
-                      {logs.length === 0
+                      {isForbidden
+                        ? 'Administrator clearance is required to inspect telemetry.'
+                        : loadError
+                        ? 'Check backend connectivity and click Retry.'
+                        : logs.length === 0
                         ? 'System is running cleanly with zero logged exceptions.'
                         : 'Try selecting "All" or clearing the search query.'}
                     </p>

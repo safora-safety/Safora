@@ -10,6 +10,14 @@ import android.content.Intent
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -78,6 +86,16 @@ class SafeWalkService : Service(), LocationListener {
         private const val KEY_TOTAL_DISTANCE = "total_distance_bits"
         private const val KEY_MODE = "mode"
         private const val KEY_AUTH_TOKEN = "auth_token"
+
+        // Adaptive location sampling (Step 5: faster when moving/SOS, heartbeat-safe when still)
+        private const val ACTIVE_INTERVAL_MS = 4000L
+        private const val ACTIVE_MIN_DIST_M = 3f
+        // 20s heartbeat (0m min displacement) is 9x faster than backend's 3m lost-contact timeout
+        private const val STATIONARY_INTERVAL_MS = 20_000L
+        private const val STATIONARY_MIN_DIST_M = 0f
+        private const val STATIONARY_RADIUS_M = 8f
+        private const val STATIONARY_SPEED_MPS = 0.8f
+        private const val STATIONARY_ENTER_MS = 60_000L
 
         internal fun clearLegacyPlaintextToken(context: Context) {
             try {
@@ -175,9 +193,20 @@ class SafeWalkService : Service(), LocationListener {
     @Volatile
     private var lastRoadRouteTimestamp: Long = 0L
 
+    // Adaptive location sampling state (Step 5: faster when moving/SOS, heartbeat-safe when still)
+    @Volatile
+    private var isStationarySampling: Boolean = false
+    private var stationaryAnchorLat: Double = 0.0
+    private var stationaryAnchorLng: Double = 0.0
+    private var stationarySinceMs: Long = 0L
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var locationManager: LocationManager? = null
+    private var fusedLocationClient: FusedLocationProviderClient? = null
+    private var fusedLocationCallback: LocationCallback? = null
+    @Volatile
+    private var usingFusedLocation = false
     private var notificationManager: NotificationManager? = null
 
     @Volatile
@@ -615,7 +644,133 @@ class SafeWalkService : Service(), LocationListener {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        // 3. Seed last known coordinates & register BOTH GPS and Network providers if enabled
+        // 3. Start Fused Location Provider (Google Play Services) with automatic LocationManager fallback
+        resetAdaptiveSampling()
+        startLocationUpdates(
+            intervalMs = ACTIVE_INTERVAL_MS,
+            minDistanceM = ACTIVE_MIN_DIST_M,
+            highAccuracy = true,
+        )
+    }
+
+    private fun resetAdaptiveSampling() {
+        isStationarySampling = false
+        stationaryAnchorLat = 0.0
+        stationaryAnchorLng = 0.0
+        stationarySinceMs = 0L
+    }
+
+    private fun evaluateAdaptiveSampling(location: Location, now: Long) {
+        if (!isServiceRunning) return
+        // Never throttle GPS while SOS/emergency audio recording is active
+        if (isRecordingAudio) {
+            if (isStationarySampling) {
+                isStationarySampling = false
+                stationarySinceMs = now
+                stationaryAnchorLat = location.latitude
+                stationaryAnchorLng = location.longitude
+                startLocationUpdates(ACTIVE_INTERVAL_MS, ACTIVE_MIN_DIST_M, highAccuracy = true)
+            }
+            return
+        }
+
+        if (stationaryAnchorLat == 0.0 && stationaryAnchorLng == 0.0) {
+            stationaryAnchorLat = location.latitude
+            stationaryAnchorLng = location.longitude
+            stationarySinceMs = now
+            return
+        }
+
+        val distResults = FloatArray(1)
+        Location.distanceBetween(
+            stationaryAnchorLat,
+            stationaryAnchorLng,
+            location.latitude,
+            location.longitude,
+            distResults,
+        )
+        val movedMeters = distResults[0]
+        val speedMps = if (location.hasSpeed()) location.speed else 0f
+        val isMoving = speedMps >= STATIONARY_SPEED_MPS || movedMeters >= STATIONARY_RADIUS_M
+
+        if (isMoving) {
+            stationaryAnchorLat = location.latitude
+            stationaryAnchorLng = location.longitude
+            stationarySinceMs = now
+            if (isStationarySampling) {
+                isStationarySampling = false
+                Log.i(TAG, "Adaptive sampling -> ACTIVE (moved=${"%.1f".format(movedMeters)}m, speed=${"%.2f".format(speedMps)}m/s)")
+                startLocationUpdates(ACTIVE_INTERVAL_MS, ACTIVE_MIN_DIST_M, highAccuracy = true)
+            }
+        } else if (!isStationarySampling && (now - stationarySinceMs) >= STATIONARY_ENTER_MS) {
+            isStationarySampling = true
+            Log.i(TAG, "Adaptive sampling -> STATIONARY heartbeat (${STATIONARY_INTERVAL_MS}ms, balanced power)")
+            startLocationUpdates(STATIONARY_INTERVAL_MS, STATIONARY_MIN_DIST_M, highAccuracy = false)
+        }
+    }
+
+    private fun startLocationUpdates(
+        intervalMs: Long,
+        minDistanceM: Float,
+        highAccuracy: Boolean = true,
+    ) {
+        stopLocationUpdates()
+
+        val playServicesOk = try {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
+        } catch (_: Exception) {
+            false
+        }
+
+        if (playServicesOk) {
+            try {
+                val client = fusedLocationClient ?: LocationServices.getFusedLocationProviderClient(this).also {
+                    fusedLocationClient = it
+                }
+                try {
+                    client.lastLocation.addOnSuccessListener { loc ->
+                        if (loc != null && lastLat == 0.0 && lastLng == 0.0) {
+                            lastLat = loc.latitude
+                            lastLng = loc.longitude
+                            Log.i(TAG, "Seeded initial location from Fused lastLocation: $lastLat, $lastLng")
+                        }
+                    }
+                } catch (_: SecurityException) {}
+
+                val priority = if (highAccuracy) {
+                    Priority.PRIORITY_HIGH_ACCURACY
+                } else {
+                    Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                }
+                val request = LocationRequest.Builder(priority, intervalMs)
+                    .setMinUpdateIntervalMillis(intervalMs / 2L)
+                    .setMinUpdateDistanceMeters(minDistanceM)
+                    .build()
+
+                val callback = object : LocationCallback() {
+                    override fun onLocationResult(result: LocationResult) {
+                        val loc = result.lastLocation ?: return
+                        onLocationChanged(loc)
+                    }
+                }
+                fusedLocationCallback = callback
+                client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                usingFusedLocation = true
+                Log.i(TAG, "FusedLocationProvider armed (interval=${intervalMs}ms, minDist=${minDistanceM}m, highAcc=$highAccuracy)")
+                return
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Location permission missing for FusedLocationProvider: ${e.message}")
+                usingFusedLocation = false
+            } catch (e: Exception) {
+                Log.w(TAG, "FusedLocationProvider failed (${e.message}); falling back to LocationManager")
+                usingFusedLocation = false
+            }
+        }
+
+        startLegacyLocationManagerUpdates(intervalMs, minDistanceM)
+    }
+
+    private fun startLegacyLocationManagerUpdates(intervalMs: Long, minDistanceM: Float) {
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val lm = locationManager ?: return
 
@@ -626,16 +781,15 @@ class SafeWalkService : Service(), LocationListener {
                 gpsLast != null && netLast != null -> if (gpsLast.time >= netLast.time) gpsLast else netLast
                 else -> gpsLast ?: netLast
             }
-            if (bestLast != null) {
+            if (bestLast != null && lastLat == 0.0 && lastLng == 0.0) {
                 lastLat = bestLast.latitude
                 lastLng = bestLast.longitude
-                Log.i(TAG, "Seeded initial location from lastKnownLocation: $lastLat, $lastLng")
+                Log.i(TAG, "Seeded initial location from legacy lastKnownLocation: $lastLat, $lastLng")
             }
         } catch (e: SecurityException) {
             Log.w(TAG, "Location permission missing when reading last known location: ${e.message}")
         }
 
-        // Remove any prior listener registration to avoid duplicate callbacks on re-START
         try { lm.removeUpdates(this) } catch (_: Exception) {}
 
         var registeredAny = false
@@ -643,8 +797,8 @@ class SafeWalkService : Service(), LocationListener {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    4000L,
-                    3f,
+                    intervalMs,
+                    minDistanceM,
                     this
                 )
                 registeredAny = true
@@ -659,8 +813,8 @@ class SafeWalkService : Service(), LocationListener {
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    4000L,
-                    3f,
+                    intervalMs,
+                    minDistanceM,
                     this
                 )
                 registeredAny = true
@@ -673,6 +827,25 @@ class SafeWalkService : Service(), LocationListener {
 
         if (!registeredAny) {
             Log.w(TAG, "No location provider could be registered in SafeWalkService")
+        } else {
+            Log.i(TAG, "Legacy LocationManager armed (interval=${intervalMs}ms, minDist=${minDistanceM}m)")
+        }
+    }
+
+    private fun stopLocationUpdates() {
+        try {
+            fusedLocationCallback?.let { cb ->
+                fusedLocationClient?.removeLocationUpdates(cb)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error removing Fused location updates: ${e.message}")
+        }
+        fusedLocationCallback = null
+        usingFusedLocation = false
+        try {
+            locationManager?.removeUpdates(this)
+        } catch (e: Exception) {
+            Log.w(TAG, "Error removing legacy location updates: ${e.message}")
         }
     }
 
@@ -1676,6 +1849,16 @@ class SafeWalkService : Service(), LocationListener {
             }
 
             isRecordingAudio = true
+            if (isServiceRunning && isStationarySampling) {
+                mainHandler.post {
+                    if (isServiceRunning && isRecordingAudio && isStationarySampling) {
+                        isStationarySampling = false
+                        stationarySinceMs = System.currentTimeMillis()
+                        Log.i(TAG, "SOS/audio started — immediately upgrading GPS to ACTIVE mode")
+                        startLocationUpdates(ACTIVE_INTERVAL_MS, ACTIVE_MIN_DIST_M, highAccuracy = true)
+                    }
+                }
+            }
             val capturedStartAlertId = resolveActiveAlertId(safeAlertId)
             val capturedInitiatedByJs = initiatedByJs
             val threadWakeLock = localWakeLock
@@ -1985,23 +2168,44 @@ class SafeWalkService : Service(), LocationListener {
                                             val prefs = getSharedPreferences("safora_failed_master_audio", Context.MODE_PRIVATE)
                                             val existing = prefs.getString("entries", "[]") ?: "[]"
                                             val arr = org.json.JSONArray(existing)
+                                            val now = System.currentTimeMillis()
+                                            val maxAgeMs = 24L * 60L * 60L * 1000L
+                                            val maxEntries = 10
+                                            val pruned = org.json.JSONArray()
                                             var exists = false
                                             for (i in 0 until arr.length()) {
-                                                val obj = arr.optJSONObject(i)
-                                                if (obj != null && obj.optString("filePath") == localFile.absolutePath) {
-                                                    exists = true
-                                                    break
+                                                val obj = arr.optJSONObject(i) ?: continue
+                                                val fp = obj.optString("filePath")
+                                                if (fp.isBlank()) continue
+                                                val queuedAt = obj.optLong("queuedAt", 0L)
+                                                if (queuedAt > 0L && now - queuedAt > maxAgeMs) continue
+                                                if (queuedAt <= 0L) {
+                                                    obj.put("queuedAt", now)
                                                 }
+                                                if (fp == localFile.absolutePath) {
+                                                    exists = true
+                                                }
+                                                pruned.put(obj)
                                             }
                                             if (!exists) {
                                                 val entry = org.json.JSONObject().apply {
                                                     put("alertId", resolvedAlertId)
                                                     put("filePath", localFile.absolutePath)
-                                                    put("queuedAt", System.currentTimeMillis())
+                                                    put("queuedAt", now)
                                                 }
-                                                arr.put(entry)
-                                                prefs.edit().putString("entries", arr.toString()).apply()
+                                                pruned.put(entry)
                                             }
+                                            val capped = if (pruned.length() > maxEntries) {
+                                                val trimmed = org.json.JSONArray()
+                                                val startIdx = pruned.length() - maxEntries
+                                                for (i in startIdx until pruned.length()) {
+                                                    trimmed.put(pruned.getJSONObject(i))
+                                                }
+                                                trimmed
+                                            } else {
+                                                pruned
+                                            }
+                                            prefs.edit().putString("entries", capped.toString()).commit()
                                         } catch (pe: Exception) {
                                             Log.w(TAG, "Failed persisting failed master WAV for retry: ${pe.message}")
                                         }
@@ -2393,11 +2597,7 @@ class SafeWalkService : Service(), LocationListener {
             if (authToken == tokenAtStop) authToken = ""
         }
 
-        try {
-            locationManager?.removeUpdates(this)
-        } catch (e: Exception) {
-            Log.w(TAG, "Error removing location updates: ${e.message}")
-        }
+        stopLocationUpdates()
 
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
@@ -2432,6 +2632,7 @@ class SafeWalkService : Service(), LocationListener {
         }
 
         updateProgress(location.latitude, location.longitude)
+        evaluateAdaptiveSampling(location, now)
         postLocationNatively(
             location.latitude,
             location.longitude,
@@ -2451,9 +2652,7 @@ class SafeWalkService : Service(), LocationListener {
             activeInstance = null
         }
         stopAudioThreadOnly()
-        try {
-            locationManager?.removeUpdates(this)
-        } catch (_: Exception) {}
+        stopLocationUpdates()
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Exception) {}

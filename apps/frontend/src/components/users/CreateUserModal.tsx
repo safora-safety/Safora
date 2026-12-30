@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal } from '../common/Modal';
 import { UserRole } from '@safora/shared-types';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Eye, EyeOff } from 'lucide-react';
 
 interface CreateUserModalProps {
   isOpen: boolean;
@@ -32,6 +32,14 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
   onChangeForm,
   isLoading,
 }) => {
+  const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setShowPassword(false);
+    }
+  }, [isOpen]);
+
   return (
     <Modal
       isOpen={isOpen}
@@ -87,15 +95,27 @@ export const CreateUserModal: React.FC<CreateUserModalProps> = ({
           <label className="block text-xs font-mono font-medium text-gray-300 mb-1">
             Password * (min. 8 characters)
           </label>
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={form.password}
-            onChange={(e) => onChangeForm({ ...form, password: e.target.value })}
-            placeholder="Initial secure password"
-            className="w-full px-3.5 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500"
-          />
+          <div className="relative">
+            <input
+              type={showPassword ? 'text' : 'password'}
+              required
+              minLength={8}
+              maxLength={128}
+              aria-label="Password"
+              value={form.password}
+              onChange={(e) => onChangeForm({ ...form, password: e.target.value })}
+              placeholder="Initial secure password"
+              className="w-full pl-3.5 pr-10 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         <div>

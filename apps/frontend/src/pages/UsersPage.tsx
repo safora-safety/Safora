@@ -469,6 +469,7 @@ export const UsersPage: React.FC = () => {
       <UserTable
         users={users}
         isLoading={isLoading}
+        loadError={loadError}
         actionLoadingId={actionLoadingId}
         canManageUsers={isAdmin}
         canFlagUsers={canFlagUsers}
@@ -596,7 +597,10 @@ export const UsersPage: React.FC = () => {
       {/* Add New Citizen / Staff Modal */}
       <CreateUserModal
         isOpen={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
+        onClose={() => {
+          setShowCreateModal(false);
+          setCreateForm({ name: '', email: '', phone: '', password: '', role: 'user' });
+        }}
         onSubmit={handleCreateUser}
         form={createForm}
         onChangeForm={setCreateForm}

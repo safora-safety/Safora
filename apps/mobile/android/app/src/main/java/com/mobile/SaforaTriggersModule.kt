@@ -1,6 +1,7 @@
 package com.mobile
 
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -11,6 +12,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import org.json.JSONArray
+import java.io.File
 
 class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -74,8 +76,31 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
                 reactContext.stopService(stopIntent)
             } catch (_: Exception) {}
         }
+        MainActivity.clearPendingNotificationData()
         NativeSosSender.cancelTapToRecordAudioNotification(reactContext)
         NativeSosSender.clearRetryQueue(reactContext)
+        try {
+            reactContext.getSharedPreferences("safora_failed_master_audio", Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+        } catch (_: Exception) {}
+        try {
+            val audioDir = File(reactContext.cacheDir, "emergency_audio")
+            if (audioDir.exists()) {
+                audioDir.listFiles()?.forEach { file ->
+                    try {
+                        if (file.isDirectory) file.deleteRecursively() else file.delete()
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {}
+        try {
+            val nm = reactContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(9003)
+            nm?.cancel(9004)
+            nm?.cancel(9005)
+        } catch (_: Exception) {}
         val cleared = SecureTokenStore.clear(reactContext)
         promise.resolve(cleared)
     }

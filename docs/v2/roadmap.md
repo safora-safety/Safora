@@ -217,9 +217,9 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 | ENG-1 | Custom `apps/backend/scripts/migrate.ts` SQL runner (`001`–`014`, 34 unique app/migration tables, 37 total in Neon incl. 3 PostGIS built-ins), indexes, removed `typeorm`, seed in `scripts/` | M |
 | ENG-3 | PostGIS integration tests and Maestro flows for SOS and Safe Walk | L |
 | ENG-4 | CI (`ci.yml`): shared-types build, backend/frontend/mobile builds+typecheck+tests, informational `npm audit`, working-tree `gitleaks` (Dependabot removed; no CodeQL, lint, Android build, or coverage gate jobs) | M |
-| ENG-5 | Structured logs, a database-checking health endpoint, optional Sentry | M |
+| ENG-5 | Structured logs, DB-checking `/api/health`, Firebase Crashlytics (mobile, zero PII), `@sentry/node` (backend, DSN-gated, PII scrubbed) — **✅ done (enable console/DSN externally)** | M |
 | ENG-7 | In-app update check through GitHub Releases; release-signing procedure | M |
-| ENG-8 | Scheduled database dump and restore drill | S |
+| ENG-8 | Weekly AES-256 encrypted Postgres 18 `pg_dump` workflow (`.github/workflows/db-backup.yml`) + restore guide (`db-backup-and-restore.md`) — **✅ workflow done (restore drill ops)** | S |
 
 ENG-2 (screen refactoring) and ENG-6 (OpenAPI) follow after public v1.
 
