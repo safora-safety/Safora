@@ -14,6 +14,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
 import android.os.VibrationEffect
@@ -44,9 +46,9 @@ class GuardForegroundService : Service(), SensorEventListener {
 
         // dt-normalized low-pass gravity filter (~0.32Hz cutoff preserves brisk 1.5–6Hz wrist shakes)
         private const val GRAVITY_FILTER_TAU_SEC = 0.50f
-        private const val SHAKE_THRESHOLD_G = 1.15f
-        private const val SHAKE_WINDOW_MS = 2000L
-        private const val SHAKE_MIN_PEAK_GAP_MS = 150L
+        private const val SHAKE_THRESHOLD_G = 1.05f
+        private const val SHAKE_WINDOW_MS = 2200L
+        private const val SHAKE_MIN_PEAK_GAP_MS = 140L
         private const val SHAKE_COOLDOWN_MS = 4000L
         private const val SHAKE_COUNT_REQUIRED = 3
 
@@ -127,10 +129,16 @@ class GuardForegroundService : Service(), SensorEventListener {
                 val pi = buildRestartPendingIntent(appCtx, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
                 val triggerAtMs = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                        am.canScheduleExactAlarms()
                     try {
-                        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
+                        if (canExact) {
+                            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
+                        } else {
+                            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
+                        }
                     } catch (e: Exception) {
-                        Log.w(TAG, "setAndAllowWhileIdle failed (${e.message}); falling back to AlarmManager.set")
+                        Log.w(TAG, "Exact/idle restart alarm failed (${e.message}); falling back to AlarmManager.set")
                         am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtMs, pi)
                     }
                 } else {
@@ -145,6 +153,11 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     private var sensorManager: SensorManager? = null
     private var shakeSensor: Sensor? = null
+    private var isLinearAccelSensor = false
+    private var shakeThread: HandlerThread? = null
+    private var shakeHandler: Handler? = null
+    @Volatile
+    private var shakeListenerArmed = false
     private val gravity = FloatArray(3)
     private var gravityInitialized = false
     private var lastEventTimestampNs = 0L
@@ -160,7 +173,14 @@ class GuardForegroundService : Service(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         // Prefer raw hardware TYPE_ACCELEROMETER with our own high-pass gravity filter
         // (avoids software-fused TYPE_LINEAR_ACCELERATION lag/dropouts on budget/OEM ROMs)
-        shakeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val rawAccel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (rawAccel != null) {
+            shakeSensor = rawAccel
+            isLinearAccelSensor = false
+        } else {
+            shakeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            isLinearAccelSensor = shakeSensor != null
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -300,6 +320,11 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         stopShakeListener()
+        try {
+            shakeThread?.quitSafely()
+        } catch (_: Exception) {}
+        shakeThread = null
+        shakeHandler = null
         isRunning = false
         val enabled = SecureTokenStore.isGuardEnabled(applicationContext)
         val hasToken = SecureTokenStore.getToken(applicationContext).isNotBlank()
@@ -313,20 +338,54 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     private fun startShakeListener() {
         val sm = sensorManager ?: return
-        val sensor = shakeSensor
+        var sensor = shakeSensor
         if (sensor == null) {
-            Log.w(TAG, "No TYPE_ACCELEROMETER sensor available on this device; shake trigger inactive")
+            shakeListenerArmed = false
+            Log.w(TAG, "No accelerometer sensor available on this device; shake trigger inactive")
             return
         }
         sm.unregisterListener(this)
+        if (shakeThread == null || shakeThread?.isAlive != true) {
+            shakeThread = HandlerThread("SaforaShakeThread").apply { start() }
+            shakeHandler = Handler(shakeThread!!.looper)
+        }
         // SENSOR_DELAY_GAME (~50Hz) with maxReportLatencyUs=0 disables OEM sensor batching
-        // so rapid panic shakes fire immediately instead of getting buffered after swipe-away.
-        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, 0)
-        Log.i(TAG, "Shake listener armed (threshold=${SHAKE_THRESHOLD_G}g, tau=${GRAVITY_FILTER_TAU_SEC}s, unbatched)")
+        // and runs on a dedicated HandlerThread so restarts without an Activity still deliver events.
+        var registered = try {
+            sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, 0, shakeHandler)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed registering shake sensor with handler: ${e.message}")
+            false
+        }
+        if (!registered && !isLinearAccelSensor) {
+            val fallback = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            if (fallback != null) {
+                sensor = fallback
+                shakeSensor = fallback
+                isLinearAccelSensor = true
+                registered = try {
+                    sm.registerListener(this, fallback, SensorManager.SENSOR_DELAY_GAME, 0, shakeHandler)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+        shakeListenerArmed = registered
+        if (registered) {
+            Log.i(TAG, "Shake listener armed (type=${sensor.type}, threshold=${SHAKE_THRESHOLD_G}g, unbatched)")
+        } else {
+            Log.w(TAG, "OS rejected shake sensor registration after restart")
+        }
+        if (isRunning) {
+            try {
+                updateNotification()
+            } catch (_: Exception) {}
+        }
     }
 
     private fun stopShakeListener() {
         sensorManager?.unregisterListener(this)
+        shakeListenerArmed = false
         shakeTimestamps.clear()
         gravityInitialized = false
         lastEventTimestampNs = 0L
@@ -359,29 +418,40 @@ class GuardForegroundService : Service(), SensorEventListener {
         val y = event.values[1]
         val z = event.values[2]
 
-        if (!gravityInitialized) {
-            gravity[0] = x
-            gravity[1] = y
-            gravity[2] = z
-            lastEventTimestampNs = event.timestamp
-            gravityInitialized = true
-            return
+        val peakG: Float
+        if (isLinearAccelSensor) {
+            peakG = sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH
+        } else {
+            val magG = sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH
+            val deltaFrom1G = kotlin.math.abs(magG - 1.0f)
+            if (!gravityInitialized) {
+                gravity[0] = x
+                gravity[1] = y
+                gravity[2] = z
+                lastEventTimestampNs = event.timestamp
+                gravityInitialized = true
+                if (deltaFrom1G < SHAKE_THRESHOLD_G) return
+                peakG = deltaFrom1G
+            } else {
+                // dt-normalized low-pass filter isolates gravity consistently across sensor sampling rates
+                val dtSec = ((event.timestamp - lastEventTimestampNs) / 1_000_000_000f).coerceIn(0.005f, 0.2f)
+                lastEventTimestampNs = event.timestamp
+                val alpha = GRAVITY_FILTER_TAU_SEC / (GRAVITY_FILTER_TAU_SEC + dtSec)
+
+                gravity[0] = alpha * gravity[0] + (1f - alpha) * x
+                gravity[1] = alpha * gravity[1] + (1f - alpha) * y
+                gravity[2] = alpha * gravity[2] + (1f - alpha) * z
+
+                val lx = x - gravity[0]
+                val ly = y - gravity[1]
+                val lz = z - gravity[2]
+                val netG = sqrt(lx * lx + ly * ly + lz * lz) / SensorManager.GRAVITY_EARTH
+                // Combine filtered linear acceleration with raw magnitude delta so OEM-throttled
+                // 5–10Hz sampling after app close never absorbs brisk shakes into gravity[].
+                peakG = maxOf(netG, deltaFrom1G)
+            }
         }
-
-        // dt-normalized low-pass filter isolates gravity consistently across sensor sampling rates
-        val dtSec = ((event.timestamp - lastEventTimestampNs) / 1_000_000_000f).coerceIn(0.005f, 0.2f)
-        lastEventTimestampNs = event.timestamp
-        val alpha = GRAVITY_FILTER_TAU_SEC / (GRAVITY_FILTER_TAU_SEC + dtSec)
-
-        gravity[0] = alpha * gravity[0] + (1f - alpha) * x
-        gravity[1] = alpha * gravity[1] + (1f - alpha) * y
-        gravity[2] = alpha * gravity[2] + (1f - alpha) * z
-
-        val lx = x - gravity[0]
-        val ly = y - gravity[1]
-        val lz = z - gravity[2]
-        val netG = sqrt(lx * lx + ly * ly + lz * lz) / SensorManager.GRAVITY_EARTH
-        if (netG < SHAKE_THRESHOLD_G) return
+        if (peakG < SHAKE_THRESHOLD_G) return
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastShakeTriggerMs < SHAKE_COOLDOWN_MS) return
@@ -389,7 +459,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         shakeTimestamps.removeAll { now - it > SHAKE_WINDOW_MS }
         if (shakeTimestamps.isEmpty() || now - shakeTimestamps.last() > SHAKE_MIN_PEAK_GAP_MS) {
             shakeTimestamps.add(now)
-            Log.d(TAG, "Shake spike #${shakeTimestamps.size} (netG=${"%.2f".format(netG)})")
+            Log.d(TAG, "Shake spike #${shakeTimestamps.size} (peakG=${"%.2f".format(peakG)})")
             if (shakeTimestamps.size == SHAKE_COUNT_REQUIRED - 1) {
                 // Subtle confirmation tick so user feels the shake pattern registering
                 tickHaptic(25L)
@@ -459,10 +529,13 @@ class GuardForegroundService : Service(), SensorEventListener {
             pendingFlags,
         )
 
-        val statusText = if (isShakeEnabled) {
-            "Tap SOS anytime · Shake trigger ON (screen on)"
-        } else {
-            "Tap SOS anytime to alert guardians"
+        val statusText = when {
+            isShakeEnabled && shakeListenerArmed ->
+                "Tap SOS anytime · Shake trigger ON (screen on)"
+            isShakeEnabled ->
+                "Tap SOS anytime · Shake sensor paused — open app"
+            else ->
+                "Tap SOS anytime to alert guardians"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
