@@ -158,7 +158,7 @@ export const SafetyOpsPage: React.FC = () => {
     try {
       const [nearby, summary] = await Promise.all([
         environmentService.getNearbySafePlaces(lat, lng, safeRadius, true),
-        environmentService.getPlaceAuditsSummary(lat, lng),
+        environmentService.getPlaceAuditsSummary(lat, lng, safeRadius),
       ]);
       if (seq !== stopsReqSeqRef.current) return;
       // Keep deactivated stops visible only when refreshing the exact same search area
@@ -348,8 +348,8 @@ export const SafetyOpsPage: React.FC = () => {
       return;
     }
     const parsedDuration = Number(advDurationHours);
-    if (!Number.isFinite(parsedDuration) || parsedDuration <= 0 || parsedDuration > 168) {
-      showToast('error', 'Duration must be a positive number between 1 and 168 hours.');
+    if (!Number.isFinite(parsedDuration) || parsedDuration < 1 || parsedDuration > 168) {
+      showToast('error', 'Duration must be a number between 1 and 168 hours.');
       return;
     }
 
@@ -588,7 +588,7 @@ export const SafetyOpsPage: React.FC = () => {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-obsidian-850 border border-white/10 w-fit">
+      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-obsidian-850 border border-white/10 w-fit max-w-full">
         <button
           onClick={() => setActiveTab('advisories')}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
@@ -813,8 +813,15 @@ export const SafetyOpsPage: React.FC = () => {
             </div>
 
             {advisoryError && (
-              <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-300 text-xs font-mono">
-                {advisoryError}
+              <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-300 text-xs font-mono flex flex-wrap items-center justify-between gap-2">
+                <span>{advisoryError}</span>
+                <button
+                  type="button"
+                  onClick={loadAdvisories}
+                  className="px-2.5 py-1 rounded-lg bg-red-600/80 hover:bg-red-500 text-white font-semibold shrink-0"
+                >
+                  Retry
+                </button>
               </div>
             )}
 
@@ -1064,7 +1071,7 @@ export const SafetyOpsPage: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 text-xs font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                 <button
                   type="button"
                   onClick={() => setMapPickerTarget('search')}
@@ -1111,8 +1118,15 @@ export const SafetyOpsPage: React.FC = () => {
             </div>
 
             {stopsError && (
-              <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-300 text-xs font-mono">
-                {stopsError}
+              <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-300 text-xs font-mono flex flex-wrap items-center justify-between gap-2">
+                <span>{stopsError}</span>
+                <button
+                  type="button"
+                  onClick={loadSafeStops}
+                  className="px-2.5 py-1 rounded-lg bg-red-600/80 hover:bg-red-500 text-white font-semibold shrink-0"
+                >
+                  Retry
+                </button>
               </div>
             )}
 
@@ -1288,9 +1302,18 @@ export const SafetyOpsPage: React.FC = () => {
           </div>
 
           {auditError && (
-            <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-300 text-xs font-mono flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{auditError}</span>
+            <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/40 text-red-300 text-xs font-mono flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{auditError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={loadAuditLog}
+                className="px-2.5 py-1 rounded-lg bg-red-600/80 hover:bg-red-500 text-white font-semibold shrink-0"
+              >
+                Retry
+              </button>
             </div>
           )}
 

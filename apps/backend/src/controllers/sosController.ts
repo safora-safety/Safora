@@ -460,13 +460,13 @@ export async function getAlerts(
     const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
     const offset = (page - 1) * limit;
     const status = req.query.status as string | undefined;
-    const includeTests = req.query.includeTests === "true";
 
+    // Always isolate drill alerts (is_test = true) from the staff alert queue
     const { alerts, totalCount } = await SosService.getAllAlertsPaginated(
       limit,
       offset,
       status,
-      includeTests,
+      false,
     );
     const isModerator = req.user?.role === "moderator";
     const formattedAlerts = isModerator

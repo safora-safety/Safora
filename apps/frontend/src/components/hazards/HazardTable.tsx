@@ -15,6 +15,7 @@ interface HazardTableProps {
   reports: HazardReport[];
   totalMatchingCount: number;
   isLoading: boolean;
+  loadError?: string | null;
   selectedIds: Set<string | number>;
   allFilteredSelected: boolean;
   onToggleSelectAll: () => void;
@@ -34,6 +35,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
   reports,
   totalMatchingCount,
   isLoading,
+  loadError,
   selectedIds,
   allFilteredSelected,
   onToggleSelectAll,
@@ -88,7 +90,7 @@ export const HazardTable: React.FC<HazardTableProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-white/5">
-            {reports.length === 0 && !isLoading && (
+            {reports.length === 0 && !isLoading && !loadError && (
               <tr>
                 <td colSpan={8} className="py-12 text-center text-gray-500 font-mono">
                   No matching hazard reports found.
@@ -147,14 +149,14 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                           {(report.source || '').replace(/_/g, ' ')}
                         </span>
                       )}
-                      {(report as any).duplicateOf && (
+                      {report.duplicateOf && (
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                          Dup #{(report as any).duplicateOf}
+                          Dup #{report.duplicateOf}
                         </span>
                       )}
-                      {(report as any).exifFlagged && (
+                      {report.exifFlagged && (
                         <span
-                          title={(report as any).exifWarning || 'EXIF metadata mismatch detected'}
+                          title={report.exifWarning || 'EXIF metadata mismatch detected'}
                           className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-red-500/15 text-red-300 border border-red-500/30"
                         >
                           EXIF Flag
@@ -270,7 +272,11 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                     {report.status !== 'fake' && (
                       <button
                         disabled={moderatingId === report.id || moderatingId === 'batch'}
-                        onClick={() => onModerateStatus(report.id, 'fake')}
+                        onClick={() => {
+                          if (window.confirm(`Flag hazard report #${report.id} ("${report.title}") as FAKE?`)) {
+                            onModerateStatus(report.id, 'fake');
+                          }
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 font-semibold transition-colors disabled:opacity-50"
                         title="Mark Fake / Malicious"
                       >
@@ -280,7 +286,11 @@ export const HazardTable: React.FC<HazardTableProps> = ({
                     {report.status !== 'duplicate' && (
                       <button
                         disabled={moderatingId === report.id || moderatingId === 'batch'}
-                        onClick={() => onModerateStatus(report.id, 'duplicate')}
+                        onClick={() => {
+                          if (window.confirm(`Mark hazard report #${report.id} ("${report.title}") as DUPLICATE?`)) {
+                            onModerateStatus(report.id, 'duplicate');
+                          }
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-gray-700/50 hover:bg-gray-700 border border-white/10 text-gray-300 font-semibold transition-colors disabled:opacity-50"
                         title="Mark Duplicate"
                       >

@@ -73,6 +73,21 @@ jest.mock('@react-native-firebase/messaging', () => {
   };
 });
 
+// Mock Firebase Crashlytics
+const mockCrashlyticsInstance = {};
+jest.mock('@react-native-firebase/crashlytics', () => ({
+  __esModule: true,
+  default: () => mockCrashlyticsInstance,
+  getCrashlytics: () => mockCrashlyticsInstance,
+  setCrashlyticsCollectionEnabled: jest.fn().mockResolvedValue(null),
+  setUserId: jest.fn().mockResolvedValue(null),
+  setAttribute: jest.fn().mockResolvedValue(null),
+  setAttributes: jest.fn().mockResolvedValue(null),
+  log: jest.fn(),
+  recordError: jest.fn(),
+  crash: jest.fn(),
+}));
+
 // Mock socket.io-client
 jest.mock('socket.io-client', () => {
   const mSocket = {

@@ -15,6 +15,10 @@ class MainActivity : ReactActivity() {
 
     @Volatile
     var pendingNotificationData: String? = null
+
+    fun clearPendingNotificationData() {
+      pendingNotificationData = null
+    }
   }
 
   /**

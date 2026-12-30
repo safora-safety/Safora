@@ -84,6 +84,8 @@ services:
         sync: false # Optional; defaults to backend NDMA SACHET CAP feed URL
       - key: GOOGLE_CLIENT_IDS
         sync: false # Optional comma-separated Google OAuth client IDs
+      - key: SENTRY_DSN
+        sync: false # Optional Sentry DSN for backend 5xx/crash monitoring (no-op when unset)
 
   - type: static
     name: safora-admin

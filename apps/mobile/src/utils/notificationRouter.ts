@@ -90,9 +90,23 @@ export function resolveNotificationDestination(
   }
 
   if (type === 'hazard_alert' || type === 'hazard_update' || type === 'hazard') {
+    const lat = Number(input.latitude);
+    const lng = Number(input.longitude);
+    const hasCoords =
+      input.latitude != null &&
+      input.longitude != null &&
+      String(input.latitude).trim() !== '' &&
+      String(input.longitude).trim() !== '' &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      (lat !== 0 || lng !== 0);
     return {
       screen: 'MainTabs',
-      params: { targetTab: 'Map', tabNavSeq: Date.now() },
+      params: {
+        targetTab: 'Map',
+        tabNavSeq: Date.now(),
+        ...(hasCoords ? { latitude: lat, longitude: lng } : {}),
+      },
     };
   }
 
@@ -140,7 +154,11 @@ export function resolveNotificationDestination(
   ) {
     return {
       screen: 'MainTabs',
-      params: { targetTab: 'Profile', tabNavSeq: Date.now() },
+      params: {
+        targetTab: 'Profile',
+        tabNavSeq: Date.now(),
+        ...(type === 'guardian_request' ? { profileSubTab: 'escorting' } : {}),
+      },
     };
   }
 

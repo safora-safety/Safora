@@ -41,20 +41,68 @@ function parseWmoCode(raw: unknown): number | null {
   return Math.round(num);
 }
 
-function wmoCodeToCondition(code: number | null): string {
-  if (code === null || !Number.isFinite(code) || code < 0 || code > 99) {
-    return 'Unknown';
+function classifyWeatherCode(
+  code: number | null,
+  precipMm: number,
+): {
+  label: string;
+  multiplier: number;
+  cautionBanner: string | null;
+} {
+  const c = code ?? -1;
+  // Thunderstorms (95, 96, 99) or heavy rain (65, 82) or >= 5 mm/h precipitation
+  if (
+    c === 95 ||
+    c === 96 ||
+    c === 99 ||
+    c === 65 ||
+    c === 82 ||
+    precipMm >= 5
+  ) {
+    return {
+      label: c >= 95 ? 'Thunderstorm' : 'Heavy Rain',
+      multiplier: 1.5,
+      cautionBanner:
+        'Heavy rain/thunderstorm active — waterlogging risk is elevated right now.',
+    };
   }
-  if (code === 0) return 'Clear';
-  if (code <= 3) return 'Partly Cloudy';
-  if (code === 45 || code === 48) return 'Fog';
-  if (code >= 51 && code <= 57) return 'Drizzle';
-  if (code >= 61 && code <= 67) return 'Rain';
-  if (code >= 71 && code <= 77) return 'Snow';
-  if (code >= 80 && code <= 82) return 'Rain Showers';
-  if (code >= 85 && code <= 86) return 'Snow Showers';
-  if (code >= 95 && code <= 99) return 'Thunderstorm';
-  return 'Cloudy';
+  // Moderate rain (63, 81) or 1.5..5 mm/h
+  if (c === 63 || c === 81 || precipMm >= 1.5) {
+    return {
+      label: 'Moderate Rain',
+      multiplier: 1.3,
+      cautionBanner:
+        'Moderate rain active — watch for waterlogged stretches and slippery roads.',
+    };
+  }
+  // Snow (71-77, 85-86)
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) {
+    return { label: 'Snow', multiplier: 1.0, cautionBanner: null };
+  }
+  // Fog (45, 48)
+  if (c === 45 || c === 48) {
+    return {
+      label: 'Fog',
+      multiplier: 1.0,
+      cautionBanner:
+        'Low visibility due to fog — stay on well-lit main roads.',
+    };
+  }
+  if (
+    c === 51 ||
+    c === 53 ||
+    c === 55 ||
+    c === 61 ||
+    c === 80 ||
+    precipMm > 0
+  ) {
+    return { label: 'Light Rain', multiplier: 1.0, cautionBanner: null };
+  }
+  if (c === 0) return { label: 'Clear', multiplier: 1.0, cautionBanner: null };
+  if (c >= 1 && c <= 3) {
+    return { label: 'Partly Cloudy', multiplier: 1.0, cautionBanner: null };
+  }
+  return { label: 'Fair', multiplier: 1.0, cautionBanner: null };
 }
 
 export class EnvironmentService {
@@ -134,7 +182,8 @@ export class EnvironmentService {
         `https://api.open-meteo.com/v1/forecast` +
         `?latitude=${encodeURIComponent(lat.toFixed(3))}` +
         `&longitude=${encodeURIComponent(lng.toFixed(3))}` +
-        `&current=temperature_2m,precipitation,wind_speed_10m,weather_code`;
+        `&current=temperature_2m,precipitation,wind_speed_10m,weather_code,is_day` +
+        `&daily=sunrise,sunset&timezone=auto&forecast_days=1`;
       const response = await fetch(url, { signal: controller.signal });
       if (!response.ok) return null;
       const data = await response.json();
@@ -162,18 +211,31 @@ export class EnvironmentService {
           ? NaN
           : Number(cur.wind_speed_10m);
       const wind = Number.isFinite(rawWind) && rawWind >= 0 ? rawWind : null;
-      const heavyRain = precip >= 7.5 || (code !== null && code >= 95);
+      const isDay = cur.is_day === 1 ? true : cur.is_day === 0 ? false : null;
+      const sunriseIso =
+        typeof data?.daily?.sunrise?.[0] === 'string'
+          ? data.daily.sunrise[0]
+          : null;
+      const sunsetIso =
+        typeof data?.daily?.sunset?.[0] === 'string'
+          ? data.daily.sunset[0]
+          : null;
+      const { label, multiplier, cautionBanner } = classifyWeatherCode(
+        code,
+        precip,
+      );
       return {
         gridCell: `${lat.toFixed(2)},${lng.toFixed(2)}`,
         temperatureC: temp,
         precipitationMm: precip,
         windSpeedKmh: wind,
         weatherCode: code,
-        conditionLabel: wmoCodeToCondition(code),
-        cautionBanner: heavyRain
-          ? 'Heavy rain expected — waterlogging risk is elevated.'
-          : null,
-        waterloggingMultiplier: heavyRain ? 1.5 : 1.0,
+        conditionLabel: label,
+        cautionBanner,
+        waterloggingMultiplier: multiplier,
+        sunriseIso,
+        sunsetIso,
+        isDay,
         attribution: 'Weather data by Open-Meteo.com (CC BY 4.0)',
         fetchedAt: new Date().toISOString(),
       };

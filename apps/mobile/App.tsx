@@ -20,6 +20,11 @@ import {
 import { syncSafetyCodesFromServer } from './src/services/safetyCodesSyncService';
 import { reconcileTokensWithNative } from './src/services/tokenService';
 import { ensureSocketConnected } from './src/services/socketService';
+import {
+  initCrashReporting,
+  recordCrashError,
+  setCrashUserId,
+} from './src/services/crashReportingService';
 import { GuardianSosLiveModal } from './src/components/guardian/GuardianSosLiveModal';
 import { useAuthStore } from './src/store/authStore';
 import { userNeedsTerms } from './src/utils/authHelpers';
@@ -49,6 +54,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
 
   componentDidCatch(error: Error, errorInfo: any) {
     console.warn('[ERROR BOUNDARY CAUGHT]', error, errorInfo);
+    recordCrashError(error, 'ErrorBoundary');
   }
 
   handleRestart = () => {
@@ -94,6 +100,15 @@ function AppContent(): React.JSX.Element {
   const canReceiveAlerts = isAuthenticated && !isGuest;
   const user = useAuthStore(state => state.user);
   const needsTerms = isAuthenticated && !isGuest && userNeedsTerms(user);
+
+  useEffect(() => {
+    initCrashReporting();
+  }, []);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    setCrashUserId(isAuthenticated && !isGuest ? user?.id : null);
+  }, [isHydrated, isAuthenticated, isGuest, user?.id]);
 
   // Run before child tab useEffects (Home/Map/SafeWalk) so the very first
   // requestLocationPermission() call bundles POST_NOTIFICATIONS atomically.

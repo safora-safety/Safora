@@ -47,6 +47,7 @@ export const FlaggedAccountsPage: React.FC = () => {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flagsReqSeqRef = useRef(0);
+  const blocksReqSeqRef = useRef(0);
 
   const showToast = (type: 'success' | 'error', message: string) => {
     setToast({ type, message });
@@ -92,18 +93,24 @@ export const FlaggedAccountsPage: React.FC = () => {
   }, [statusFilter]);
 
   const loadBlocks = useCallback(async () => {
+    const seq = ++blocksReqSeqRef.current;
     setLoadingBlocks(true);
     setLoadError(null);
     try {
       const summary = await abuseFlagService.getGlobalBlocks();
+      if (seq !== blocksReqSeqRef.current) return;
       setBlocks(summary);
     } catch (err: any) {
+      if (seq !== blocksReqSeqRef.current) return;
+      setBlocks({ chatBlocks: [], guardianBlocks: [] });
       setLoadError(
         err?.response?.data?.message ||
           'Unable to load block lists from the backend API.'
       );
     } finally {
-      setLoadingBlocks(false);
+      if (seq === blocksReqSeqRef.current) {
+        setLoadingBlocks(false);
+      }
     }
   }, []);
 
@@ -116,6 +123,15 @@ export const FlaggedAccountsPage: React.FC = () => {
   }, [statusFilter, loadFlags, loadBlocks]);
 
   const handleReview = async (flag: AbuseFlag, nextStatus: 'actioned' | 'dismissed') => {
+    const actionLabel = nextStatus === 'actioned' ? 'Mark Actioned' : 'Dismiss';
+    const userLabel = flag.flaggedUserName || flag.flaggedUserEmail || `User #${flag.flaggedUserId}`;
+    if (
+      !window.confirm(
+        `${actionLabel} flag #${flag.id} for "${userLabel}"? This updates the review record only and does not automatically suspend the account.`
+      )
+    ) {
+      return;
+    }
     setReviewingId(flag.id);
     try {
       const updated = await abuseFlagService.reviewAbuseFlag(flag.id, nextStatus);
@@ -254,7 +270,7 @@ export const FlaggedAccountsPage: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <span>{loadError}</span>
           <button
-            onClick={() => loadFlags()}
+            onClick={() => (statusFilter === 'blocks' ? loadBlocks() : loadFlags())}
             className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
           >
             Retry
@@ -294,7 +310,7 @@ export const FlaggedAccountsPage: React.FC = () => {
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex items-center gap-1.5 p-1 rounded-xl bg-obsidian-850 border border-white/10 w-fit overflow-x-auto">
+      <div className="flex items-center gap-1.5 p-1 rounded-xl bg-obsidian-850 border border-white/10 w-fit max-w-full overflow-x-auto">
         {(
           [
             { id: 'open', label: `Open (${counts.open})` },
@@ -333,7 +349,9 @@ export const FlaggedAccountsPage: React.FC = () => {
                   <Ban className="w-4 h-4 text-rose-400" />
                   <span>Chat Blocks ({blocks.chatBlocks.length})</span>
                 </h2>
-                {blocks.chatBlocks.length === 0 ? (
+                {loadError ? (
+                  <p className="text-xs font-mono text-red-300/80">Unable to load chat blocks.</p>
+                ) : blocks.chatBlocks.length === 0 ? (
                   <p className="text-xs font-mono text-gray-500">No chat blocks recorded.</p>
                 ) : (
                   <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
@@ -362,7 +380,9 @@ export const FlaggedAccountsPage: React.FC = () => {
                   <ShieldAlert className="w-4 h-4 text-amber-400" />
                   <span>Guardian Blocks ({blocks.guardianBlocks.length})</span>
                 </h2>
-                {blocks.guardianBlocks.length === 0 ? (
+                {loadError ? (
+                  <p className="text-xs font-mono text-red-300/80">Unable to load guardian blocks.</p>
+                ) : blocks.guardianBlocks.length === 0 ? (
                   <p className="text-xs font-mono text-gray-500">No guardian blocks recorded.</p>
                 ) : (
                   <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
@@ -398,7 +418,7 @@ export const FlaggedAccountsPage: React.FC = () => {
             <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-400" />
             Loading flagged accounts queue...
           </div>
-        ) : flags.length === 0 ? (
+        ) : loadError ? null : flags.length === 0 ? (
           <div className="p-12 rounded-2xl bg-obsidian-850 border border-white/10 text-center text-gray-400 font-mono text-xs space-y-2">
             <FileWarning className="w-6 h-6 mx-auto text-gray-500" />
             <div>

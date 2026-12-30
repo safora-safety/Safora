@@ -5,6 +5,7 @@ import { AuthenticatedRequest } from "../middleware/auth";
 import { UserRepository } from "../repositories/userRepository";
 import { UserModel } from "../models/User";
 import { WatchdogService } from "../services/watchdogService";
+import { EscalationService } from "../services/escalationService";
 import { JourneyService } from "../services/journeyService";
 import { RefreshTokenService } from "../services/refreshTokenService";
 import { AccountDeletionService } from "../services/accountDeletionService";
@@ -29,17 +30,34 @@ function parsePositiveIntId(raw: unknown): number | null {
 
 async function cleanupUserActiveState(userId: number): Promise<void> {
   try {
-    const activeRes = await db.query(
-      `SELECT id FROM journeys WHERE user_id = $1 AND status IN ('active', 'deviated');`,
-      [userId],
-    );
-    for (const row of activeRes.rows) {
+    const [activeRes, activeCheckinsRes, openSosRes] = await Promise.all([
+      db.query(
+        `SELECT id FROM journeys WHERE user_id = $1 AND status IN ('active', 'deviated');`,
+        [userId],
+      ),
+      db.query(
+        `SELECT id FROM checkins WHERE user_id = $1 AND status = 'active';`,
+        [userId],
+      ),
+      db.query(
+        `SELECT id FROM sos_alerts WHERE user_id = $1 AND status <> 'resolved';`,
+        [userId],
+      ),
+    ]);
+    for (const row of activeRes?.rows || []) {
       const journeyId = Number(row.id);
       JourneyService.clearDeviationSnooze(journeyId);
       WatchdogService.unregisterJourney(journeyId);
     }
+    for (const row of activeCheckinsRes?.rows || []) {
+      WatchdogService.unregisterCheckin(Number(row.id));
+    }
+    WatchdogService.clearScheduledWalksForUser(userId);
+    for (const row of openSosRes?.rows || []) {
+      EscalationService.clearActiveLadder(Number(row.id));
+    }
   } catch (err) {
-    console.warn("[WARN] Failed to unregister user active journeys:", err);
+    console.warn("[WARN] Failed to clean up user active state:", err);
   }
   disconnectUserSockets(userId);
 }
@@ -436,15 +454,31 @@ export async function updateUserStatus(
       return;
     }
 
+    const reason =
+      typeof req.body?.reason === "string" ? req.body.reason.trim() : undefined;
+
     if (!isActive) {
       await RefreshTokenService.revokeAllForUser(id);
       await cleanupUserActiveState(id);
     }
 
+    // Record staff audit entry (best effort; do not block if audit query mocked/unavailable)
+    db.query(
+      `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)
+       VALUES ($1, 'user_status_change', 'user', $2, $3::jsonb);`,
+      [
+        req.user?.id ?? null,
+        id,
+        JSON.stringify({
+          isActive,
+          actorRole: req.user?.role,
+          ...(reason ? { reason } : {}),
+        }),
+      ],
+    ).catch(() => {});
+
     // Non-blocking status change email notification
     if (updated.email && !updated.email_bounced_at) {
-      const reason =
-        typeof req.body?.reason === "string" ? req.body.reason.trim() : undefined;
       MailService.enqueue(
         isActive ? "account-reactivated" : "account-suspended",
         updated.email,

@@ -37,6 +37,7 @@ export const HazardsPage: React.FC = () => {
 
   const [reports, setReports] = useState<HazardReport[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState(initialSearch);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
@@ -107,6 +108,7 @@ export const HazardsPage: React.FC = () => {
   const loadReports = async () => {
     const reqId = ++reqIdRef.current;
     setIsLoading(true);
+    setLoadError(null);
     try {
       const { reports: data } = await reportService.getReportsPaginated(1, 1000);
       if (reqId !== reqIdRef.current) return;
@@ -114,6 +116,7 @@ export const HazardsPage: React.FC = () => {
     } catch (err) {
       if (reqId !== reqIdRef.current) return;
       console.warn('Failed to load reports:', err);
+      setLoadError('Unable to load hazard reports from the backend API. Please verify connectivity and retry.');
       showToast('Failed to load latest reports');
     } finally {
       if (reqId === reqIdRef.current) {
@@ -231,6 +234,16 @@ export const HazardsPage: React.FC = () => {
 
   const handleBatchStatus = async (newStatus: HazardStatus) => {
     if (selectedIds.size === 0) return;
+    if (newStatus === 'fake' || newStatus === 'duplicate') {
+      const label = newStatus === 'fake' ? 'FAKE' : 'DUPLICATE';
+      if (
+        !window.confirm(
+          `Mark ${selectedIds.size} selected hazard report(s) as ${label}?`
+        )
+      ) {
+        return;
+      }
+    }
     const ids = Array.from(selectedIds);
     setModeratingId('batch');
     try {
@@ -442,7 +455,7 @@ export const HazardsPage: React.FC = () => {
       </div>
 
       {/* Interactive Top StatCards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 sm:gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2.5 sm:gap-3.5">
         <div className={selectedStatus === 'all' ? 'ring-2 ring-indigo-500 rounded-2xl' : ''}>
           <StatCard
             title="Total Reports"
@@ -539,11 +552,28 @@ export const HazardsPage: React.FC = () => {
         }}
       />
 
+      {/* Persistent Fetch Error Banner */}
+      {loadError && (
+        <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            onClick={loadReports}
+            className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold transition-colors shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Reports Table Component */}
       <HazardTable
         reports={paginatedReports}
         totalMatchingCount={filteredReports.length}
         isLoading={isLoading}
+        loadError={loadError}
         selectedIds={selectedIds}
         allFilteredSelected={allFilteredSelected}
         onToggleSelectAll={toggleSelectAllFiltered}
@@ -653,7 +683,7 @@ export const HazardsPage: React.FC = () => {
                 )}
                 <span className="px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-mono text-emerald-400 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  Cloudinary Verified
+                  Photo Attached
                 </span>
               </div>
             </div>

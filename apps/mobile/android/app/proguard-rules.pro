@@ -53,6 +53,10 @@
 -keep class com.google.firebase.** { *; }
 -dontwarn com.google.firebase.**
 
+# Firebase Crashlytics (readable release stack traces)
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
 # Keychain, Device Info, Google Sign-In, Geolocation, WebView, Image Picker, Config
 -keep class com.oblador.keychain.** { *; }
 -keep class com.learnium.RNDeviceInfo.** { *; }

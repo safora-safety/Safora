@@ -18,6 +18,7 @@ type DirectoryUser = User & {
 interface UserTableProps {
   users: DirectoryUser[];
   isLoading: boolean;
+  loadError?: string | null;
   actionLoadingId: string | number | null;
   canManageUsers?: boolean;
   canFlagUsers?: boolean;
@@ -38,6 +39,7 @@ interface UserTableProps {
 export const UserTable: React.FC<UserTableProps> = ({
   users,
   isLoading,
+  loadError,
   actionLoadingId,
   canManageUsers = false,
   canFlagUsers = false,
@@ -76,7 +78,7 @@ export const UserTable: React.FC<UserTableProps> = ({
                   Querying campus member directory...
                 </td>
               </tr>
-            ) : users.length === 0 ? (
+            ) : loadError ? null : users.length === 0 ? (
               <tr>
                 <td colSpan={6} className="py-12 text-center text-gray-500 font-mono">
                   No registered members matching current filter criteria.

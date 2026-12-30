@@ -38,16 +38,21 @@ flowchart LR
 | [`accounts-email-local.md`](./accounts-email-local.md) | Brevo e-mail, session hardening, account deletion, age policy, Hindi, Uttarakhand content, admin operations, medical card, moderator role |
 | [`security-privacy-compliance.md`](./security-privacy-compliance.md) | Threat model, data inventory, DPDP mapping (including children's data), anti-coercion rules, public-launch checklist |
 | [`testing-and-beta.md`](./testing-and-beta.md) | Device matrix, scenario tests, CI gates, closed beta plan |
+| [`db-backup-and-restore.md`](./db-backup-and-restore.md) | Weekly AES-256 encrypted GitHub Actions backups & Neon restore-test guide |
 | [`references.md`](./references.md) | Every external source, `[R1]` to `[R72]`, and what is still to verify |
 
 ## Current Implementation Notes
 
-- **Migrations:** custom idempotent runner (`apps/backend/scripts/migrate.ts`), 13 SQL files (`001_report_confirmations_and_abuse_flags.sql` through `013_support_reports_and_tracking_links.sql`); adds `support_reports` (`PUB-5`) and `tracking_links` (`TRK-6`).
+- **Migrations:** custom idempotent runner (`apps/backend/scripts/migrate.ts`), 14 SQL files (`001_report_confirmations_and_abuse_flags.sql` through `014_notification_journey_id.sql`); adds `support_reports` (`PUB-5`), `tracking_links` (`TRK-6`), and notification `journey_id`.
+- **Email templates:** 17 Brevo templates wired (including `sos-escalation-notice` and `new-device-login`).
+- **Phase 9 ops:** `TRK-6` guardian web tracking links, manual OASIS CAP 1.2 XML export (`/api/sos/:id/cap`), and `PUB-3` moderation queues/block lists are implemented in code (moderation staffing & SLAs remain external).
 - **Roles:** `'user' | 'moderator' | 'admin'`.
 - **Hazard categories:** 11 categories including `damaged_bridge`.
 - **Map basemaps:** active client default/street basemap is key-free Esri `World_Street_Map` (`.dark-canvas-tiles` CSS inversion in dark mode, full color in light/street mode); unused MapLibre GL code was removed from `OpenMapView.tsx`.
 - **Mobile navigation & weather:** 5th bottom tab `Chat` (`ChatScreen.tsx`); `SafeWalkScreen.tsx` keeps the 3 bottom controls (SOS, Hold to Complete, Cancel) plus a floating `Share Live Link` icon button during active walks. Home shows animated `WeatherGreetingCard` with direct Open-Meteo fallback.
 - **Notifications & push topics:** `safety_alerts_v2` high-priority channel; foreground notifications render in Android's tray via `SafeWalkServiceModule.showLocalNotification`; mobile subscribes to `advisory-uttarakhand` (manual admin, USGS, and Sachet pushes) and `hazard_<geohash>` (nearby severity 4–5 reports).
+- **Observability & backups:** Firebase Crashlytics (`@react-native-firebase/crashlytics@26.4.2`, release-only, zero PII) on mobile; `@sentry/node` (`5xx`/crashes, DSN-gated no-op, PII scrubbed) on backend; weekly AES-256 encrypted Postgres 18 `pg_dump` workflow (`.github/workflows/db-backup.yml`, 30-day artifact retention).
+- **Adaptive Fused Location:** `SafeWalkService.kt` uses Google Play Services `FusedLocationProviderClient` (`play-services-location:21.3.0`) with automatic `LocationManager` fallback, sampling at `4s` (`PRIORITY_HIGH_ACCURACY`) when moving/during SOS audio and `20s` heartbeat (`0m` min distance, `PRIORITY_BALANCED_POWER_ACCURACY`) when stationary for `60s`.
 - **Android distribution:** `applicationId "in.amankunwar.safora"`, permanent release keystore signing. **`play` flavor** excludes Accessibility services to avoid India's Play Protect Enhanced Fraud Protection block and UPI/banking app conflicts; **`apk` flavor** keeps opt-in `Safora Volume Trigger` and `Safora Quick SOS Button` separately.
 
 ### Still Blocked Outside Code (Real Problems)
@@ -63,7 +68,7 @@ flowchart LR
 | **Google Play Store publishing** | Requires a \$25 one-time Play Console registration fee (free alternatives: Indus Appstore, Samsung Galaxy Store, GitHub Releases). |
 | **iOS app** | Requires macOS/Xcode build hardware and a \$99/yr Apple Developer Program membership. |
 | **Cloudinary SOS audio & 24-month inactive-account purges** | Database retention purges are implemented (`RetentionService.purgeAllExpired`), while binary Cloudinary deletion and inactive-account removal remain manual until `PUB-4` legal retention periods are confirmed. |
-| **`ENG-3` Maestro E2E & `ENG-8` DB restore drill** | Requires physical multi-device test runs and a scheduled Neon backup/restore drill outside code. |
+| **`ENG-3` Maestro E2E & `ENG-8` DB restore drill** | Requires physical multi-device test runs; weekly encrypted backup workflow is built (`db-backup.yml`), while one-time restore verification in a temp Neon branch remains an ops step. |
 
 ## Status Labels
 

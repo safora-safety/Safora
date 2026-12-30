@@ -39,7 +39,7 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
   const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(
-    'Enter the 6-digit code from your email (valid for 10 minutes). If your signup code expired or you did not receive it, tap "Send / Resend verification code" below and check your spam folder.',
+    'Enter the 6-digit code from your email (valid for 10 minutes). If your signup code expired or you did not receive it, tap "Resend verification code" below and check your spam folder.',
   );
 
   useEffect(() => {

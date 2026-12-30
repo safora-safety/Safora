@@ -281,6 +281,16 @@ export const SafeWalksPage: React.FC = () => {
     journeyId: string | number,
     newStatus: 'active' | 'deviated' | 'completed' | 'cancelled'
   ) => {
+    if (newStatus === 'deviated' || newStatus === 'cancelled' || newStatus === 'completed') {
+      const promptMap: Record<'deviated' | 'cancelled' | 'completed', string> = {
+        deviated: `Flag Safe Walk #${journeyId} as DEVIATED (corridor breach)?`,
+        cancelled: `Cancel Safe Walk #${journeyId}? Cancelling may also resolve any linked watchdog SOS alert.`,
+        completed: `Mark Safe Walk #${journeyId} as REACHED (completed)? Completing may also resolve any linked watchdog SOS alert.`,
+      };
+      if (!window.confirm(promptMap[newStatus])) {
+        return;
+      }
+    }
     setUpdatingId(journeyId);
     try {
       const updated = await journeyService.updateStatus(journeyId, newStatus);
@@ -470,7 +480,7 @@ export const SafeWalksPage: React.FC = () => {
       </div>
 
       {/* Interactive KPI StatCards */}
-      <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
         <div className={statusFilter === 'all' ? 'ring-2 ring-indigo-500 rounded-2xl' : ''}>
           <StatCard
             title="Total Walks"
@@ -1043,7 +1053,7 @@ export const SafeWalksPage: React.FC = () => {
             </div>
 
             {/* Walker Contact & Close Modal */}
-            <div className="flex items-center justify-between pt-3 border-t border-white/10">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
               {(() => {
                 const safeTel = toSafeTelHref(selectedJourney.userPhone);
                 return safeTel ? (

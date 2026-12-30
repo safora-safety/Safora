@@ -1670,7 +1670,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         </View>
       )}
 
-      {/* OEM Battery Optimization Reminder Banner (Unobstructed in vertical flow) */}
+      {/* OEM Battery Optimization Reminder Banner (positioned cleanly below HUD when active) */}
       {!isBatteryUnrestricted && !dismissedBatteryBanner && (
         <View
           style={[
@@ -1678,6 +1678,14 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
             {
               backgroundColor: isDark ? '#261803' : '#FFFBEB',
               borderColor: isDark ? '#B45309' : '#FDE68A',
+            },
+            isActive && {
+              position: 'absolute',
+              top: topInset + 148,
+              left: 12,
+              right: 12,
+              borderRadius: 12,
+              borderWidth: 1,
             },
           ]}
         >
@@ -1769,7 +1777,15 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
           showCorridorHalo={isActive}
           corridorHaloColor={isDeviated ? '#EF4444' : '#10B981'}
           tilt3D={false}
-          layerSwitcherTop={isActive ? topInset + 148 : 74}
+          layerSwitcherTop={
+            isActive
+              ? !isBatteryUnrestricted && !dismissedBatteryBanner
+                ? topInset + 216
+                : topInset + 148
+              : searchResults.length > 0
+                ? 74 + Math.min(searchResults.length * 60, keyboardHeight > 0 ? 160 : 220) + 12
+                : 76
+          }
           onMapPress={handleMapPress}
           style={styles.map}
         />
@@ -1920,7 +1936,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                     { flexDirection: 'row', alignItems: 'center', gap: 3 },
                   ]}
                 >
-                  <Feather name="x" size={11} color={colors.textSecondary} />
+                  <Feather name="x" size={11} color="#EF4444" />
                   <Text style={styles.routeBadgeClearText}>Clear</Text>
                 </TouchableOpacity>
               </>

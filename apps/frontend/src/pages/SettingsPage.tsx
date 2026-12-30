@@ -326,6 +326,13 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handlePurgeCache = () => {
+    if (
+      !window.confirm(
+        'Reset all local telemetry & portal preferences (sound, refresh interval, map layer, drafts) to defaults?'
+      )
+    ) {
+      return;
+    }
     const keysToClear = [
       'safora_refresh_interval',
       'safora_map_layer',
@@ -411,12 +418,15 @@ export const SettingsPage: React.FC = () => {
                     value={oldPassword}
                     onChange={(e) => setOldPassword(e.target.value)}
                     required
+                    maxLength={128}
+                    aria-label="Current password"
                     placeholder="Enter current password"
                     className="w-full pl-3.5 pr-10 py-2.5 bg-obsidian-900 border border-white/10 rounded-xl text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 font-mono"
                   />
                   <button
                     type="button"
                     onClick={() => setShowOldPassword(!showOldPassword)}
+                    aria-label={showOldPassword ? 'Hide current password' : 'Show current password'}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
                   >
                     {showOldPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -436,12 +446,15 @@ export const SettingsPage: React.FC = () => {
                     onChange={(e) => setNewPassword(e.target.value)}
                     required
                     minLength={8}
+                    maxLength={128}
+                    aria-label="New password"
                     placeholder="Enter strong new password"
                     className="w-full pl-3.5 pr-10 py-2.5 bg-obsidian-900 border border-white/10 rounded-xl text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 font-mono"
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPassword(!showNewPassword)}
+                    aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
                   >
                     {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -461,12 +474,15 @@ export const SettingsPage: React.FC = () => {
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     required
                     minLength={8}
+                    maxLength={128}
+                    aria-label="Confirm new password"
                     placeholder="Re-enter new password to verify"
                     className="w-full pl-3.5 pr-10 py-2.5 bg-obsidian-900 border border-white/10 rounded-xl text-xs text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 font-mono"
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={showConfirmPassword ? 'Hide confirm new password' : 'Show confirm new password'}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
                   >
                     {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

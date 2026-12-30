@@ -334,6 +334,25 @@ export const DashboardPage: React.FC = () => {
           </div>
 
           <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1">
+            {/* Loading State when Queue is empty */}
+            {isLoading && !activeEmergency && sosAlerts.length === 0 && hazards.filter((h) => h.severity >= 3).length === 0 && (
+              <div className="p-6 rounded-xl bg-obsidian-800/60 border border-white/10 text-center space-y-2">
+                <RefreshCw className="w-5 h-5 animate-spin text-indigo-400 mx-auto" />
+                <p className="text-xs font-mono text-gray-400">Loading priority incidents...</p>
+              </div>
+            )}
+
+            {/* Empty State */}
+            {!isLoading && !activeEmergency && sosAlerts.length === 0 && hazards.filter((h) => h.severity >= 3).length === 0 && (
+              <div className="p-6 rounded-xl bg-obsidian-800/60 border border-white/10 text-center space-y-1.5">
+                <Activity className="w-5 h-5 text-emerald-400 mx-auto" />
+                <p className="text-sm font-semibold text-white">No Priority Incidents</p>
+                <p className="text-xs font-mono text-gray-400">
+                  No active SOS beacons or high-severity hazards right now.
+                </p>
+              </div>
+            )}
+
             {/* Active WebSocket Inbound if any */}
             {activeEmergency && (
               <div className="p-4 rounded-xl bg-red-950/60 border-2 border-red-500 text-white space-y-2 animate-pulse-slow shadow-lg">
@@ -386,7 +405,12 @@ export const DashboardPage: React.FC = () => {
                   </Badge>
                   <span className="text-[10px] font-mono text-gray-400">
                     {sos.createdAt
-                      ? formatSafeDate(sos.createdAt, { hour: '2-digit', minute: '2-digit' })
+                      ? formatSafeDate(sos.createdAt, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
                       : 'Recent'}
                   </span>
                 </div>

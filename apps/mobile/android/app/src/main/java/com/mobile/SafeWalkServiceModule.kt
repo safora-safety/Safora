@@ -803,6 +803,7 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                         description = "Check-in timers, scheduled walk reminders, weather & hazard advisories, and Safe Walk updates"
                         enableLights(true)
                         enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 250, 120, 250)
                         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
                     nm.createNotificationChannel(channel)
@@ -842,6 +843,12 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
         val raw = MainActivity.pendingNotificationData
         MainActivity.pendingNotificationData = null
         promise.resolve(raw)
+    }
+
+    @ReactMethod
+    fun clearPendingNotificationData(promise: Promise) {
+        MainActivity.clearPendingNotificationData()
+        promise.resolve(true)
     }
 
     @ReactMethod

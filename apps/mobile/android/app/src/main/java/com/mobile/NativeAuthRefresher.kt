@@ -1,5 +1,6 @@
 package com.mobile
 
+import android.app.NotificationManager
 import android.content.Context
 import android.util.Log
 import okhttp3.MediaType.Companion.toMediaType
@@ -7,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -151,6 +153,34 @@ internal object NativeAuthRefresher {
                     appCtx.stopService(stopIntent)
                 }
             }
+            try {
+                NativeSosSender.clearRetryQueue(appCtx)
+            } catch (_: Exception) {}
+            try {
+                MainActivity.clearPendingNotificationData()
+            } catch (_: Exception) {}
+            try {
+                appCtx.getSharedPreferences("safora_failed_master_audio", Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .apply()
+            } catch (_: Exception) {}
+            try {
+                val audioDir = File(appCtx.cacheDir, "emergency_audio")
+                if (audioDir.exists()) {
+                    audioDir.listFiles()?.forEach { file ->
+                        try {
+                            if (file.isDirectory) file.deleteRecursively() else file.delete()
+                        } catch (_: Exception) {}
+                    }
+                }
+            } catch (_: Exception) {}
+            try {
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(9003)
+                nm?.cancel(9004)
+                nm?.cancel(9005)
+            } catch (_: Exception) {}
         } catch (_: Exception) {}
     }
 }

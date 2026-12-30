@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -36,6 +38,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         private const val TAG = "GuardService"
         private const val CHANNEL_ID = "guard_mode"
         private const val NOTIFICATION_ID = 9002
+        private const val PAUSED_NOTIFICATION_ID = 9005
 
         const val ACTION_START = "com.mobile.action.GUARD_START"
         const val ACTION_STOP = "com.mobile.action.GUARD_STOP"
@@ -53,7 +56,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         private const val SHAKE_COUNT_REQUIRED = 3
 
         private const val RESTART_ALARM_REQUEST_CODE = 109
-        private const val RESTART_DELAY_MS = 1500L
+        private const val RESTART_DELAY_MS = 600L
 
         @Volatile
         var isRunning: Boolean = false
@@ -64,8 +67,8 @@ class GuardForegroundService : Service(), SensorEventListener {
             private set
 
         internal fun ensureRunningIfEnabled(context: Context) {
+            val appCtx = context.applicationContext
             try {
-                val appCtx = context.applicationContext
                 if (isRunning) return
                 if (!SecureTokenStore.isGuardEnabled(appCtx)) return
                 val hasToken = SecureTokenStore.getToken(appCtx).isNotBlank()
@@ -85,7 +88,55 @@ class GuardForegroundService : Service(), SensorEventListener {
             } catch (e: Exception) {
                 // Do NOT wipe SecureTokenStore.isGuardEnabled — retry on next foreground resume
                 Log.w(TAG, "Could not restore Guard Mode right now: ${e.message}")
+                showPausedNotification(appCtx)
             }
+        }
+
+        private fun cancelPausedNotification(context: Context) {
+            try {
+                val nm = context.applicationContext.getSystemService(NotificationManager::class.java)
+                nm?.cancel(PAUSED_NOTIFICATION_ID)
+            } catch (_: Exception) {}
+        }
+
+        private fun showPausedNotification(context: Context) {
+            try {
+                val appCtx = context.applicationContext
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val nm = appCtx.getSystemService(NotificationManager::class.java) ?: return
+                    if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                        val ch = NotificationChannel(
+                            CHANNEL_ID,
+                            "Safora Guard Mode",
+                            NotificationManager.IMPORTANCE_DEFAULT,
+                        ).apply {
+                            description = "Persistent lock-screen SOS shortcut while Guard Mode is enabled"
+                            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                            setSound(null, null)
+                            enableVibration(false)
+                        }
+                        nm.createNotificationChannel(ch)
+                    }
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    val openPi = PendingIntent.getActivity(
+                        appCtx,
+                        103,
+                        Intent(appCtx, MainActivity::class.java).apply {
+                            this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        },
+                        flags,
+                    )
+                    val notif = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_notification)
+                        .setContentTitle("Guard Mode paused by battery saver")
+                        .setContentText("Tap to reopen Safora & allow Unrestricted battery")
+                        .setContentIntent(openPi)
+                        .setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                        .build()
+                    nm.notify(PAUSED_NOTIFICATION_ID, notif)
+                }
+            } catch (_: Exception) {}
         }
 
         private fun buildRestartPendingIntent(context: Context, extraFlags: Int): PendingIntent? {
@@ -152,7 +203,9 @@ class GuardForegroundService : Service(), SensorEventListener {
     }
 
     private var sensorManager: SensorManager? = null
+    @Volatile
     private var shakeSensor: Sensor? = null
+    @Volatile
     private var isLinearAccelSensor = false
     private var shakeThread: HandlerThread? = null
     private var shakeHandler: Handler? = null
@@ -164,6 +217,21 @@ class GuardForegroundService : Service(), SensorEventListener {
     private val shakeTimestamps = ArrayList<Long>()
     private var lastShakeTriggerMs = 0L
     private var lastStartSucceeded = false
+    private var screenReceiverRegistered = false
+
+    // OEM ROMs frequently detach SensorEventListeners during screen-off / Doze.
+    // Re-arming on screen-on and unlock restores Shake SOS without reopening the app.
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                if (isRunning && isShakeEnabled) {
+                    Log.d(TAG, "Screen woke ($action) — re-arming shake listener")
+                    startShakeListener()
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -180,6 +248,20 @@ class GuardForegroundService : Service(), SensorEventListener {
         } else {
             shakeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
             isLinearAccelSensor = shakeSensor != null
+        }
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenWakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenWakeReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not register screen-wake receiver: ${e.message}")
         }
     }
 
@@ -212,6 +294,7 @@ class GuardForegroundService : Service(), SensorEventListener {
             ACTION_STOP -> {
                 SecureTokenStore.setGuardEnabled(applicationContext, false)
                 cancelRestartAlarm(applicationContext)
+                cancelPausedNotification(applicationContext)
                 stopShakeListener()
                 isRunning = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -292,11 +375,15 @@ class GuardForegroundService : Service(), SensorEventListener {
                 startForeground(NOTIFICATION_ID, buildNotification())
             }
             lastStartSucceeded = true
+            cancelPausedNotification(applicationContext)
             true
         } catch (e: Exception) {
             Log.w(TAG, "Unable to start Guard foreground notification: ${e.message}")
             isRunning = false
             lastStartSucceeded = false
+            if (SecureTokenStore.isGuardEnabled(applicationContext)) {
+                showPausedNotification(applicationContext)
+            }
             false
         }
     }
@@ -319,6 +406,12 @@ class GuardForegroundService : Service(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenWakeReceiver)
+            } catch (_: Exception) {}
+            screenReceiverRegistered = false
+        }
         stopShakeListener()
         try {
             shakeThread?.quitSafely()
@@ -544,6 +637,7 @@ class GuardForegroundService : Service(), SensorEventListener {
             .setContentText(statusText)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, "SOS", sosIntent)

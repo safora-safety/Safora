@@ -205,7 +205,7 @@ const AdminOnlyRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 
 // Route controller that enforces authentication
 const AppRoutes: React.FC = () => {
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const { isAuthenticated, isLoading, user, logout } = useAuth();
   const isStaff = user?.role === 'admin' || user?.role === 'moderator';
 
   return (
@@ -259,8 +259,35 @@ const AppRoutes: React.FC = () => {
           !isAuthenticated ? (
             <Navigate to="/login" replace />
           ) : !user ? (
-            <div className="min-h-screen bg-obsidian-950 flex items-center justify-center text-indigo-400 font-mono text-xs">
-              {isLoading ? 'Verifying Operator Clearance...' : 'Unable to verify session. Please refresh or sign in again.'}
+            <div className="min-h-screen bg-obsidian-950 flex flex-col items-center justify-center p-6 text-indigo-400 font-mono text-xs gap-4 text-center">
+              {isLoading ? (
+                <span>Verifying Operator Clearance...</span>
+              ) : (
+                <>
+                  <p className="text-amber-300">
+                    Unable to verify session. Please refresh or sign in again.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition-colors"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        logout();
+                        window.location.href = '/login';
+                      }}
+                      className="px-4 py-2 rounded-xl bg-obsidian-800 hover:bg-obsidian-700 border border-white/15 text-gray-200 font-semibold transition-colors"
+                    >
+                      Sign Out
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           ) : user.role !== 'admin' && user.role !== 'moderator' ? (
             <Navigate to="/login" replace />

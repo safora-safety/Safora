@@ -1290,9 +1290,9 @@ export const NotificationScreen: React.FC = () => {
               </Text>
             </TouchableOpacity>
 
-            <View style={[styles.titleWrap, { flex: 1, justifyContent: 'center' }]}>
+            <View style={styles.titleWrap}>
               <Text
-                style={[styles.headerTitle, { color: colors.textPrimary }]}
+                style={[styles.headerTitle, { color: colors.textPrimary, flexShrink: 1 }]}
                 numberOfLines={1}
               >
                 {t('notif_title')}
@@ -1303,36 +1303,59 @@ export const NotificationScreen: React.FC = () => {
                 </View>
               )}
             </View>
-
-            <View style={styles.headerActionsRow}>
-              {unreadCount > 0 && (
-                <TouchableOpacity onPress={handleMarkAllRead}>
-                  <Text style={[styles.markAllText, { color: colors.accent }]}>
-                    {t('notif_read_all')}
-                  </Text>
-                </TouchableOpacity>
-              )}
-              {notifications.length > 0 && (
-                <TouchableOpacity
-                  onPress={handleClearAll}
-                  disabled={isDeleting}
-                  style={[
-                    styles.clearBtn,
-                    {
-                      borderColor: 'rgba(239, 68, 68, 0.35)',
-                      backgroundColor: 'rgba(239, 68, 68, 0.12)',
-                    },
-                  ]}
-                  accessibilityLabel="Clear all alerts"
-                >
-                  <Feather name="trash-2" size={12} color="#EF4444" />
-                  <Text style={styles.clearBtnText}>{t('notif_clear')}</Text>
-                </TouchableOpacity>
-              )}
-            </View>
           </>
         )}
       </View>
+
+      {/* Secondary Action Row (Read All / Clear) keeps header clean on 360dp / Hindi */}
+      {!isSelectionMode && (unreadCount > 0 || notifications.length > 0) && (
+        <View
+          style={[
+            styles.subHeaderActionsBar,
+            {
+              backgroundColor: colors.backgroundCard,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          {unreadCount > 0 && (
+            <TouchableOpacity
+              onPress={handleMarkAllRead}
+              style={[
+                styles.headerPillBtn,
+                {
+                  borderWidth: 1,
+                  borderColor: colors.accent + '44',
+                  backgroundColor: colors.accent + '14',
+                },
+              ]}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            >
+              <Text style={[styles.markAllText, { color: colors.accent }]}>
+                {t('notif_read_all')}
+              </Text>
+            </TouchableOpacity>
+          )}
+          {notifications.length > 0 && (
+            <TouchableOpacity
+              onPress={handleClearAll}
+              disabled={isDeleting}
+              style={[
+                styles.clearBtn,
+                {
+                  borderColor: 'rgba(239, 68, 68, 0.35)',
+                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                },
+              ]}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityLabel="Clear all alerts"
+            >
+              <Feather name="trash-2" size={12} color="#EF4444" />
+              <Text style={styles.clearBtnText}>{t('notif_clear')}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* Content */}
       {loading ? (
@@ -1456,9 +1479,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   titleWrap: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-start',
     gap: 8,
+    minWidth: 0,
+  },
+  subHeaderActionsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
   },
   headerTitle: {
     fontSize: 16,
