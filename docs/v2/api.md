@@ -1,6 +1,6 @@
 # API Reference – V2 Additions
 
-> **Status: Implemented (V2 Phases 0–8, version `2.0.0`).** Full request/response schemas live in [`apps/backend/src/docs/openapi.yaml`](../../apps/backend/src/docs/openapi.yaml) (served at `/api/docs`; 131 paths / 146 operations). This file is the concise endpoint index. Deferred / intentionally left out items: `TRK-6` (web tracking link), `ADM-5` (112/CAD connector), `MAP-2` (hosted PMTiles packs), dormant `AGE-2`, and `PUB-1..5`.
+> **Status: Implemented (V2 Phases 0–9, version `2.0.0`).** Full request/response schemas live in [`apps/backend/src/docs/openapi.yaml`](../../apps/backend/src/docs/openapi.yaml) (served at `/api/docs`). This file is the concise endpoint index. Phase 9 added `TRK-6` (guardian web live-tracking links using 5s HTTP polling, NOT a `track:{linkId}` socket room), `PUB-5` (in-app "Report a Problem" queue + **My Reports** tab), and `ADM-5` prep (manual OASIS CAP 1.2 XML export, NOT connected to live 112 ERSS). Deferred / intentionally left out items: live 112/CAD dispatch (`ADM-5` webhook), `MAP-2` (hosted PMTiles packs), dormant `AGE-2`, and `PUB-1..4`.
 
 ## 1. Authentication and Accounts
 
@@ -77,9 +77,17 @@ Battery warnings (TRK-10) ride on the existing location-update payload and need 
 | Interface | Specification |
 |---|---|
 | Socket room `chat:{threadId}` | [`safety-and-tracking.md`](./safety-and-tracking.md) §10 |
-| POST `/api/contacts/:userId/request`, `/accept`, `/block` | §10 |
-| GET `/api/threads/:id/messages` | §10 |
-| POST `/api/threads/:id/messages` | §10 |
+| GET | `/api/contacts` | §10 (list user's chat contacts & accepted guardians) |
+| POST | `/api/contacts/:userId/request`, `/accept`, `/block` | §10 |
+| GET | `/api/threads/quick-replies` | §10 (predefined quick-reply chips) |
+| POST | `/api/threads/open` | §10 (open or fetch `direct` / `journey` / `sos` thread) |
+| GET | `/api/threads/:id/messages` | §10 |
+| POST | `/api/threads/:id/messages` | §10 |
+| POST | `/api/threads/:id/media` | §10 (CHT-3 voice note / image upload with size & quota checks) |
+| POST | `/api/threads/:id/read` | §10 (mark thread messages read & broadcast receipt) |
+| PATCH | `/api/threads/:id/mute` | §10 (mute/unmute thread notifications) |
+| DELETE | `/api/threads/messages/:messageId` | §10 (soft-delete sender's message) |
+| POST | `/api/threads/messages/:messageId/report` | §10 (report message to moderators) |
 
 ## 6. Admin and Staff
 
@@ -107,7 +115,8 @@ Battery warnings (TRK-10) ride on the existing location-update payload and need 
 | Internal | `/api/internal/quake-check` | §3 (WX-2) |
 | Internal | `/api/internal/sachet-check` | NDMA Sachet advisory poller |
 | GET | `/api/advisories` | [`accounts-email-local.md`](./accounts-email-local.md) §6.2 |
-| POST | `/api/advisories` (staff, manual broadcast) | §6.2 |
+| POST | `/api/advisories` (admin, manual broadcast) | §6.2 |
+| DELETE | `/api/advisories/:id` (admin, remove advisory) | §6.2 |
 
 ## 8. Internal
 
@@ -122,7 +131,7 @@ Battery warnings (TRK-10) ride on the existing location-update payload and need 
 
 | Event | Specification |
 |---|---|
-| Room `track:{linkId}` | `safety-and-tracking.md` §5 (**deferred** `TRK-6`) |
+| `GET /api/track/:token` (5s HTTP polling) | `safety-and-tracking.md` §5 (`TRK-6` uses HTTP polling with `Cache-Control: no-store` instead of a `track:{linkId}` Socket.IO room) |
 | Room `chat:{threadId}` (chat) | §10 |
 | FCM topic `advisory-uttarakhand` (not a socket room) | `accounts-email-local.md` §6.2 |
 | Geohash-cell FCM topics for hazard proximity | `map-routing-search.md` §8 |

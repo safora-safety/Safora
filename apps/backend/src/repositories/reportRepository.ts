@@ -456,14 +456,14 @@ export class ReportRepository {
            id,
            severity,
            location,
-           ST_ClusterDBSCAN(location::geometry, eps := $1, minpoints := $2) OVER () as cid
+           ST_ClusterDBSCAN(location::geometry, eps := $1, minpoints := $2::int) OVER () as cid
          FROM reports
          WHERE status = 'active'
            AND duplicate_of IS NULL
        ) sub
        WHERE cid IS NOT NULL
        GROUP BY cid
-       HAVING COUNT(*) >= $2
+       HAVING COUNT(*) >= $2::int
        ORDER BY point_count DESC;`,
       [epsDistanceDegrees, minPoints],
     );

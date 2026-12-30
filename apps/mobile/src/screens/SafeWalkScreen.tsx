@@ -62,6 +62,7 @@ import { getAccessToken } from '../services/tokenService';
 import { apiClient } from '../services/apiClient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { joinJourneyRoom, leaveJourneyRoom } from '../services/socketService';
+import { notificationService } from '../services/notificationService';
 import { useAuthStore } from '../store/authStore';
 import { useJourneyStore } from '../store/journeyStore';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
@@ -253,6 +254,12 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     if (initialHandoffSeq > 0 && !hasNewHandoff) return;
 
     if (initialDestination) {
+      suppressNextSearchRef.current = true;
+      searchSeqRef.current++;
+      setIsSearching(false);
+      setSearchQuery('');
+      setSearchResults([]);
+      setDualRoutes(null);
       setDestPos(initialDestination);
       if (mapRef.current) {
         mapRef.current.recenter(
@@ -304,6 +311,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const deviationEscalatingRef = useRef<boolean>(false);
   const isFocusedRef = useRef<boolean>(isFocused);
   isFocusedRef.current = isFocused;
+  const lastGeohashUpdateRef = useRef<number>(0);
   const routeSeqRef = useRef<number>(0);
   const searchSeqRef = useRef<number>(0);
   const batteryCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -528,6 +536,17 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         speed: updatedCoords.speed,
         isLive: true,
       }));
+
+      if (
+        !isGuest &&
+        updatedCoords.isLive &&
+        Date.now() - lastGeohashUpdateRef.current > 30_000
+      ) {
+        lastGeohashUpdateRef.current = Date.now();
+        notificationService
+          .updateHazardGeohash(updatedCoords.latitude, updatedCoords.longitude)
+          .catch(() => {});
+      }
 
       if (
         typeof updatedCoords.speed === 'number' &&
@@ -1156,7 +1175,17 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       if (Platform.OS === 'android' && NativeModules.SafeWalkService) {
         const freshToken =
           (await getAccessToken().catch(() => null)) || token || '';
-        if (NativeModules.SafeWalkService.startWithDetails) {
+        if (NativeModules.SafeWalkService.startWithDetailsAndMode) {
+          NativeModules.SafeWalkService.startWithDetailsAndMode(
+            String(journey.id),
+            effectiveDest.latitude,
+            effectiveDest.longitude,
+            effectiveDest.name,
+            routeDistanceMeters || 0,
+            freshToken,
+            selectedMode,
+          ).catch(() => {});
+        } else if (NativeModules.SafeWalkService.startWithDetails) {
           NativeModules.SafeWalkService.startWithDetails(
             String(journey.id),
             effectiveDest.latitude,
@@ -1245,6 +1274,8 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       } catch {}
       if (showArrivalPref) {
         setShowArrivalModal(true);
+      } else {
+        handleClearRoute();
       }
       if (serverSyncFailed) {
         Alert.alert(
@@ -1340,6 +1371,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
               }
               deviationSnoozedUntilRef.current = 0;
               stopSession();
+              handleClearRoute();
               setShowPreWalkModal(false);
               if (serverSyncFailed) {
                 Alert.alert(
@@ -1370,6 +1402,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
       });
     });
     setShowArrivalModal(false);
+    handleClearRoute();
   };
 
   const handleDisarmDeviation = () => {
@@ -2414,7 +2447,10 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
         durationSeconds={routeDurationSeconds}
         mode={useJourneyStore.getState().mode || selectedMode}
         hadDeviation={hadDeviationRef.current}
-        onClose={() => setShowArrivalModal(false)}
+        onClose={() => {
+          setShowArrivalModal(false);
+          handleClearRoute();
+        }}
       />
 
       {/* Confirm-Before-Escalate 60s Route Corridor Deviation Modal */}

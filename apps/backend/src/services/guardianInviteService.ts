@@ -5,6 +5,7 @@ import { MailService } from "../mail/mailService";
 import { UserRepository } from "../repositories/userRepository";
 import { SosRepository } from "../repositories/sosRepository";
 import { ChatService } from "./chatService";
+import { FirebaseService } from "./firebaseService";
 import { evictUserFromChatRooms } from "../sockets/journeySocket";
 
 const INVITE_TTL_DAYS = 7;
@@ -170,15 +171,28 @@ export class GuardianInviteService {
 
     let appNotified = false;
     if (contact.guardian_user_id) {
+      const reqTitle = "Safety Guardian Request";
+      const reqBody = `${wardName} reminded you of their Safety Guardian request. Accept to receive live Safe Walk updates and SOS alerts.`;
       await SosRepository.createNotification({
         userId: contact.guardian_user_id,
         senderId: wardUserId,
         senderName: wardName,
         senderPhone: sender?.phone,
         type: "guardian_request",
-        title: "Safety Guardian Request",
-        body: `${wardName} reminded you of their Safety Guardian request. Accept to receive live Safe Walk updates and SOS alerts.`,
+        title: reqTitle,
+        body: reqBody,
       }).catch(() => {});
+      UserRepository.findById(contact.guardian_user_id)
+        .then((gUser) => {
+          if (!gUser?.fcm_token) return;
+          return FirebaseService.sendSafetyAlert([gUser.fcm_token], {
+            title: reqTitle,
+            body: reqBody,
+            data: { type: "GUARDIAN_REQUEST", contactId: String(contactId) },
+            color: "#38BDF8",
+          });
+        })
+        .catch(() => {});
       appNotified = true;
     }
 
@@ -306,16 +320,38 @@ export class GuardianInviteService {
         );
       });
 
-      // Non-blocking email notification to walker
+      // Non-blocking in-app, push & email notification to walker
+      const acceptedGuardianName = guardian.name || "Your contact";
+      const acceptedTitle = "Guardian Request Accepted";
+      const acceptedBody = `${acceptedGuardianName} accepted your Safety Guardian invite and will receive your Safe Walk updates and SOS alerts.`;
+      SosRepository.createNotification({
+        userId: row.ward_user_id,
+        senderId: guardianUserId,
+        senderName: acceptedGuardianName,
+        type: "guardian_accepted",
+        title: acceptedTitle,
+        body: acceptedBody,
+      }).catch(() => {});
       UserRepository.findById(row.ward_user_id)
         .then((ward) => {
+          if (ward?.fcm_token) {
+            FirebaseService.sendSafetyAlert([ward.fcm_token], {
+              title: acceptedTitle,
+              body: acceptedBody,
+              data: {
+                type: "GUARDIAN_ACCEPTED",
+                contactId: String(row.contact_id),
+              },
+              color: "#10B981",
+            }).catch(() => {});
+          }
           if (ward?.email) {
             return MailService.enqueue(
               "guardian-accepted",
               ward.email,
               {
                 name: ward.name || "there",
-                guardianName: guardian.name || "Your contact",
+                guardianName: acceptedGuardianName,
                 acceptedAt: new Date().toISOString(),
               },
               3,
@@ -430,18 +466,28 @@ export class GuardianInviteService {
         err instanceof Error ? err.message : String(err),
       );
     });
+    const leftTitle = "Guardian Link Ended";
+    const leftBody = `${guardianName} stepped down as your Safety Guardian and will no longer receive your alerts.`;
     await SosRepository.createNotification({
       userId: wardUserId,
       senderId: guardianUserId,
       senderName: guardianName,
-      type: "guardian_request",
-      title: "Guardian Link Ended",
-      body: `${guardianName} stepped down as your Safety Guardian and will no longer receive your alerts.`,
+      type: "guardian_left",
+      title: leftTitle,
+      body: leftBody,
     }).catch(() => {});
 
-    // Non-blocking email notification to walker
+    // Non-blocking push & email notification to walker
     UserRepository.findById(wardUserId)
       .then((ward) => {
+        if (ward?.fcm_token) {
+          FirebaseService.sendSafetyAlert([ward.fcm_token], {
+            title: leftTitle,
+            body: leftBody,
+            data: { type: "GUARDIAN_LEFT", contactId: String(linkId) },
+            color: "#F59E0B",
+          }).catch(() => {});
+        }
         if (ward?.email) {
           return MailService.enqueue(
             "guardian-declined",

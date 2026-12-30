@@ -8,6 +8,29 @@ export const TOKEN_KEY = 'safora_admin_token';
 export const REFRESH_TOKEN_KEY = 'safora_admin_refresh_token';
 export const USER_KEY = 'safora_admin_user';
 
+export async function parseBlobErrorMessage(
+  err: any,
+  fallback: string
+): Promise<string> {
+  try {
+    if (err?.response?.data instanceof Blob) {
+      const text = await err.response.data.text();
+      const parsed = JSON.parse(text);
+      if (parsed?.message && typeof parsed.message === 'string') {
+        return parsed.message;
+      }
+      if (parsed?.error && typeof parsed.error === 'string') {
+        return parsed.error;
+      }
+    } else if (err?.response?.data?.message) {
+      return err.response.data.message;
+    }
+  } catch {
+    // Fall back to default message if blob isn't JSON
+  }
+  return fallback;
+}
+
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 30000, // 30s timeout to handle free-tier cold starts

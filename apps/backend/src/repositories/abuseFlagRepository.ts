@@ -174,6 +174,15 @@ export class AbuseFlagRepository {
     return counts;
   }
 
+  static async findById(id: number): Promise<AbuseFlag | null> {
+    const result = await db.query(
+      `SELECT * FROM abuse_flags WHERE id = $1 LIMIT 1;`,
+      [id],
+    );
+    if (result.rows.length === 0) return null;
+    return toAbuseFlag(result.rows[0]);
+  }
+
   static async updateStatus(
     id: number,
     status: "actioned" | "dismissed",

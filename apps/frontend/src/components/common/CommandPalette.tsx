@@ -13,12 +13,11 @@ import {
   Flag,
   Settings,
   Sparkles,
-  Clock,
-  ExternalLink,
   ShieldAlert,
   ArrowRight,
   Command,
   Terminal,
+  LifeBuoy,
 } from 'lucide-react';
 import { useSocket } from '../../context/SocketContext';
 import { useAuth } from '../../context/AuthContext';
@@ -171,6 +170,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       icon: Users,
       onSelect: () => {
         navigate('/users');
+        onClose();
+      },
+    },
+    {
+      id: 'nav-support',
+      category: 'Navigation',
+      title: 'Support Reports',
+      subtitle: 'User-submitted bug reports, map feedback & safety suggestions',
+      icon: LifeBuoy,
+      onSelect: () => {
+        navigate('/support');
         onClose();
       },
     },

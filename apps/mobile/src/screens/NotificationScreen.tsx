@@ -20,6 +20,11 @@ import { SosService } from '../services/sosService';
 import { MedicalCardService } from '../services/medicalCardService';
 import { ChatThreadModal } from '../components/chat/ChatThreadModal';
 import { SosNotification } from '@safora/shared-types';
+import {
+  getNotificationActionLabel,
+  resolveNotificationDestination,
+  routeToNotificationDestination,
+} from '../utils/notificationRouter';
 import { Sound } from 'react-native-nitro-sound';
 import {
   onSosAlert,
@@ -43,9 +48,10 @@ export const NotificationScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Audio playback simulator state
+  // Audio playback state
   const [playingId, setPlayingId] = useState<string | number | null>(null);
   const [playbackSeconds, setPlaybackSeconds] = useState<number>(0);
+  const [playbackDurationSec, setPlaybackDurationSec] = useState<number>(0);
   const [ackingAlertId, setAckingAlertId] = useState<string | null>(null);
   const [ackedAlertIds, setAckedAlertIds] = useState<
     Record<string, 'self' | 'other'>
@@ -118,6 +124,16 @@ export const NotificationScreen: React.FC = () => {
       const data = await SosService.getNotifications();
       if (seq === notifSeqRef.current) {
         setNotifications(data);
+        setAckedAlertIds(prev => {
+          const next = { ...prev };
+          for (const n of data) {
+            if (n.ackedByMe && n.sosAlertId != null) {
+              const k = String(n.sosAlertId);
+              if (!next[k]) next[k] = 'self';
+            }
+          }
+          return next;
+        });
         setLoadError(null);
       }
     } catch (err: any) {
@@ -159,7 +175,7 @@ export const NotificationScreen: React.FC = () => {
       if (!card) {
         Alert.alert(
           `${subjectName} — Medical Card`,
-          'No encrypted medical card has been added by this user.',
+          'No medical card has been added by this user.',
         );
         return;
       }
@@ -216,10 +232,18 @@ export const NotificationScreen: React.FC = () => {
     }
   };
 
-  // Toggle 30s audio evidence playback
+  const cleanupSoundListeners = () => {
+    try {
+      Sound.removePlayBackListener();
+      Sound.removePlaybackEndListener();
+    } catch {}
+  };
+
+  // Toggle audio evidence playback using real stream duration
   const togglePlayAudio = async (id: string | number, audioUrl?: string) => {
     const mySeq = ++playSeqRef.current;
     const stopPlayerIfNotMaster = async () => {
+      cleanupSoundListeners();
       if (!guardianSosService.getState().isMasterPlaying) {
         try {
           await Sound.stopPlayer();
@@ -227,29 +251,69 @@ export const NotificationScreen: React.FC = () => {
       }
     };
     if (playingId === id) {
-      clearInterval(playbackTimerRef.current);
-      playbackTimerRef.current = null;
+      if (playbackTimerRef.current) {
+        clearInterval(playbackTimerRef.current);
+        playbackTimerRef.current = null;
+      }
       await stopPlayerIfNotMaster();
       if (mySeq === playSeqRef.current) {
         setPlayingId(null);
         setPlaybackSeconds(0);
+        setPlaybackDurationSec(0);
       }
       return;
     }
 
-    clearInterval(playbackTimerRef.current);
-    playbackTimerRef.current = null;
+    if (playbackTimerRef.current) {
+      clearInterval(playbackTimerRef.current);
+      playbackTimerRef.current = null;
+    }
     await stopPlayerIfNotMaster();
     if (mySeq !== playSeqRef.current) return;
 
     setPlayingId(id);
     setPlaybackSeconds(0);
+    setPlaybackDurationSec(0);
 
     let startedInApp = false;
     if (audioUrl) {
       try {
+        Sound.addPlayBackListener(meta => {
+          if (mySeq !== playSeqRef.current) return;
+          const posSec = Math.max(
+            0,
+            Math.floor((meta?.currentPosition || 0) / 1000),
+          );
+          const durSec =
+            meta && meta.duration > 0
+              ? Math.max(1, Math.round(meta.duration / 1000))
+              : 0;
+          setPlaybackSeconds(posSec);
+          if (durSec > 0) setPlaybackDurationSec(durSec);
+          if (
+            meta &&
+            meta.duration > 0 &&
+            meta.currentPosition >= meta.duration
+          ) {
+            cleanupSoundListeners();
+            if (!guardianSosService.getState().isMasterPlaying) {
+              Sound.stopPlayer().catch(() => {});
+            }
+            if (mySeq === playSeqRef.current) {
+              setPlayingId(null);
+              setPlaybackSeconds(0);
+            }
+          }
+        });
+        Sound.addPlaybackEndListener(() => {
+          if (mySeq !== playSeqRef.current) return;
+          cleanupSoundListeners();
+          setPlayingId(null);
+          setPlaybackSeconds(0);
+        });
         await Sound.startPlayer(audioUrl);
         if (mySeq !== playSeqRef.current) {
+          cleanupSoundListeners();
           if (!guardianSosService.getState().isMasterPlaying) {
             Sound.stopPlayer().catch(() => {});
           }
@@ -257,6 +321,7 @@ export const NotificationScreen: React.FC = () => {
         }
         startedInApp = true;
       } catch (err) {
+        cleanupSoundListeners();
         if (mySeq !== playSeqRef.current) return;
         console.warn(
           '[NotificationScreen] Native player failed, opening URL:',
@@ -270,36 +335,15 @@ export const NotificationScreen: React.FC = () => {
 
     if (!startedInApp) {
       setPlayingId(null);
-      return;
+      setPlaybackDurationSec(0);
     }
-
-    playbackTimerRef.current = setInterval(() => {
-      if (mySeq !== playSeqRef.current) {
-        clearInterval(playbackTimerRef.current);
-        playbackTimerRef.current = null;
-        return;
-      }
-      setPlaybackSeconds(prev => {
-        if (prev >= 30) {
-          clearInterval(playbackTimerRef.current);
-          playbackTimerRef.current = null;
-          if (!guardianSosService.getState().isMasterPlaying) {
-            Sound.stopPlayer().catch(() => {});
-          }
-          if (mySeq === playSeqRef.current) {
-            setPlayingId(null);
-          }
-          return 0;
-        }
-        return prev + 1;
-      });
-    }, 1000);
   };
 
   useEffect(() => {
     return () => {
       playSeqRef.current++;
       if (playbackTimerRef.current) clearInterval(playbackTimerRef.current);
+      cleanupSoundListeners();
       if (!guardianSosService.getState().isMasterPlaying) {
         Sound.stopPlayer().catch(() => {});
       }
@@ -346,29 +390,52 @@ export const NotificationScreen: React.FC = () => {
 
   const renderNotificationCard = ({ item }: { item: SosNotification }) => {
     const isPlaying = playingId === item.id;
+    const nType = String(item.type || '').toLowerCase();
     const isEmergency =
-      (item.type === 'sos_alert' && !item.isTest) ||
-      item.type === 'checkin_missed';
-    const isGuardianRequest = item.type === 'guardian_request';
-    const isAllClear = item.type === 'sos_all_clear' || item.type === 'sos_acked';
+      (nType === 'sos_alert' && !item.isTest) ||
+      nType === 'checkin_missed' ||
+      nType === 'safe_walk_deviation' ||
+      nType === 'overdue_warning' ||
+      nType === 'guardian_declined' ||
+      nType === 'advisory_alert';
+    const isGuardianRequest = nType === 'guardian_request';
+    const isAllClear =
+      nType === 'sos_all_clear' ||
+      nType === 'sos_acked' ||
+      nType === 'checkin_ok' ||
+      nType === 'guardian_accepted' ||
+      nType === 'safe_walk_started' ||
+      nType === 'safe_walk_arrived';
+    const isIndigoNotice =
+      nType === 'chat_message' ||
+      nType === 'chat' ||
+      nType === 'support_update';
     const isWarningNotice =
-      item.type === 'low_battery' ||
-      item.type === 'walk_soft_notice' ||
-      item.type === 'walk_warning' ||
-      item.type === 'checkin_reminder';
+      nType === 'low_battery' ||
+      nType === 'walk_soft_notice' ||
+      nType === 'walk_warning' ||
+      nType === 'checkin_reminder' ||
+      nType === 'checkin_due' ||
+      nType === 'scheduled_walk_reminder' ||
+      nType === 'guardian_left' ||
+      nType === 'guardian_removed' ||
+      nType === 'lost_contact_warning' ||
+      nType === 'safe_walk_cancelled' ||
+      nType === 'hazard_alert' ||
+      nType === 'hazard_update' ||
+      nType === 'hazard';
     const canAck =
       Boolean(item.sosAlertId) &&
       item.sosStatus !== 'resolved' &&
-      (item.type === 'sos_alert' || (item.type === 'test_drill' && item.isTest));
+      (nType === 'sos_alert' || (nType === 'test_drill' && item.isTest));
     const canViewMedical =
-      item.type === 'sos_alert' &&
+      nType === 'sos_alert' &&
       !item.isTest &&
       item.sosAlertId != null &&
       item.sosStatus !== 'resolved';
     const canOpenChat =
       item.sosAlertId != null &&
-      (item.type === 'sos_alert' ||
-        (item.type === 'test_drill' && item.isTest));
+      (nType === 'sos_alert' || (nType === 'test_drill' && item.isTest));
     const ackKey = item.sosAlertId != null ? String(item.sosAlertId) : '';
     const ackState = ackKey ? ackedAlertIds[ackKey] : undefined;
     const isAcked = Boolean(ackState);
@@ -376,37 +443,92 @@ export const NotificationScreen: React.FC = () => {
 
     const badgeColor = isEmergency
       ? '#EF4444'
-      : isAllClear || isGuardianRequest
-        ? '#10B981'
-        : isWarningNotice
-          ? '#F59E0B'
-          : '#38BDF8';
+      : isIndigoNotice
+        ? '#818CF8'
+        : isAllClear || isGuardianRequest
+          ? '#10B981'
+          : isWarningNotice
+            ? '#F59E0B'
+            : '#38BDF8';
     const badgeBg = isEmergency
       ? 'rgba(239, 68, 68, 0.15)'
-      : isAllClear || isGuardianRequest
-        ? 'rgba(16, 185, 129, 0.15)'
-        : isWarningNotice
-          ? 'rgba(245, 158, 11, 0.15)'
-          : 'rgba(56, 189, 248, 0.15)';
+      : isIndigoNotice
+        ? 'rgba(99, 102, 241, 0.15)'
+        : isAllClear || isGuardianRequest
+          ? 'rgba(16, 185, 129, 0.15)'
+          : isWarningNotice
+            ? 'rgba(245, 158, 11, 0.15)'
+            : 'rgba(56, 189, 248, 0.15)';
     const badgeLabel =
-      item.type === 'checkin_missed'
+      nType === 'checkin_missed'
         ? 'CHECK-IN MISSED'
-        : isEmergency
-          ? 'EMERGENCY SOS'
-          : item.type === 'sos_all_clear'
-            ? 'ALL CLEAR'
-            : item.type === 'sos_acked'
-              ? 'ACKNOWLEDGED'
-              : item.type === 'low_battery'
-                ? 'LOW BATTERY'
-                : item.type === 'walk_soft_notice'
-                  ? 'SOFT NOTICE'
-                  : item.type === 'walk_warning' ||
-                      item.type === 'checkin_reminder'
-                    ? 'CHECK-IN'
-                    : isGuardianRequest
-                      ? 'GUARDIAN REQUEST'
-                      : 'TEST DRILL';
+        : nType === 'checkin_due'
+          ? 'CHECK-IN DUE'
+          : nType === 'checkin_ok'
+            ? 'CHECK-IN SAFE'
+            : nType === 'checkin_reminder'
+              ? 'CHECK-IN'
+              : nType === 'guardian_left' || nType === 'guardian_removed'
+                ? 'GUARDIAN ENDED'
+                : nType === 'guardian_accepted'
+                  ? 'GUARDIAN ACCEPTED'
+                  : nType === 'guardian_declined'
+                    ? 'GUARDIAN DECLINED'
+                    : nType === 'lost_contact_warning'
+                      ? 'LOST CONTACT'
+                      : nType === 'overdue_warning'
+                        ? 'OVERDUE WALK'
+                        : nType === 'safe_walk_started'
+                          ? 'SAFE WALK STARTED'
+                          : nType === 'safe_walk_deviation'
+                            ? 'ROUTE DEVIATION'
+                            : nType === 'safe_walk_arrived'
+                              ? 'SAFE ARRIVAL'
+                              : nType === 'safe_walk_cancelled'
+                                ? 'WALK CANCELLED'
+                                : nType === 'hazard_alert' || nType === 'hazard'
+                                  ? 'HAZARD ALERT'
+                                  : nType === 'hazard_update'
+                                    ? 'HAZARD UPDATE'
+                                    : nType === 'advisory_alert'
+                                    ? 'ADVISORY'
+                                    : nType === 'chat_message' || nType === 'chat'
+                                      ? 'MESSAGE'
+                                      : nType === 'support_update'
+                                        ? 'SUPPORT UPDATE'
+                                        : isEmergency
+                                          ? 'EMERGENCY SOS'
+                                          : nType === 'sos_all_clear'
+                                            ? 'ALL CLEAR'
+                                            : nType === 'sos_acked'
+                                              ? 'ACKNOWLEDGED'
+                                              : nType === 'low_battery'
+                                                ? 'LOW BATTERY'
+                                                : nType === 'walk_soft_notice'
+                                                  ? 'SOFT NOTICE'
+                                                  : nType === 'walk_warning'
+                                                    ? 'SAFE WALK'
+                                                    : nType === 'scheduled_walk_reminder'
+                                                      ? 'SCHEDULED WALK'
+                                                      : isGuardianRequest
+                                                        ? 'GUARDIAN REQUEST'
+                                                        : nType === 'test_drill'
+                                                          ? 'TEST DRILL'
+                                                          : 'SAFETY ALERT';
+
+    const destHint = resolveNotificationDestination({
+      type: item.type,
+      journeyId: (item as any).journeyId,
+      walkerName: item.senderName,
+      source: 'alert_center',
+    });
+    const canRedirectCard = destHint.screen !== 'Notifications';
+    const cardActionLabel = getNotificationActionLabel({
+      type: item.type,
+      journeyId: (item as any).journeyId,
+      walkerName: item.senderName,
+      source: 'alert_center',
+    });
 
     return (
       <TouchableOpacity
@@ -418,7 +540,19 @@ export const NotificationScreen: React.FC = () => {
           },
         ]}
         activeOpacity={0.9}
-        onPress={() => handleMarkAsRead(item.id)}
+        onPress={() => {
+          handleMarkAsRead(item.id);
+          if (canRedirectCard) {
+            routeToNotificationDestination({
+              type: item.type,
+              journeyId: (item as any).journeyId,
+              walkerName: item.senderName,
+              latitude: item.latitude,
+              longitude: item.longitude,
+              source: 'alert_center',
+            });
+          }
+        }}
       >
         {/* Card Header */}
         <View style={styles.cardHeader}>
@@ -433,7 +567,78 @@ export const NotificationScreen: React.FC = () => {
               ]}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                {isEmergency ? (
+                {nType === 'checkin_due' ||
+                nType === 'checkin_reminder' ||
+                nType === 'overdue_warning' ? (
+                  <Feather
+                    name="clock"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'checkin_ok' ||
+                  nType === 'safe_walk_arrived' ||
+                  isAllClear ? (
+                  <Feather
+                    name="check-circle"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'guardian_left' || nType === 'guardian_removed' ? (
+                  <Feather
+                    name="user-minus"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'guardian_accepted' ? (
+                  <Feather
+                    name="user-check"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'guardian_declined' ? (
+                  <Feather
+                    name="user-x"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'safe_walk_cancelled' ? (
+                  <Feather
+                    name="x-circle"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'chat_message' || nType === 'chat' ? (
+                  <Feather
+                    name="message-circle"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'support_update' ? (
+                  <Feather
+                    name="message-square"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'lost_contact_warning' ||
+                  nType === 'safe_walk_deviation' ||
+                  nType === 'hazard_alert' ||
+                  nType === 'hazard_update' ||
+                  nType === 'hazard' ? (
+                  <Feather
+                    name="alert-triangle"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'advisory_alert' || isEmergency ? (
                   <Feather
                     name="alert-octagon"
                     size={12}
@@ -447,16 +652,25 @@ export const NotificationScreen: React.FC = () => {
                     color={badgeColor}
                     style={{ marginRight: 4 }}
                   />
-                ) : isAllClear ? (
+                ) : nType === 'low_battery' ? (
                   <Feather
-                    name="check-circle"
+                    name="battery"
                     size={12}
                     color={badgeColor}
                     style={{ marginRight: 4 }}
                   />
-                ) : item.type === 'low_battery' ? (
+                ) : nType === 'scheduled_walk_reminder' ? (
                   <Feather
-                    name="battery"
+                    name="calendar"
+                    size={12}
+                    color={badgeColor}
+                    style={{ marginRight: 4 }}
+                  />
+                ) : nType === 'safe_walk_started' ||
+                  nType === 'walk_warning' ||
+                  nType === 'walk_soft_notice' ? (
+                  <Feather
+                    name="navigation"
                     size={12}
                     color={badgeColor}
                     style={{ marginRight: 4 }}
@@ -582,13 +796,18 @@ export const NotificationScreen: React.FC = () => {
                 <Text
                   style={[styles.audioLabel, { color: colors.textPrimary }]}
                 >
-                  30s Live Ambient Audio Evidence
+                  Ambient Audio Evidence
                 </Text>
               </View>
               <Text style={[styles.durationText, { color: colors.textMuted }]}>
-                {isPlaying
-                  ? `0:${playbackSeconds < 10 ? '0' : ''}${playbackSeconds} / 0:30`
-                  : '0:30'}
+                {(() => {
+                  const fmt = (sec: number) =>
+                    `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+                  if (!isPlaying) return 'Tap to play';
+                  return playbackDurationSec > 0
+                    ? `${fmt(playbackSeconds)} / ${fmt(playbackDurationSec)}`
+                    : fmt(playbackSeconds);
+                })()}
               </Text>
             </View>
 
@@ -623,7 +842,10 @@ export const NotificationScreen: React.FC = () => {
                       {
                         height: 16 * h,
                         backgroundColor: isPlaying
-                          ? i <= (playbackSeconds / 30) * 14
+                          ? i <=
+                            (playbackDurationSec > 0
+                              ? (playbackSeconds / playbackDurationSec) * 14
+                              : (playbackSeconds % 14))
                             ? '#38BDF8'
                             : '#64748B'
                           : '#64748B',
@@ -798,6 +1020,28 @@ export const NotificationScreen: React.FC = () => {
             </TouchableOpacity>
           )}
         </View>
+
+        {/* Card Footer Redirect Hint */}
+        {canRedirectCard && cardActionLabel && (
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'flex-end',
+              alignItems: 'center',
+              marginTop: 2,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 11.5,
+                fontWeight: '700',
+                color: badgeColor,
+              }}
+            >
+              {cardActionLabel} ›
+            </Text>
+          </View>
+        )}
       </TouchableOpacity>
     );
   };

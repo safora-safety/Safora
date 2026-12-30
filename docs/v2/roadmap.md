@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | V2 – **Implemented** (Phases 0–8, version 2.0.0; deferred / intentionally left out: `TRK-6`, `ADM-5`, `MAP-2`, dormant `AGE-2`, `PUB-1..5`) |
+| **Version** | V2 – **Implemented** (Phases 0–9, version 2.0.0; Phase 9 shipped `TRK-6` web tracking links with 5s HTTP polling, `PUB-5` in-app support reports + My Reports tab, `ADM-5` manual CAP 1.2 XML export, `bicycle` journey mode, and `notifications.journey_id`. Deferred / external ops: live 112/CAD dispatch webhook, `MAP-2`, dormant `AGE-2`, `PUB-1..4`) |
 | **Scope** | Everything beyond the V1 college release (see [`../v1/tasks.md`](../v1/tasks.md)) and short of the research items in [`../v3/`](../v3/README.md) |
 | **Status labels** | 🗓 planned · ✅ done · 📄 documented only · 🔬 needs a test or check |
 | **Sizes** | **S** about 1.5 focused days · **M** about 5 · **L** about 12 · **XL** about 25 |
@@ -199,22 +199,22 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 | LOC-2 | Uttarakhand hazard categories and severity guidance | S |
 | LOC-3 | Sachet advisory ingestion and admin broadcast | M |
 | LOC-4 | Audit-style rating fields | M |
-| TRK-6 | Guardian web tracking link for guardians without the app — **deferred / intentionally left out** | L |
+| TRK-6 | Guardian web tracking link for guardians without the app — **✅ done (Phase 9, 5s HTTP polling, SHA-256 token hash, 7-day retention)** | L |
 | ADM-1 | Dispatch workflow: assign responder, notes, call-back log, audit trail | M |
 | ADM-3 | Analytics: time-of-day heat map and response-time metrics | M |
 | ADM-4 | PDF evidence packet (forensic incident dossier) | M |
-| ADM-5 | Municipal 112 ERSS and campus CAD connector (CAP protocol and web-hooks) — **deferred / intentionally left out** | M |
+| ADM-5 | Municipal 112 ERSS and campus CAD connector — **partial (Phase 9 manual OASIS CAP 1.2 XML export at `GET /api/sos/:id/cap`; live 112/CAD webhook deferred)** | M |
 | PUB-1 | Terms of use, privacy policy and grievance contact — **deferred / external ops** | M |
 | PUB-2 | Hosting upgrade to an always-on instance and a paid database — **deferred / external ops** | S |
 | PUB-3 | Moderation tools: report queue for hazards and chat reports, block lists — **deferred / external ops** | M |
 | PUB-4 | Legal review: DPDP, minors, chat and media, audio recording — **deferred / external ops** | M |
-| PUB-5 | Support contact and an in-app "report a problem" — **deferred / external ops** | S |
+| PUB-5 | Support contact and an in-app "report a problem" — **✅ done (Phase 9 `support_reports`, admin queue, mobile New Report / My Reports tabs)** | S |
 
 ### Engineering (continuous)
 
 | ID | Item | Size |
 |---|---|:---:|
-| ENG-1 | Custom `apps/backend/scripts/migrate.ts` SQL runner (`001`–`011`, 32 unique app/migration tables, 35 total in Neon incl. 3 PostGIS built-ins), indexes, removed `typeorm`, seed in `scripts/` | M |
+| ENG-1 | Custom `apps/backend/scripts/migrate.ts` SQL runner (`001`–`014`, 34 unique app/migration tables, 37 total in Neon incl. 3 PostGIS built-ins), indexes, removed `typeorm`, seed in `scripts/` | M |
 | ENG-3 | PostGIS integration tests and Maestro flows for SOS and Safe Walk | L |
 | ENG-4 | CI (`ci.yml`): shared-types build, backend/frontend/mobile builds+typecheck+tests, informational `npm audit`, working-tree `gitleaks` (Dependabot removed; no CodeQL, lint, Android build, or coverage gate jobs) | M |
 | ENG-5 | Structured logs, a database-checking health endpoint, optional Sentry | M |
@@ -223,7 +223,7 @@ ACC-5-lite needs e-mail verification, so ACC-1 and ACC-2 are pulled forward into
 
 ENG-2 (screen refactoring) and ENG-6 (OpenAPI) follow after public v1.
 
-**Dropped.** TRK-7 Telegram bot (decision Y3); the `volunteer_responder` role and all institution-scoped features (aggregate organisation data, `org_admin`), because both depend on external adoption. **Deferred / intentionally left out.** `ADM-5` (112/CAD connector), `TRK-6` (tracking link), `MAP-2` (PMTiles packs), dormant `AGE-2` (`parent_links` awaiting legal review), `PUB-1..5` (external ops), ADM-2 campus console and the campus pilot (replaced by the closed beta).
+**Dropped.** TRK-7 Telegram bot (decision Y3); the `volunteer_responder` role and all institution-scoped features (aggregate organisation data, `org_admin`), because both depend on external adoption. **Deferred / intentionally left out.** Live 112/CAD dispatch webhook (`ADM-5`; manual CAP 1.2 XML export shipped in Phase 9), `MAP-2` (PMTiles packs), dormant `AGE-2` (`parent_links` awaiting legal review), `PUB-1..4` (external ops), ADM-2 campus console and the campus pilot (replaced by the closed beta).
 
 ## 5. How the Support Member Can Help (no coding)
 

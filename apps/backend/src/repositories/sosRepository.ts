@@ -452,15 +452,16 @@ export class SosRepository {
     batteryPercentage?: number | null;
     audioUrl?: string | null;
     sosAlertId?: string | number | null;
+    journeyId?: string | number | null;
     isTest?: boolean;
   }): Promise<NotificationRow> {
     const result = await db.query(
       `INSERT INTO notifications (
          user_id, sender_id, sender_name, sender_phone,
          type, title, body, latitude, longitude,
-         battery_percentage, audio_url, is_test, sos_alert_id, is_read
+         battery_percentage, audio_url, is_test, sos_alert_id, journey_id, is_read
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, FALSE)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, FALSE)
        RETURNING *;`,
       [
         data.userId,
@@ -476,6 +477,7 @@ export class SosRepository {
         data.audioUrl ?? null,
         Boolean(data.isTest),
         data.sosAlertId ?? null,
+        data.journeyId != null ? Number(data.journeyId) : null,
       ],
     );
     return result.rows[0];
@@ -497,7 +499,19 @@ export class SosRepository {
     offset = 0,
   ): Promise<NotificationRow[]> {
     const result = await db.query(
-      `SELECT n.*, sa.status AS sos_status
+      `SELECT n.*,
+              sa.status AS sos_status,
+              CASE
+                WHEN n.sos_alert_id IS NOT NULL THEN EXISTS (
+                  SELECT 1
+                  FROM alert_deliveries ad
+                  JOIN trusted_contacts tc ON tc.id = ad.contact_id
+                  WHERE ad.sos_id = n.sos_alert_id
+                    AND ad.status = 'acked'
+                    AND tc.guardian_user_id = $1
+                )
+                ELSE FALSE
+              END AS acked_by_me
        FROM notifications n
        LEFT JOIN sos_alerts sa ON sa.id = n.sos_alert_id
        WHERE n.user_id = $1

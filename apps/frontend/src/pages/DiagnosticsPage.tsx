@@ -22,11 +22,7 @@ import {
   Zap,
   Activity,
   Sparkles,
-  Play,
   Gauge,
-  TrendingUp,
-  Cpu,
-  Layers,
   ShieldCheck,
 } from 'lucide-react';
 
@@ -110,6 +106,7 @@ interface DiagnosticReport {
 
 interface HealthReport {
   status?: string;
+  db?: string;
   project?: string;
   timestamp?: string;
   uptime?: number;
@@ -225,7 +222,12 @@ export const DiagnosticsPage: React.FC = () => {
       if (healthRes.status === 'fulfilled') {
         setHealth(healthRes.value.data);
       } else {
-        setHealth({ status: 'offline' });
+        const res = (healthRes.reason as any)?.response;
+        if (res?.status === 503 && res?.data?.status === 'degraded') {
+          setHealth(res.data);
+        } else {
+          setHealth({ status: 'offline' });
+        }
       }
 
       setLastCheck(new Date().toLocaleTimeString());
@@ -264,6 +266,18 @@ export const DiagnosticsPage: React.FC = () => {
         showToast('Administrator privileges required for diagnostics telemetry.');
         return;
       }
+      if (
+        serviceName === 'express' &&
+        err?.response?.status === 503 &&
+        err?.response?.data?.status === 'degraded'
+      ) {
+        const elapsed = Math.round(performance.now() - start);
+        setServiceLatencies((prev) => ({ ...prev, express: elapsed }));
+        setHealth(err.response.data);
+        showToast(`Express API responded degraded (DB unreachable) in ${elapsed}ms`);
+        setLastCheck(new Date().toLocaleTimeString());
+        return;
+      }
       console.error(`Failed to test service ${serviceName}:`, err);
       showToast(`Error testing ${serviceName}`);
     } finally {
@@ -281,6 +295,7 @@ export const DiagnosticsPage: React.FC = () => {
   const isFirebaseHealthy = diagnostics?.firebase?.initialized;
   const isServerHealthy =
     health?.status === 'ok' || health?.status === 'online';
+  const isServerDegraded = health?.status === 'degraded';
 
   const operationalCount = [
     isDbHealthy,
@@ -858,10 +873,10 @@ export const DiagnosticsPage: React.FC = () => {
                 </div>
               </div>
               <Badge
-                variant={isServerHealthy ? 'success' : 'danger'}
+                variant={isServerHealthy ? 'success' : isServerDegraded ? 'warning' : 'danger'}
                 size="sm"
               >
-                {isServerHealthy ? 'HEALTHY' : 'DOWN'}
+                {isServerHealthy ? 'HEALTHY' : isServerDegraded ? 'DEGRADED' : 'DOWN'}
               </Badge>
             </div>
 
@@ -872,12 +887,16 @@ export const DiagnosticsPage: React.FC = () => {
                   className={
                     isServerHealthy
                       ? 'text-emerald-400 font-bold'
+                      : isServerDegraded
+                      ? 'text-amber-400 font-bold'
                       : !health
                       ? 'text-gray-400'
                       : 'text-red-400'
                   }
                 >
-                  {health?.status || (isLoading ? 'Checking...' : 'Unknown')}
+                  {isServerDegraded
+                    ? `DEGRADED (${health?.db ? `DB ${health.db}` : 'DB unreachable'})`
+                    : health?.status || (isLoading ? 'Checking...' : 'Unknown')}
                 </span>
               </div>
               <div className="flex justify-between">

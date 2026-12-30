@@ -274,13 +274,16 @@ export async function initDatabase(): Promise<void> {
         longitude DOUBLE PRECISION,
         battery_percentage INTEGER,
         audio_url TEXT,
+        journey_id INTEGER REFERENCES journeys(id) ON DELETE SET NULL,
         is_test BOOLEAN DEFAULT FALSE,
         is_read BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
       ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sos_alert_id INTEGER;
+      ALTER TABLE notifications ADD COLUMN IF NOT EXISTS journey_id INTEGER REFERENCES journeys(id) ON DELETE SET NULL;
       CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_notifications_sos_alert_id ON notifications(sos_alert_id);
+      CREATE INDEX IF NOT EXISTS idx_notifications_journey_id ON notifications(journey_id) WHERE journey_id IS NOT NULL;
     `);
 
     // 8. V1 — Journey Breadcrumbs Table (live tracking, architecture.md §3)

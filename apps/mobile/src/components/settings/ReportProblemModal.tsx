@@ -30,23 +30,66 @@ const CATEGORIES = [
 
 type SupportCategory = (typeof CATEGORIES)[number]['id'];
 
+interface SupportReportItem {
+  id: number;
+  category: string;
+  subject: string;
+  description: string;
+  status: 'open' | 'in_progress' | 'resolved' | 'dismissed';
+  adminNote?: string | null;
+  resolvedAt?: string | null;
+  createdAt: string;
+}
+
 interface ReportProblemModalProps {
   visible: boolean;
   onClose: () => void;
+  initialTab?: 'new' | 'mine';
 }
+
+const STATUS_META: Record<
+  SupportReportItem['status'],
+  { label: string; color: string; bg: string }
+> = {
+  open: {
+    label: 'OPEN',
+    color: '#F59E0B',
+    bg: 'rgba(245, 158, 11, 0.16)',
+  },
+  in_progress: {
+    label: 'IN PROGRESS',
+    color: '#38BDF8',
+    bg: 'rgba(56, 189, 248, 0.16)',
+  },
+  resolved: {
+    label: 'RESOLVED',
+    color: '#10B981',
+    bg: 'rgba(16, 185, 129, 0.16)',
+  },
+  dismissed: {
+    label: 'DISMISSED',
+    color: '#94A3B8',
+    bg: 'rgba(148, 163, 184, 0.16)',
+  },
+};
 
 export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
   visible,
   onClose,
+  initialTab = 'new',
 }) => {
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const isGuest = useAuthStore(s => s.isGuest);
   const keyboardHeight = useKeyboardHeight();
+  const [activeTab, setActiveTab] = useState<'new' | 'mine'>(initialTab);
   const [category, setCategory] = useState<SupportCategory>('bug');
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [myReports, setMyReports] = useState<SupportReportItem[]>([]);
+  const [loadingMine, setLoadingMine] = useState(false);
+  const [mineError, setMineError] = useState<string | null>(null);
   const submittingRef = useRef(false);
 
   const reset = () => {
@@ -55,11 +98,46 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
     setDescription('');
   };
 
+  const loadMyReports = async () => {
+    if (isGuest) {
+      setMyReports([]);
+      setMineError(null);
+      return;
+    }
+    setLoadingMine(true);
+    setMineError(null);
+    try {
+      const res = await apiClient.get<{
+        success: boolean;
+        reports: SupportReportItem[];
+      }>('/support/mine');
+      setMyReports(Array.isArray(res.data?.reports) ? res.data.reports : []);
+    } catch (err: any) {
+      setMineError(
+        err?.response?.data?.message ||
+          'Could not load your reports. Check your connection and try again.',
+      );
+    } finally {
+      setLoadingMine(false);
+    }
+  };
+
   useEffect(() => {
     if (!visible) {
       reset();
+    } else {
+      setActiveTab(initialTab || 'new');
+      if (initialTab === 'mine' && !isGuest) {
+        loadMyReports();
+      }
     }
-  }, [visible]);
+  }, [visible, initialTab]);
+
+  useEffect(() => {
+    if (visible && activeTab === 'mine' && !isGuest) {
+      loadMyReports();
+    }
+  }, [activeTab]);
 
   const handleClose = () => {
     if (submittingRef.current || submitting) return;
@@ -157,6 +235,50 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
             </TouchableOpacity>
           </View>
 
+          <View style={styles.tabRow}>
+            <TouchableOpacity
+              style={[
+                styles.tabBtn,
+                {
+                  backgroundColor:
+                    activeTab === 'new' ? colors.primary : colors.backgroundInput,
+                  borderColor: activeTab === 'new' ? colors.primary : colors.border,
+                },
+              ]}
+              onPress={() => setActiveTab('new')}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  { color: activeTab === 'new' ? '#FFFFFF' : colors.textSecondary },
+                ]}
+              >
+                New Report
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.tabBtn,
+                {
+                  backgroundColor:
+                    activeTab === 'mine' ? colors.primary : colors.backgroundInput,
+                  borderColor: activeTab === 'mine' ? colors.primary : colors.border,
+                },
+              ]}
+              onPress={() => setActiveTab('mine')}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  { color: activeTab === 'mine' ? '#FFFFFF' : colors.textSecondary },
+                ]}
+              >
+                My Reports
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {activeTab === 'new' ? (
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <Text style={[styles.sub, { color: colors.textMuted }]}>
               For immediate emergencies, always call 112 first.
@@ -259,6 +381,102 @@ export const ReportProblemModal: React.FC<ReportProblemModalProps> = ({
               )}
             </TouchableOpacity>
           </ScrollView>
+          ) : (
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 10 }}>
+            {isGuest ? (
+              <View style={styles.guestBanner}>
+                <Text style={styles.guestBannerText}>
+                  Sign in to view your submitted reports and team replies.
+                </Text>
+              </View>
+            ) : loadingMine ? (
+              <View style={{ paddingVertical: 32, alignItems: 'center' }}>
+                <ActivityIndicator color={colors.primary} />
+              </View>
+            ) : mineError ? (
+              <View style={{ paddingVertical: 20, alignItems: 'center', gap: 10 }}>
+                <Text style={{ color: '#EF4444', fontSize: 12.5, textAlign: 'center' }}>
+                  {mineError}
+                </Text>
+                <TouchableOpacity
+                  onPress={loadMyReports}
+                  style={[styles.chip, { borderColor: colors.primary }]}
+                >
+                  <Text style={[styles.chipText, { color: colors.primary }]}>Retry</Text>
+                </TouchableOpacity>
+              </View>
+            ) : myReports.length === 0 ? (
+              <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', paddingVertical: 28 }}>
+                You haven&apos;t submitted any reports yet.
+              </Text>
+            ) : (
+              myReports.map(rep => {
+                const meta = STATUS_META[rep.status] || STATUS_META.open;
+                const dateStr = (() => {
+                  const d = new Date(rep.createdAt);
+                  return Number.isNaN(d.getTime())
+                    ? ''
+                    : d.toLocaleDateString([], {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      });
+                })();
+                return (
+                  <View
+                    key={String(rep.id)}
+                    style={[
+                      styles.reportCard,
+                      {
+                        backgroundColor: colors.backgroundInput,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          { backgroundColor: meta.bg, borderColor: meta.color },
+                        ]}
+                      >
+                        <Text style={{ color: meta.color, fontSize: 10, fontWeight: '800' }}>
+                          {meta.label}
+                        </Text>
+                      </View>
+                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                        {dateStr}
+                      </Text>
+                    </View>
+                    <Text style={{ color: colors.textPrimary, fontSize: 13.5, fontWeight: '700' }}>
+                      {rep.subject}
+                    </Text>
+                    {rep.adminNote ? (
+                      <View
+                        style={[
+                          styles.replyBox,
+                          {
+                            backgroundColor: isDark
+                              ? 'rgba(16, 185, 129, 0.1)'
+                              : '#ECFDF5',
+                            borderColor: 'rgba(16, 185, 129, 0.35)',
+                          },
+                        ]}
+                      >
+                        <Text style={{ color: '#10B981', fontSize: 10.5, fontWeight: '800', marginBottom: 2 }}>
+                          TEAM REPLY
+                        </Text>
+                        <Text style={{ color: colors.textPrimary, fontSize: 12.5, lineHeight: 17 }}>
+                          {rep.adminNote}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })
+            )}
+          </ScrollView>
+          )}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -349,6 +567,41 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+  tabRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+    marginBottom: 12,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  tabText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  reportCard: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    gap: 6,
+  },
+  statusBadge: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  replyBox: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 9,
+    marginTop: 4,
   },
 });
 

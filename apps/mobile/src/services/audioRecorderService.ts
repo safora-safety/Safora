@@ -697,7 +697,37 @@ export class AudioRecorderService {
     if (isRecoveringEvidence) return;
     isRecoveringEvidence = true;
     try {
-      const queue = await readPendingMasterAudioQueue();
+      let queue = await readPendingMasterAudioQueue();
+      // Merge any failed native-only master WAV uploads from background/killed-app SOS sessions
+      if (Platform.OS === 'android') {
+        try {
+          const rawNative =
+            await NativeModules.SafeWalkService?.consumeFailedMasterAudio?.();
+          if (rawNative && typeof rawNative === 'string') {
+            const parsedNative = JSON.parse(rawNative);
+            if (Array.isArray(parsedNative) && parsedNative.length > 0) {
+              for (const n of parsedNative) {
+                if (
+                  n?.alertId &&
+                  n?.filePath &&
+                  !queue.some(
+                    e =>
+                      e.filePath === n.filePath &&
+                      String(e.alertId) === String(n.alertId),
+                  )
+                ) {
+                  queue.push({
+                    alertId: n.alertId,
+                    filePath: String(n.filePath),
+                    queuedAt: Number(n.queuedAt) || Date.now(),
+                  });
+                }
+              }
+              await savePendingMasterAudioQueue(queue);
+            }
+          }
+        } catch {}
+      }
       if (queue.length === 0) return;
       const remaining: PendingMasterAudioEntry[] = [];
       const now = Date.now();

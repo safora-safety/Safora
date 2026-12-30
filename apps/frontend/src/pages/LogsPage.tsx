@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronUp,
   Terminal,
-  Clock,
   ShieldCheck,
 } from 'lucide-react';
 

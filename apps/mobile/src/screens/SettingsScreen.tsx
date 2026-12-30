@@ -50,6 +50,7 @@ import {
 import {
   getFlavorInfo,
   isGuardModeRunning,
+  isQuickSosButtonEnabled,
   isVolumeTriggerEnabled,
   NativeFlavorInfo,
   openAccessibilitySettings,
@@ -69,10 +70,17 @@ import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface SettingsScreenProps {
   navigation: any;
+  route?: {
+    params?: {
+      openSupportReports?: boolean;
+      supportNavSeq?: number;
+    };
+  };
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   navigation,
+  route,
 }) => {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
@@ -123,6 +131,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [guardModeEnabled, setGuardModeEnabled] = useState(false);
   const [shakeTriggerEnabled, setShakeTriggerEnabled] = useState(false);
   const [volumeTriggerEnabled, setVolumeTriggerEnabled] = useState(false);
+  const [quickSosButtonEnabled, setQuickSosButtonEnabled] = useState(false);
   const [appLanguage, setAppLanguage] = useState<AppLanguage>('en');
   const [showVisibilityModal, setShowVisibilityModal] = useState(false);
   const [visibilityLoading, setVisibilityLoading] = useState(false);
@@ -135,7 +144,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null);
   const [showBatteryGuideModal, setShowBatteryGuideModal] = useState(false);
   const [showReportProblemModal, setShowReportProblemModal] = useState(false);
+  const [reportModalInitialTab, setReportModalInitialTab] = useState<
+    'new' | 'mine'
+  >('new');
   const batteryTimersRef = useRef<any[]>([]);
+
+  useEffect(() => {
+    if (route?.params?.openSupportReports) {
+      setReportModalInitialTab('mine');
+      setShowReportProblemModal(true);
+    }
+  }, [route?.params?.openSupportReports, route?.params?.supportNavSeq]);
 
   useEffect(() => {
     return () => {
@@ -205,6 +224,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         if (info.volumeTriggerSupported) {
           isVolumeTriggerEnabled().then(v => {
             if (!cancelled) setVolumeTriggerEnabled(v);
+          });
+          isQuickSosButtonEnabled().then(v => {
+            if (!cancelled) setQuickSosButtonEnabled(v);
           });
         }
       });
@@ -587,6 +609,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             await openAccessibilitySettings();
             const t = setTimeout(() => {
               isVolumeTriggerEnabled().then(setVolumeTriggerEnabled);
+              isQuickSosButtonEnabled().then(setQuickSosButtonEnabled);
             }, 1500);
             batteryTimersRef.current.push(t);
           },
@@ -1123,7 +1146,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   <Text
                     style={[styles.settingSub, { color: colors.textMuted }]}
                   >
-                    3 strong shakes in 1.2s while Guard Mode is ON (may trigger
+                    3 strong shakes in 2s while Guard Mode is ON (may trigger
                     during running or bumps)
                   </Text>
                 </View>
@@ -1140,6 +1163,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               />
 
               {flavorInfo.volumeTriggerSupported ? (
+                <>
                 <TouchableOpacity
                   style={styles.actionItem}
                   onPress={handleConfigureVolumeTrigger}
@@ -1177,6 +1201,47 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     </Text>
                   </View>
                 </TouchableOpacity>
+                <View
+                  style={[styles.divider, { backgroundColor: colors.border }]}
+                />
+                <TouchableOpacity
+                  style={styles.actionItem}
+                  onPress={handleConfigureVolumeTrigger}
+                >
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text
+                        style={[
+                          styles.settingLabel,
+                          { color: colors.textPrimary },
+                        ]}
+                      >
+                        Safora Quick SOS Button
+                      </Text>
+                      <Text
+                        style={[styles.settingSub, { color: colors.textMuted }]}
+                      >
+                        Optional 1-tap floating Accessibility SOS button
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        color: quickSosButtonEnabled ? '#10B981' : '#F59E0B',
+                        fontSize: 12,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {quickSosButtonEnabled ? 'Enabled' : 'Enable ›'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+                </>
               ) : (
                 <View style={styles.actionItem}>
                   <Text
@@ -1984,7 +2049,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
           <TouchableOpacity
             style={styles.actionItem}
-            onPress={() => setShowReportProblemModal(true)}
+            onPress={() => {
+              setReportModalInitialTab('new');
+              setShowReportProblemModal(true);
+            }}
             activeOpacity={0.7}
           >
             <View
@@ -3075,6 +3143,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
       <ReportProblemModal
         visible={showReportProblemModal}
+        initialTab={reportModalInitialTab}
         onClose={() => setShowReportProblemModal(false)}
       />
     </View>

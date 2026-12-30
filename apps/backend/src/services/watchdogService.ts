@@ -272,9 +272,11 @@ export class WatchdogService {
     type:
       | "walk_warning"
       | "checkin_reminder"
+      | "checkin_due"
       | "checkin_missed"
       | "scheduled_walk_reminder",
     data?: Record<string, string>,
+    journeyId?: number | string | null,
   ): Promise<boolean> {
     let delivered = false;
     try {
@@ -284,6 +286,7 @@ export class WatchdogService {
         type,
         title,
         body,
+        journeyId: journeyId ?? null,
         isTest: false,
       });
       delivered = true;
@@ -303,7 +306,10 @@ export class WatchdogService {
         title,
         body,
         data: data || { type: type.toUpperCase() },
-        color: type === "checkin_missed" ? "#EF4444" : "#F59E0B",
+        color:
+          type === "checkin_missed" || type === "checkin_due"
+            ? "#EF4444"
+            : "#F59E0B",
       }).catch(() => {});
     }
     return delivered;
@@ -311,6 +317,7 @@ export class WatchdogService {
 
   private static async sendSoftNoticeToGuardians(params: {
     userId: number;
+    journeyId?: number | string | null;
     guardianAllowlist?: number[] | null;
     title: string;
     body: string;
@@ -338,6 +345,7 @@ export class WatchdogService {
         body: params.body,
         latitude: params.latitude ?? null,
         longitude: params.longitude ?? null,
+        journeyId: params.journeyId ?? null,
         isTest: false,
       }).catch(() => {});
       if (g.fcm_token) {
@@ -349,7 +357,19 @@ export class WatchdogService {
       FirebaseService.sendSafetyAlert(fcmTokens, {
         title: params.title,
         body: params.body,
-        data: { type: "WALK_SOFT_NOTICE" },
+        data: {
+          type: "WALK_SOFT_NOTICE",
+          walkerName,
+          ...(params.journeyId != null
+            ? { journeyId: String(params.journeyId) }
+            : {}),
+          ...(params.latitude != null
+            ? { latitude: String(params.latitude) }
+            : {}),
+          ...(params.longitude != null
+            ? { longitude: String(params.longitude) }
+            : {}),
+        },
         color: "#F59E0B",
       }).catch(() => {});
     }
@@ -506,7 +526,7 @@ export class WatchdogService {
               Number(c.user_id),
               "Safety Check-In due now",
               "Tap I'm safe within 60 seconds or add 15 minutes to avoid alerting your guardians.",
-              "checkin_missed",
+              "checkin_due",
               { type: "CHECKIN_DUE", checkinId: String(c.id) },
             );
           }
@@ -758,6 +778,7 @@ export class WatchdogService {
                       : Number(journey.origin_lng);
                   await this.sendSoftNoticeToGuardians({
                     userId: Number(journey.user_id),
+                    journeyId,
                     guardianAllowlist: journey.trusted_contact_ids,
                     title: "Safe Walk: Lost contact notice",
                     body: `No phone update received for 6 minutes. Last seen near ${lastLat.toFixed(4)}°N, ${lastLng.toFixed(4)}°E. This is a soft notice (no SOS yet).`,
@@ -780,6 +801,7 @@ export class WatchdogService {
                     "We haven't received a location update from your Safe Walk in 3 minutes. Open Safora to check in.",
                     "walk_warning",
                     { type: "LOST_CONTACT_WARNING", journeyId: String(journeyId) },
+                    journeyId,
                   );
                 }
               }
@@ -843,6 +865,7 @@ export class WatchdogService {
                       : Number(journey.origin_lng);
                   await this.sendSoftNoticeToGuardians({
                     userId: Number(journey.user_id),
+                    journeyId,
                     guardianAllowlist: journey.trusted_contact_ids,
                     title: "Safe Walk: Overdue notice",
                     body: `Safe Walk is 15 minutes past expected arrival with no confirmation. This is a soft notice (no SOS yet).`,
@@ -865,6 +888,7 @@ export class WatchdogService {
                     "Your Safe Walk is 10 minutes past ETA. Extend your timer or mark arrived.",
                     "walk_warning",
                     { type: "OVERDUE_WARNING", journeyId: String(journeyId) },
+                    journeyId,
                   );
                 }
               }

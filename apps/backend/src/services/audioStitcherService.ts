@@ -251,7 +251,36 @@ export class AudioStitcherService {
     }
 
     if (params.isLast) {
-      // Mobile signaled natural end of 30s session
+      // Check if chunks are Ogg/Opus or MP4/AAC (raw concatenation produces unseekable files).
+      // Give the phone's pristine, seekable master WAV a short grace window to arrive first;
+      // if it does not arrive (e.g. phone killed/offline), fall back to stitching automatically.
+      const firstChunk = session.chunks.get(
+        Array.from(session.chunks.keys()).sort((a, b) => a - b)[0],
+      );
+      const isNonWavContainer =
+        Boolean(firstChunk) &&
+        (firstChunk!.toString("ascii", 0, 4) === "OggS" ||
+          (firstChunk!.length >= 8 &&
+            firstChunk!.toString("ascii", 4, 8) === "ftyp"));
+
+      if (isNonWavContainer) {
+        console.log(
+          `[AudioStitcher] Alert ${alertKey}: Final chunk #${params.seq} received (${firstChunk!.toString("ascii", 0, 4) === "OggS" ? "Ogg/Opus" : "MP4/AAC"}). Waiting up to 15s for seekable master WAV before rescue fallback...`,
+        );
+        session.watchdogTimer = setTimeout(async () => {
+          console.warn(
+            `[AudioStitcher] Master WAV did not arrive within 15s for alert ${alertKey}; falling back to stitched container.`,
+          );
+          await AudioStitcherService.finalizeAndUpload(numericAlertId);
+        }, 15_000);
+        session.watchdogTimer.unref();
+        return {
+          stagedCount: session.chunks.size,
+          isFinalized: false,
+        };
+      }
+
+      // Mobile signaled natural end of 30s session (PCM WAV chunks stitch cleanly & seekably)
       console.log(
         `[AudioStitcher] Alert ${alertKey}: Final chunk #${params.seq} received. Assembling recording...`,
       );

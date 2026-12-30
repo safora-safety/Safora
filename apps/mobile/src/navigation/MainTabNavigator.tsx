@@ -12,7 +12,7 @@ import {
   Easing,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useIsFocused } from '@react-navigation/native';
+import { useIsFocused, useRoute } from '@react-navigation/native';
 import { RouteMode } from '@safora/shared-types';
 import { useTheme } from '../theme/ThemeContext';
 import { Icon, IconFamily } from '../components/common/Icon';
@@ -80,6 +80,7 @@ export const MainTabNavigator: React.FC = () => {
   const { t } = useLanguage();
   const { colors, isDark } = useTheme();
   const isMainTabsFocused = useIsFocused();
+  const route = useRoute<any>();
   const isJourneyActive = useJourneyStore(state => state.isActive);
   const insets = useSafeAreaInsets();
   const bottomBarPadding =
@@ -103,6 +104,20 @@ export const MainTabNavigator: React.FC = () => {
   const [mapParams, setMapParams] = useState<any>(undefined);
   const [tabHistory, setTabHistory] = useState<TabKey[]>(['Home']);
   const lastBackPressRef = useRef<number>(0);
+  const lastNavSeqRef = useRef<number | null>(null);
+
+  // Allow phone notification taps & Alert Center cards to jump straight to a target tab
+  useEffect(() => {
+    const targetTab = route?.params?.targetTab as TabKey | undefined;
+    const navSeq = route?.params?.tabNavSeq as number | undefined;
+    if (!targetTab || !navSeq || navSeq === lastNavSeqRef.current) return;
+    if (!TABS.some(item => item.key === targetTab)) return;
+    lastNavSeqRef.current = navSeq;
+    setActiveTab(targetTab);
+    setTabHistory(prev =>
+      prev[prev.length - 1] === targetTab ? prev : [...prev, targetTab],
+    );
+  }, [route?.params?.targetTab, route?.params?.tabNavSeq]);
 
   // Smooth spring animations
   const indicatorX = useRef(new Animated.Value(0)).current;
@@ -332,7 +347,20 @@ export const MainTabNavigator: React.FC = () => {
             activeTab === 'Chat' ? styles.visible : styles.hidden,
           ]}
         >
-          <ChatScreen isFocused={isMainTabsFocused && activeTab === 'Chat'} />
+          <ChatScreen
+            isFocused={isMainTabsFocused && activeTab === 'Chat'}
+            incomingThread={
+              route?.params?.chatNavSeq
+                ? {
+                    kind: route.params.chatKind,
+                    refId: route.params.chatRefId,
+                    peerUserId: route.params.chatPeerUserId,
+                    senderName: route.params.chatSenderName,
+                    navSeq: route.params.chatNavSeq,
+                  }
+                : undefined
+            }
+          />
         </View>
 
         <View

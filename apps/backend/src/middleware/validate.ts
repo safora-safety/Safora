@@ -17,7 +17,8 @@ export function validateBody(schema: ZodTypeAny) {
           field: i.path.join("."),
           message: i.message,
         }));
-        next(new AppError("Validation failed", 400, issues));
+        const firstIssueMessage = issues[0]?.message;
+        next(new AppError(firstIssueMessage || "Validation failed", 400, issues));
         return;
       }
       next(error);
@@ -46,7 +47,8 @@ export function validateQuery(schema: ZodTypeAny) {
           field: i.path.join("."),
           message: i.message,
         }));
-        next(new AppError("Invalid query parameters", 400, issues));
+        const firstIssueMessage = issues[0]?.message;
+        next(new AppError(firstIssueMessage || "Invalid query parameters", 400, issues));
         return;
       }
       next(error);

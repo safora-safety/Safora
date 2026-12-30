@@ -31,6 +31,57 @@ interface GeoResult {
 const DEFAULT_LAT = 30.3165;
 const DEFAULT_LNG = 78.0322;
 
+type PickerTileMode = 'matrix' | 'tactical' | 'satellite' | 'osm';
+
+const resolvePickerTileMode = (raw?: string | null): PickerTileMode => {
+  switch ((raw || '').toLowerCase().trim()) {
+    case 'tactical':
+      return 'tactical';
+    case 'satellite':
+      return 'satellite';
+    case 'light':
+    case 'street':
+    case 'osm':
+      return 'osm';
+    case 'dark':
+    case 'matrix':
+    case 'default':
+    default:
+      return 'matrix';
+  }
+};
+
+const PICKER_TILE_CONFIGS: Record<
+  PickerTileMode,
+  { url: string; attribution: string; className?: string; maxZoom: number; maxNativeZoom?: number }
+> = {
+  matrix: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap contributors',
+    className: 'dark-canvas-tiles',
+    maxZoom: 18,
+  },
+  tactical: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, DeLorme, NAVTEQ',
+    className: '',
+    maxNativeZoom: 16,
+    maxZoom: 18,
+  },
+  satellite: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, Maxar',
+    className: '',
+    maxZoom: 18,
+  },
+  osm: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap contributors',
+    className: '',
+    maxZoom: 18,
+  },
+};
+
 function normalizeLat(lat: number): number {
   return Math.max(-90, Math.min(90, lat));
 }
@@ -119,6 +170,28 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [pickedLabel, setPickedLabel] = useState<string | undefined>(undefined);
+  const [tileMode, setTileMode] = useState<PickerTileMode>(() =>
+    resolvePickerTileMode(
+      typeof window !== 'undefined' ? localStorage.getItem('safora_map_layer') : null,
+    ),
+  );
+
+  useEffect(() => {
+    const syncLayer = () => {
+      setTileMode(resolvePickerTileMode(localStorage.getItem('safora_map_layer')));
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === 'safora_map_layer') {
+        syncLayer();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('safora:settings-updated', syncLayer);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('safora:settings-updated', syncLayer);
+    };
+  }, []);
 
   const wasOpenRef = useRef(false);
   const isOpenRef = useRef(isOpen);
@@ -382,16 +455,21 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             <MapContainer
               center={[panTarget.lat, panTarget.lng]}
               zoom={panTarget.zoom ?? 14}
-              worldCopyJump
-              maxBounds={[[-90, -180], [90, 180]]}
+              worldCopyJump={false}
+              maxBounds={[[-85, -180], [85, 180]]}
+              maxBoundsViscosity={1.0}
               className="h-full w-full"
               style={{ background: '#070A11' }}
             >
               <TileLayer
-                url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
-                attribution="&copy; Esri, OpenStreetMap contributors"
-                className="dark-canvas-tiles"
-                maxZoom={18}
+                key={tileMode}
+                url={PICKER_TILE_CONFIGS[tileMode].url}
+                attribution={PICKER_TILE_CONFIGS[tileMode].attribution}
+                className={PICKER_TILE_CONFIGS[tileMode].className}
+                maxZoom={PICKER_TILE_CONFIGS[tileMode].maxZoom}
+                maxNativeZoom={PICKER_TILE_CONFIGS[tileMode].maxNativeZoom}
+                noWrap={true}
+                bounds={[[-85, -180], [85, 180]]}
               />
               <ClickHandler onPick={(nextLat, nextLng) => handlePickCoords(nextLat, nextLng)} />
               <RecenterAndResizeMap

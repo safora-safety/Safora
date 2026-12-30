@@ -1,4 +1,4 @@
-import { SosNotification } from "@safora/shared-types";
+import { NotificationType, SosNotification } from "@safora/shared-types";
 
 export interface NotificationRow {
   id: number;
@@ -14,7 +14,9 @@ export interface NotificationRow {
   battery_percentage?: number | null;
   audio_url?: string | null;
   sos_alert_id?: number | null;
+  journey_id?: number | null;
   sos_status?: string | null;
+  acked_by_me?: boolean | null;
   is_test: boolean;
   is_read: boolean;
   created_at: Date | string;
@@ -28,7 +30,7 @@ export class NotificationModel {
       senderId: row.sender_id || undefined,
       senderName: row.sender_name,
       senderPhone: row.sender_phone || undefined,
-      type: (row.type as any) || "sos_alert",
+      type: (row.type as NotificationType) || "sos_alert",
       title: row.title,
       body: row.body,
       latitude:
@@ -45,7 +47,12 @@ export class NotificationModel {
           : undefined,
       audioUrl: row.audio_url || undefined,
       sosAlertId: row.sos_alert_id ?? null,
+      journeyId:
+        row.journey_id !== null && row.journey_id !== undefined
+          ? Number(row.journey_id)
+          : null,
       sosStatus: (row.sos_status as any) || null,
+      ackedByMe: Boolean(row.acked_by_me),
       isTest: Boolean(row.is_test),
       isRead: Boolean(row.is_read),
       createdAt:

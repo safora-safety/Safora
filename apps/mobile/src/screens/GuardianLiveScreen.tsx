@@ -24,6 +24,7 @@ import {
 } from '../services/socketService';
 import { JourneyService } from '../services/journeyService';
 import { Feather, FontAwesome5 } from '../components/common/Icon';
+import { ChatThreadModal } from '../components/chat/ChatThreadModal';
 import { useTheme } from '../theme/ThemeContext';
 import { getJourneyLabel, getJourneyModeName } from '../utils/journeyMode';
 
@@ -97,10 +98,11 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   journeyModeRef.current = journeyMode;
   const [coords, setCoords] = useState(initialCoords);
   const [hasLiveSignal, setHasLiveSignal] = useState(hasRealInitialCoords);
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [isDeviated, setIsDeviated] = useState(false);
   const [speed, setSpeed] = useState<number | null>(null);
   const [battery, setBattery] = useState<number | null>(null);
+  const [showChat, setShowChat] = useState(false);
   const [plannedRoute, setPlannedRoute] = useState<
     Array<{ latitude: number; longitude: number }>
   >([]);
@@ -117,7 +119,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
   // Fetch planned route and origin/destination on mount
   useEffect(() => {
     let mounted = true;
-    JourneyService.getActiveEscort()
+    JourneyService.getActiveEscort(initialJourneyId)
       .then(escort => {
         if (!mounted || !escort) return;
         if (
@@ -201,7 +203,7 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
 
     // 2. Heartbeat polling fallback to keep live tracking synced even on spotty networks
     const syncEscortLocation = () => {
-      JourneyService.getActiveEscortStrict()
+      JourneyService.getActiveEscortStrict(initialJourneyId)
         .then(escort => {
           if (!mounted) return;
           if (!escort) {
@@ -244,6 +246,23 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           }
           if ((escort as any).mode) {
             setJourneyMode(String((escort as any).mode));
+          }
+          const polledSpeed = (escort as any).speed ?? (loc as any)?.speed;
+          if (polledSpeed !== undefined && polledSpeed !== null) {
+            const spd = Number(polledSpeed);
+            if (Number.isFinite(spd) && spd >= 0) {
+              setSpeed(spd);
+            }
+          }
+          const polledBattery =
+            (escort as any).battery ??
+            (escort as any).batteryPercentage ??
+            (loc as any)?.battery;
+          if (polledBattery !== undefined && polledBattery !== null) {
+            const bat = Number(polledBattery);
+            if (Number.isFinite(bat) && bat >= 0 && bat <= 100) {
+              setBattery(Math.round(bat));
+            }
           }
         })
         .catch(() => {});
@@ -344,7 +363,11 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           ? 'car'
           : journeyMode === 'bicycle'
             ? 'bicycle'
-            : 'walk',
+            : journeyMode === 'bike'
+              ? 'bike'
+              : journeyMode === 'scooter'
+                ? 'scooter'
+                : 'walk',
     },
     ...(originCoord
       ? [
@@ -566,11 +589,13 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
             <Text
               style={[styles.telemetryValue, { color: colors.textPrimary }]}
             >
-              {lastUpdated.toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-              })}
+              {lastUpdated
+                ? lastUpdated.toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })
+                : '--:--'}
             </Text>
           </View>
 
@@ -669,10 +694,38 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
                   { color: colors.textPrimary },
                 ]}
               >
-                Center Map
+                Center
               </Text>
             </View>
           </TouchableOpacity>
+
+          {initialJourneyId != null &&
+            Number.isFinite(Number(initialJourneyId)) &&
+            Number(initialJourneyId) > 0 && (
+              <TouchableOpacity
+                style={[
+                  styles.recenterButton,
+                  {
+                    backgroundColor: 'rgba(99, 102, 241, 0.14)',
+                    borderColor: 'rgba(99, 102, 241, 0.45)',
+                  },
+                ]}
+                onPress={() => setShowChat(true)}
+                activeOpacity={0.85}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Feather
+                    name="message-circle"
+                    size={14}
+                    color="#818CF8"
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={[styles.recenterButtonText, { color: '#818CF8' }]}>
+                    Chat
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
 
           <TouchableOpacity
             style={styles.emergencyButton}
@@ -691,6 +744,19 @@ export const GuardianLiveScreen: React.FC<GuardianLiveScreenProps> = ({
           </TouchableOpacity>
         </View>
       </View>
+
+      {showChat &&
+        initialJourneyId != null &&
+        Number.isFinite(Number(initialJourneyId)) &&
+        Number(initialJourneyId) > 0 && (
+          <ChatThreadModal
+            visible={showChat}
+            kind="journey"
+            refId={Number(initialJourneyId)}
+            title={walkerName}
+            onClose={() => setShowChat(false)}
+          />
+        )}
     </View>
   );
 };

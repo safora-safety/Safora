@@ -246,13 +246,14 @@ export interface SosAlert {
     isFalseAlarm?: boolean;
     createdAt?: string;
 }
+export type NotificationType = 'sos_alert' | 'test_drill' | 'guardian_request' | 'guardian_accepted' | 'guardian_declined' | 'guardian_left' | 'sos_acked' | 'sos_all_clear' | 'low_battery' | 'walk_soft_notice' | 'walk_warning' | 'checkin_reminder' | 'checkin_due' | 'checkin_ok' | 'checkin_missed' | 'scheduled_walk_reminder' | 'support_update' | 'safe_walk_started' | 'safe_walk_deviation' | 'safe_walk_arrived' | 'safe_walk_cancelled' | 'hazard_alert' | 'hazard_update' | 'advisory_alert' | 'chat_message';
 export interface SosNotification {
     id: string | number;
     userId: string | number;
     senderId?: string | number;
     senderName: string;
     senderPhone?: string;
-    type: 'sos_alert' | 'test_drill' | 'guardian_request' | 'sos_acked' | 'sos_all_clear' | 'low_battery' | 'walk_soft_notice' | 'walk_warning' | 'checkin_reminder' | 'checkin_missed' | 'scheduled_walk_reminder';
+    type: NotificationType;
     title: string;
     body: string;
     latitude: number | null;
@@ -260,7 +261,9 @@ export interface SosNotification {
     batteryPercentage?: number;
     audioUrl?: string;
     sosAlertId?: string | number | null;
+    journeyId?: number | null;
     sosStatus?: SosAlertStatus | null;
+    ackedByMe?: boolean;
     isTest: boolean;
     isRead: boolean;
     createdAt: string;

@@ -21,6 +21,7 @@ import { useAuth } from '../../context/AuthContext';
 import { sosService } from '../../services/sosService';
 import { reportService } from '../../services/reportService';
 import { abuseFlagService } from '../../services/abuseFlagService';
+import { apiClient } from '../../services/api';
 
 interface SidebarProps {
   activeSosCount?: number;
@@ -41,6 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [internalActiveSosIds, setInternalActiveSosIds] = useState<Set<string>>(new Set());
   const [internalHazardsCount, setInternalHazardsCount] = useState<number>(0);
   const [internalFlaggedCount, setInternalFlaggedCount] = useState<number>(0);
+  const [internalSupportOpenCount, setInternalSupportOpenCount] = useState<number>(0);
   const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -58,10 +60,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const fetchLiveBadgeCounts = async () => {
     try {
-      const [alerts, pendingReports, openFlags] = await Promise.allSettled([
+      const [alerts, pendingReports, openFlags, openSupport] = await Promise.allSettled([
         sosService.getAdminAlerts(),
         reportService.getReportsPaginated(1, 1, 'active'),
         isAdmin ? abuseFlagService.getAbuseFlags('open') : Promise.resolve(null),
+        apiClient.get('/support?status=open'),
       ]);
       if (alerts.status === 'fulfilled') {
         const activeIds = new Set(
@@ -82,6 +85,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           openFlags.value.counts?.open ?? openFlags.value.flags.length
         );
       }
+      if (openSupport.status === 'fulfilled' && openSupport.value) {
+        const reportsList = openSupport.value.data?.reports;
+        setInternalSupportOpenCount(
+          Array.isArray(reportsList) ? reportsList.length : 0
+        );
+      }
     } catch {
       // Background count fetch failure handled gracefully
     }
@@ -99,12 +108,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const onFlagsUpdated = () => {
       if (isAdmin) fetchLiveBadgeCounts();
     };
+    const onSupportUpdated = () => {
+      fetchLiveBadgeCounts();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('safora:abuse-flags-updated', onFlagsUpdated);
+    window.addEventListener('safora:support-reports-updated', onSupportUpdated);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('safora:abuse-flags-updated', onFlagsUpdated);
+      window.removeEventListener('safora:support-reports-updated', onSupportUpdated);
     };
   }, [isAdmin]);
 
@@ -190,7 +204,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       to: '/support',
       label: 'Support Reports',
       icon: LifeBuoy,
-      badge: null,
+      badge: internalSupportOpenCount > 0 ? internalSupportOpenCount : null,
+      badgeVariant: 'warning',
     },
     {
       to: '/settings',

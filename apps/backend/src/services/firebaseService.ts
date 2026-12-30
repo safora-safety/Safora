@@ -43,7 +43,7 @@ async function sendChunkedMulticast(
     console.warn(
       `[WARN] Pruning ${deadTokens.length} invalid/unregistered FCM token(s)`,
     );
-    db.query(`UPDATE users SET fcm_token = NULL WHERE fcm_token = ANY($1);`, [
+    db.query(`UPDATE users SET fcm_token = NULL WHERE fcm_token = ANY($1::text[]);`, [
       deadTokens,
     ]).catch(() => {});
   }
@@ -189,6 +189,7 @@ export class FirebaseService {
         data: {
           type: "SAFE_WALK_DEVIATION",
           journeyId: String(data.journeyId),
+          ...(data.userName ? { walkerName: data.userName } : {}),
           latitude: String(data.latitude),
           longitude: String(data.longitude),
         },
@@ -234,6 +235,7 @@ export class FirebaseService {
         data: {
           type: "SAFE_WALK_STARTED",
           journeyId: String(data.journeyId),
+          ...(data.userName ? { walkerName: data.userName } : {}),
           timestamp: new Date().toISOString(),
         },
         android: {
@@ -278,6 +280,7 @@ export class FirebaseService {
         data: {
           type: "SAFE_WALK_ARRIVED",
           journeyId: String(data.journeyId),
+          ...(data.userName ? { walkerName: data.userName } : {}),
           timestamp: new Date().toISOString(),
         },
         android: {
@@ -321,6 +324,7 @@ export class FirebaseService {
         data: {
           type: "SAFE_WALK_CANCELLED",
           journeyId: String(data.journeyId),
+          ...(data.userName ? { walkerName: data.userName } : {}),
           timestamp: new Date().toISOString(),
         },
         android: {

@@ -4,7 +4,6 @@ import { journeyService } from '../services/journeyService';
 import { useAuth } from '../context/AuthContext';
 import {
   KeyRound,
-  Shield,
   Bell,
   CheckCircle2,
   AlertCircle,
@@ -15,12 +14,10 @@ import {
   RefreshCw,
   Volume2,
   SlidersHorizontal,
-  Compass,
   Map,
   Zap,
   Megaphone,
   Trash2,
-  Sparkles,
 } from 'lucide-react';
 
 const readBoundedInt = (key: string, fallback: number, min: number, max: number): number => {

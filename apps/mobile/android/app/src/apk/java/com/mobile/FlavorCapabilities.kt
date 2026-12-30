@@ -29,11 +29,12 @@ object FlavorCapabilities {
         onResult?.invoke(JSONArray())
     }
 
-    fun isVolumeTriggerEnabled(context: Context): Boolean {
+    private fun isAccessibilityServiceEnabled(
+        context: Context,
+        fullName: String,
+        shortName: String,
+    ): Boolean {
         val pkg = context.packageName
-        val fullName = VolumePanicAccessibilityService::class.java.name
-        val shortName = ".VolumePanicAccessibilityService"
-
         try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
             if (am != null) {
@@ -64,6 +65,22 @@ object FlavorCapabilities {
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun isVolumeTriggerEnabled(context: Context): Boolean {
+        return isAccessibilityServiceEnabled(
+            context,
+            VolumePanicAccessibilityService::class.java.name,
+            ".VolumePanicAccessibilityService",
+        )
+    }
+
+    fun isQuickSosButtonEnabled(context: Context): Boolean {
+        return isAccessibilityServiceEnabled(
+            context,
+            QuickSosButtonAccessibilityService::class.java.name,
+            ".QuickSosButtonAccessibilityService",
+        )
     }
 
     fun openAccessibilitySettings(context: Context): Boolean {

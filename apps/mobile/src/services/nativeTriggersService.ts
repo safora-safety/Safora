@@ -36,6 +36,7 @@ interface SaforaTriggersNative {
   setShakeEnabled(enabled: boolean): Promise<boolean>;
   isGuardModeRunning(): Promise<boolean>;
   isVolumeTriggerEnabled(): Promise<boolean>;
+  isQuickSosButtonEnabled?(): Promise<boolean>;
   openAccessibilitySettings(): Promise<boolean>;
   canUseFullScreenIntent?(): Promise<boolean>;
   openFullScreenIntentSettings?(): Promise<boolean>;
@@ -271,6 +272,17 @@ export async function isVolumeTriggerEnabled(): Promise<boolean> {
     return Boolean(await mod.isVolumeTriggerEnabled());
   } catch (err) {
     console.warn('[NativeTriggers] isVolumeTriggerEnabled failed:', err);
+    return false;
+  }
+}
+
+export async function isQuickSosButtonEnabled(): Promise<boolean> {
+  const mod = getNativeModule();
+  if (!mod?.isQuickSosButtonEnabled) return false;
+  try {
+    return Boolean(await mod.isQuickSosButtonEnabled());
+  } catch (err) {
+    console.warn('[NativeTriggers] isQuickSosButtonEnabled failed:', err);
     return false;
   }
 }

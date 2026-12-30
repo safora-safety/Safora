@@ -225,6 +225,14 @@ export class AuthService {
         googleId,
         avatarUrl,
       });
+      if (row?.email) {
+        MailService.enqueue(
+          "welcome",
+          row.email,
+          { name: row.name || name || "there" },
+          3,
+        ).catch(() => {});
+      }
     }
 
     const user = UserModel.fromRow(row);
@@ -566,6 +574,8 @@ export class AuthService {
           2,
         ).catch(() => {});
       }
+      // Send a fresh email verification OTP to the newly set email address (non-blocking)
+      this.requestEmailVerification(Number(userId)).catch(() => {});
     }
 
     return UserModel.fromRow(updatedRow);

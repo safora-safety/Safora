@@ -76,6 +76,7 @@ class SafeWalkService : Service(), LocationListener {
         private const val KEY_DEST_LNG = "dest_lng_bits"
         private const val KEY_DEST_NAME = "dest_name"
         private const val KEY_TOTAL_DISTANCE = "total_distance_bits"
+        private const val KEY_MODE = "mode"
         private const val KEY_AUTH_TOKEN = "auth_token"
 
         internal fun clearLegacyPlaintextToken(context: Context) {
@@ -115,6 +116,7 @@ class SafeWalkService : Service(), LocationListener {
         const val EXTRA_DEST_LNG = "dest_lng"
         const val EXTRA_DEST_NAME = "dest_name"
         const val EXTRA_TOTAL_DISTANCE = "total_distance"
+        const val EXTRA_MODE = "mode"
         const val EXTRA_AUTH_TOKEN = "auth_token"
         const val EXTRA_ALERT_ID = "alert_id"
         const val EXTRA_FALLBACK_PROMPT_ON_FAIL = "fallback_prompt_on_fail"
@@ -153,6 +155,8 @@ class SafeWalkService : Service(), LocationListener {
     private var destName: String = "Destination"
     @Volatile
     private var totalDistanceMeters: Double = 0.0
+    @Volatile
+    private var journeyMode: String = "walk"
     @Volatile
     private var authToken: String = ""
 
@@ -277,6 +281,7 @@ class SafeWalkService : Service(), LocationListener {
                 .putLong(KEY_DEST_LNG, java.lang.Double.doubleToRawLongBits(destLng))
                 .putString(KEY_DEST_NAME, destName)
                 .putLong(KEY_TOTAL_DISTANCE, java.lang.Double.doubleToRawLongBits(totalDistanceMeters))
+                .putString(KEY_MODE, journeyMode)
                 .apply()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to persist SafeWalk state: ${e.message}")
@@ -305,6 +310,7 @@ class SafeWalkService : Service(), LocationListener {
             destLng = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_DEST_LNG, 0L))
             destName = prefs.getString(KEY_DEST_NAME, "Destination") ?: "Destination"
             totalDistanceMeters = java.lang.Double.longBitsToDouble(prefs.getLong(KEY_TOTAL_DISTANCE, 0L))
+            journeyMode = prefs.getString(KEY_MODE, "walk") ?: "walk"
             if (authToken.isEmpty()) {
                 getStoredAuthToken()
             }
@@ -334,6 +340,7 @@ class SafeWalkService : Service(), LocationListener {
                 destLng = intent.getDoubleExtra(EXTRA_DEST_LNG, 0.0)
                 destName = intent.getStringExtra(EXTRA_DEST_NAME) ?: "Destination"
                 totalDistanceMeters = intent.getDoubleExtra(EXTRA_TOTAL_DISTANCE, 0.0)
+                journeyMode = (intent.getStringExtra(EXTRA_MODE) ?: "walk").lowercase(Locale.ROOT)
                 lastRoadRouteDistanceMeters = -1.0
                 lastRoadRouteEtaSecs = -1.0
                 lastRoadRouteTimestamp = 0L
@@ -713,8 +720,20 @@ class SafeWalkService : Service(), LocationListener {
             }
         )
 
+        val modeLabel = when (journeyMode) {
+            "car" -> "Safe Drive"
+            "bicycle", "bike", "scooter" -> "Safe Ride"
+            else -> "Safe Walk"
+        }
+        val modeIcon = when (journeyMode) {
+            "car" -> "🚗"
+            "bicycle" -> "🚲"
+            "bike", "scooter" -> "🛵"
+            else -> "🚶‍♀️"
+        }
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("🚶‍♀️ SAFORA · $etaText")
+            .setContentTitle("$modeIcon SAFORA · $etaText")
             .setContentText("$distText · Route to $destName")
             .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
@@ -722,7 +741,7 @@ class SafeWalkService : Service(), LocationListener {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setProgress(100, Math.min(100, Math.max(0, progressPercent)), false)
             .addAction(android.R.drawable.ic_dialog_alert, "🚨 SOS", sosPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Exit Safe Walk", stopPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Exit $modeLabel", stopPending)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         contentIntent?.let { builder.setContentIntent(it) }
         return builder.build()
@@ -1961,6 +1980,32 @@ class SafeWalkService : Service(), LocationListener {
                                 } catch (e: Exception) {
                                     Log.w(TAG, "Native master WAV upload task error: ${e.message}")
                                 } finally {
+                                    if (!uploaded && localFile.exists() && isValidRealAlertId(resolvedAlertId)) {
+                                        try {
+                                            val prefs = getSharedPreferences("safora_failed_master_audio", Context.MODE_PRIVATE)
+                                            val existing = prefs.getString("entries", "[]") ?: "[]"
+                                            val arr = org.json.JSONArray(existing)
+                                            var exists = false
+                                            for (i in 0 until arr.length()) {
+                                                val obj = arr.optJSONObject(i)
+                                                if (obj != null && obj.optString("filePath") == localFile.absolutePath) {
+                                                    exists = true
+                                                    break
+                                                }
+                                            }
+                                            if (!exists) {
+                                                val entry = org.json.JSONObject().apply {
+                                                    put("alertId", resolvedAlertId)
+                                                    put("filePath", localFile.absolutePath)
+                                                    put("queuedAt", System.currentTimeMillis())
+                                                }
+                                                arr.put(entry)
+                                                prefs.edit().putString("entries", arr.toString()).apply()
+                                            }
+                                        } catch (pe: Exception) {
+                                            Log.w(TAG, "Failed persisting failed master WAV for retry: ${pe.message}")
+                                        }
+                                    }
                                     emitCompletion(uploaded)
                                     releaseAudioWakeLock(uploadWakeLock)
                                     if (recordingGeneration.get() == threadGen) {

@@ -65,6 +65,7 @@ import { AppLanguage } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
 import { Vibration } from 'react-native';
 import { ReportService } from '../services/reportService';
+import { notificationService } from '../services/notificationService';
 import { ReportHazardModal } from '../components/hazards/ReportHazardModal';
 import {
   searchPlaces,
@@ -193,6 +194,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     if (nextPos.isLive && !hasCenteredOnLiveRef.current) {
       hasCenteredOnLiveRef.current = true;
       mapRef.current?.recenter(nextPos.latitude, nextPos.longitude, 15);
+    }
+    if (nextPos.isLive && !isGuest) {
+      notificationService
+        .updateHazardGeohash(nextPos.latitude, nextPos.longitude)
+        .catch(() => {});
     }
     ReportService.getSafetyScore(nextPos.latitude, nextPos.longitude)
       .then(scoreRes => setSafetyScore(scoreRes.safetyScore))

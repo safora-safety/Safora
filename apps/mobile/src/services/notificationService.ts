@@ -1,8 +1,15 @@
 import * as MessagingModule from '@react-native-firebase/messaging';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform, PermissionsAndroid, Alert, NativeModules } from 'react-native';
+import {
+  Platform,
+  PermissionsAndroid,
+  Alert,
+  NativeModules,
+  DeviceEventEmitter,
+} from 'react-native';
 import { apiClient } from './apiClient';
 import { encodeGeohash } from '../utils/geohash';
+import { routeToNotificationDestination } from '../utils/notificationRouter';
 
 const { getMessaging, AuthorizationStatus } = MessagingModule;
 const ADVISORY_FCM_TOPIC = 'advisory-uttarakhand';
@@ -308,9 +315,22 @@ class NotificationService {
         remoteMessage,
       );
       const dataType = String(remoteMessage?.data?.type || '').toLowerCase();
-      // Live SOS alerts are already presented by GuardianSosLiveModal; avoid duplicate Alert popup
+      // Live SOS alerts are already presented by GuardianSosLiveModal when socket is active;
+      // fall back to a high-priority local notification if no activeEmergency is currently shown.
       if (dataType === 'sos' || dataType === 'sos_alert') {
-        return;
+        const hasActiveOverlay = (() => {
+          try {
+            return Boolean(
+              require('./guardianSosService')?.guardianSosService?.getState?.()
+                ?.activeEmergency,
+            );
+          } catch {
+            return false;
+          }
+        })();
+        if (hasActiveOverlay) {
+          return;
+        }
       }
       const title = String(
         remoteMessage.notification?.title ||
@@ -331,12 +351,16 @@ class NotificationService {
         typeof NativeModules.SafeWalkService?.showLocalNotification === 'function'
       ) {
         const channelId =
-          remoteMessage.notification?.android?.channelId || 'safety_alerts_v2';
+          dataType === 'sos' || dataType === 'sos_alert'
+            ? 'emergency_sos'
+            : remoteMessage.notification?.android?.channelId || 'safety_alerts_v2';
         try {
+          const dataJson = JSON.stringify(remoteMessage?.data || {});
           const shown = await NativeModules.SafeWalkService.showLocalNotification(
             title,
             body,
             channelId,
+            dataJson,
           );
           if (shown) return;
         } catch {}
@@ -369,28 +393,53 @@ class NotificationService {
     };
 
     const routeNotificationTap = (remoteMessage: any) => {
-      try {
-        const data = remoteMessage?.data || {};
-        const type = String(data.type || '').toLowerCase();
-        const navRef = require('../navigation/RootNavigator')?.navigationRef;
-        if (!navRef || !navRef.isReady()) {
-          return;
-        }
-        if (
-          (type === 'journey' || type === 'safe_walk' || type === 'walk_with_me') &&
-          data.journeyId
-        ) {
-          navRef.navigate('GuardianLive', {
-            journeyId: data.journeyId,
-            walkerName: data.walkerName ? String(data.walkerName) : undefined,
-          });
-          return;
-        }
-        navRef.navigate('Notifications');
-      } catch (err) {
-        console.warn('[NotificationService] Failed to route notification tap:', err);
-      }
+      const data = remoteMessage?.data || {};
+      routeToNotificationDestination({
+        type: data.type ? String(data.type) : undefined,
+        journeyId: data.journeyId,
+        threadId: data.threadId,
+        chatKind: data.kind ? String(data.kind) : undefined,
+        chatRefId: data.refId,
+        chatPeerUserId: data.peerUserId,
+        chatSenderName: data.senderName ? String(data.senderName) : undefined,
+        walkerName: data.walkerName ? String(data.walkerName) : undefined,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        source: 'tray',
+      });
     };
+
+    const routeFromJson = (rawJson: string | null | undefined) => {
+      if (!rawJson) return;
+      try {
+        const parsed = JSON.parse(rawJson);
+        routeNotificationTap({ data: parsed });
+      } catch {}
+    };
+
+    // Handle taps on foreground-posted Android local notifications
+    if (Platform.OS === 'android') {
+      const nativeSub = DeviceEventEmitter.addListener(
+        'onSaforaNotificationTap',
+        (event: any) => {
+          setTimeout(() => routeFromJson(event?.dataJson), 120);
+        },
+      );
+      this.listenerCleanups.push(() => nativeSub.remove());
+
+      if (
+        typeof NativeModules.SafeWalkService?.consumePendingNotificationData ===
+        'function'
+      ) {
+        NativeModules.SafeWalkService.consumePendingNotificationData()
+          .then((raw: string | null) => {
+            if (raw) {
+              setTimeout(() => routeFromJson(raw), 350);
+            }
+          })
+          .catch(() => {});
+      }
+    }
 
     const handleOpenedApp = (remoteMessage: any) => {
       console.log(
