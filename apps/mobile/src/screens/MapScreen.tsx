@@ -832,7 +832,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     return activeRoute.travelTimes.carSeconds;
   };
 
-  const handleMapPress = (coord: { latitude: number; longitude: number }) => {
+  const handleMapPress = (_coord: { latitude: number; longitude: number }) => {
     if (isSearchFocused) {
       setIsSearchFocused(false);
       return;
@@ -841,23 +841,6 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       setSelectedHazard(null);
       return;
     }
-    Alert.alert(
-      'Route to Point?',
-      `Plot a safety route to (${coord.latitude.toFixed(4)}, ${coord.longitude.toFixed(4)})?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Plot Route',
-          onPress: () => {
-            plotRouteTo({
-              latitude: coord.latitude,
-              longitude: coord.longitude,
-              name: `Point (${coord.latitude.toFixed(4)}, ${coord.longitude.toFixed(4)})`,
-            });
-          },
-        },
-      ],
-    );
   };
 
   const recenterMap = () => {

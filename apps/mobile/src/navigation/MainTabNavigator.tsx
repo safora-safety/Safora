@@ -505,7 +505,12 @@ export const MainTabNavigator: React.FC = () => {
                     <View
                       style={[
                         styles.centerHeroCradle,
-                        { backgroundColor: colors.backgroundCard },
+                        {
+                          backgroundColor: colors.backgroundCard,
+                          borderColor: isDark ? 'transparent' : colors.border,
+                          borderWidth: isDark ? 0 : StyleSheet.hairlineWidth,
+                        },
+                        isDark ? styles.centerHeroCradleDark : styles.centerHeroCradleLight,
                       ]}
                     >
                       <Animated.View
@@ -532,8 +537,9 @@ export const MainTabNavigator: React.FC = () => {
                                   : colors.border,
                             transform: [{ scale: tabScales.SafeWalk }],
                           },
-                          isActive && styles.centerHeroCircleActive,
-                          isJourneyActive && styles.centerHeroCircleLive,
+                          isDark && styles.centerHeroCircleShadowDark,
+                          isDark && isActive && styles.centerHeroCircleActive,
+                          isDark && isJourneyActive && styles.centerHeroCircleLive,
                         ]}
                       >
                         <Image
@@ -738,11 +744,19 @@ const styles = StyleSheet.create({
     borderRadius: 27,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  centerHeroCradleDark: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.22,
     shadowRadius: 6,
-    elevation: 18,
+    elevation: 6,
+  },
+  centerHeroCradleLight: {
+    shadowColor: 'transparent',
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
   centerHeroCircle: {
     width: 46,
@@ -751,12 +765,14 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  centerHeroCircleShadowDark: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.3,
     shadowRadius: 6,
-    elevation: 19,
-    position: 'relative',
+    elevation: 6,
   },
   centerHeroCircleActive: {
     shadowColor: '#6366F1',
@@ -785,6 +801,9 @@ const styles = StyleSheet.create({
   centerLabelWrap: {
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+    zIndex: 4,
+    elevation: 0,
   },
   centerTabLine1: {
     fontSize: 9.5,

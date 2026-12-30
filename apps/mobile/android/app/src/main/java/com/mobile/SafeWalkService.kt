@@ -216,6 +216,8 @@ class SafeWalkService : Service(), LocationListener {
             isAudioRunning = value
         }
     @Volatile
+    private var isAudioUploadInProgress = false
+    @Volatile
     private var currentRecordingAlertId: String = ""
     private var audioRecordThread: Thread? = null
     @Volatile
@@ -398,6 +400,18 @@ class SafeWalkService : Service(), LocationListener {
                     getStoredAuthToken()
                 }
                 val safeAlertId = sanitizeAlertId(rawAlertId)
+                val hasMicPerm = ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasMicPerm) {
+                    Log.w(TAG, "RECORD_AUDIO permission missing; skipping audio notification for alert=$safeAlertId")
+                    if (fallbackPromptOnFail && isValidRealAlertId(safeAlertId)) {
+                        NativeSosSender.showTapToRecordAudioNotification(applicationContext, safeAlertId)
+                    }
+                    checkStopService()
+                    return if (isServiceRunning || isRecordingAudio) START_STICKY else START_NOT_STICKY
+                }
                 if (isValidRealAlertId(safeAlertId)) {
                     currentRecordingAlertId = safeAlertId
                 } else if (!isRecordingAudio) {
@@ -417,6 +431,7 @@ class SafeWalkService : Service(), LocationListener {
                         }
                     }
                     if (startedPath == null && !isServiceRunning && !isRecordingAudio) {
+                        checkStopService()
                         return START_NOT_STICKY
                     }
                 } else {
@@ -443,7 +458,10 @@ class SafeWalkService : Service(), LocationListener {
             }
             ACTION_STOP_AUDIO -> {
                 stopAudioRecording()
-                return if (isServiceRunning) START_STICKY else START_NOT_STICKY
+                if (isServiceRunning && !isRecordingAudio) {
+                    restoreSafeWalkNotification()
+                }
+                return if (isServiceRunning || isAudioUploadInProgress) START_STICKY else START_NOT_STICKY
             }
             ACTION_TRIGGER_SOS -> {
                 triggerEmergencySosNatively()
@@ -920,6 +938,23 @@ class SafeWalkService : Service(), LocationListener {
         return builder.build()
     }
 
+    private fun updateAudioUploadingNotification() {
+        if (isServiceRunning || isRecordingAudio) return
+        createNotificationChannel()
+        try {
+            val builder = NotificationCompat.Builder(this, EMERGENCY_CHANNEL_ID)
+                .setContentTitle("SAFORA · Uploading SOS Evidence")
+                .setContentText("Saving emergency audio clip securely...")
+                .setSmallIcon(R.drawable.ic_notification)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            createLaunchPendingIntent()?.let { builder.setContentIntent(it) }
+            notificationManager?.notify(NOTIFICATION_ID, builder.build())
+        } catch (_: Exception) {}
+    }
+
     private fun restoreSafeWalkNotification() {
         mainHandler.post {
             if (!isServiceRunning || isRecordingAudio) return@post
@@ -929,6 +964,9 @@ class SafeWalkService : Service(), LocationListener {
                 updateRouteProgressNatively(lastRoadRouteDistanceMeters, lastRoadRouteEtaSecs)
             } else if (lastLat != 0.0 || lastLng != 0.0) {
                 updateProgress(lastLat, lastLng)
+            } else {
+                val notification = buildNotification("Monitoring active corridor", "Safe Escort Active", 0)
+                notificationManager?.notify(NOTIFICATION_ID, notification)
             }
         }
     }
@@ -1740,7 +1778,7 @@ class SafeWalkService : Service(), LocationListener {
     }
 
     private fun checkStopService() {
-        if (!isServiceRunning && !isRecordingAudio) {
+        if (!isServiceRunning && !isRecordingAudio && !isAudioUploadInProgress) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -2156,6 +2194,12 @@ class SafeWalkService : Service(), LocationListener {
                             } catch (_: Exception) {}
 
                             releaseAudioWakeLock(threadWakeLock)
+                            isAudioUploadInProgress = true
+                            if (isServiceRunning && !isRecordingAudio) {
+                                restoreSafeWalkNotification()
+                            } else if (!isRecordingAudio) {
+                                updateAudioUploadingNotification()
+                            }
                             val uploadTask = Runnable {
                                 var uploaded = false
                                 try {
@@ -2163,6 +2207,7 @@ class SafeWalkService : Service(), LocationListener {
                                 } catch (e: Exception) {
                                     Log.w(TAG, "Native master WAV upload task error: ${e.message}")
                                 } finally {
+                                    isAudioUploadInProgress = false
                                     if (!uploaded && localFile.exists() && isValidRealAlertId(resolvedAlertId)) {
                                         try {
                                             val prefs = getSharedPreferences("safora_failed_master_audio", Context.MODE_PRIVATE)

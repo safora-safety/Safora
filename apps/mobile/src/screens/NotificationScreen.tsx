@@ -675,11 +675,13 @@ export const NotificationScreen: React.FC = () => {
           {
             backgroundColor: isSelected
               ? isDark
-                ? 'rgba(99, 102, 241, 0.16)'
-                : 'rgba(99, 102, 241, 0.08)'
+                ? 'rgba(148, 163, 184, 0.16)'
+                : 'rgba(100, 116, 139, 0.12)'
               : colors.backgroundCard,
             borderColor: isSelected
-              ? '#818CF8'
+              ? isDark
+                ? '#94A3B8'
+                : '#64748B'
               : !item.isRead
                 ? badgeColor
                 : colors.border,
@@ -859,8 +861,16 @@ export const NotificationScreen: React.FC = () => {
                 style={[
                   styles.selectCircle,
                   {
-                    borderColor: isSelected ? '#6366F1' : colors.textMuted,
-                    backgroundColor: isSelected ? '#6366F1' : 'transparent',
+                    borderColor: isSelected
+                      ? isDark
+                        ? '#94A3B8'
+                        : '#475569'
+                      : colors.textMuted,
+                    backgroundColor: isSelected
+                      ? isDark
+                        ? '#52525B'
+                        : '#475569'
+                      : 'transparent',
                   },
                 ]}
               >
@@ -1217,17 +1227,21 @@ export const NotificationScreen: React.FC = () => {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
-      {/* Header (switches cleanly into multi-select toolbar on long-press) */}
+      {/* Header (single-line; switches cleanly into multi-select toolbar on long-press) */}
       <View
         style={[
           styles.header,
           {
             backgroundColor: isSelectionMode
               ? isDark
-                ? '#1E1B4B'
-                : '#EEF2FF'
+                ? '#27272A'
+                : '#F1F5F9'
               : colors.backgroundCard,
-            borderBottomColor: isSelectionMode ? '#6366F1' : colors.border,
+            borderBottomColor: isSelectionMode
+              ? isDark
+                ? '#52525B'
+                : '#94A3B8'
+              : colors.border,
             paddingTop: headerTopPadding,
           },
         ]}
@@ -1244,7 +1258,10 @@ export const NotificationScreen: React.FC = () => {
               <Feather name="x" size={20} color={colors.textPrimary} />
             </TouchableOpacity>
 
-            <Text style={[styles.headerTitle, { color: colors.textPrimary, flex: 1 }]}>
+            <Text
+              style={[styles.headerTitle, { color: colors.textPrimary, flex: 1 }]}
+              numberOfLines={1}
+            >
               {selectedIds.length} {t('notif_selected')}
             </Text>
 
@@ -1254,7 +1271,7 @@ export const NotificationScreen: React.FC = () => {
                 disabled={isDeleting}
                 style={styles.headerPillBtn}
               >
-                <Text style={[styles.markAllText, { color: colors.accent }]}>
+                <Text style={[styles.markAllText, { color: colors.textPrimary }]}>
                   {selectedIds.length === notifications.length
                     ? t('common_none')
                     : t('common_all')}
@@ -1303,59 +1320,50 @@ export const NotificationScreen: React.FC = () => {
                 </View>
               )}
             </View>
+
+            <View style={styles.headerActionsRow}>
+              {unreadCount > 0 && (
+                <TouchableOpacity
+                  onPress={handleMarkAllRead}
+                  style={[
+                    styles.headerPillBtn,
+                    {
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      backgroundColor: isDark
+                        ? 'rgba(148, 163, 184, 0.14)'
+                        : 'rgba(100, 116, 139, 0.1)',
+                    },
+                  ]}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                >
+                  <Text style={[styles.markAllText, { color: colors.textPrimary }]}>
+                    {t('notif_read_all')}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {notifications.length > 0 && (
+                <TouchableOpacity
+                  onPress={handleClearAll}
+                  disabled={isDeleting}
+                  style={[
+                    styles.clearBtn,
+                    {
+                      borderColor: 'rgba(239, 68, 68, 0.35)',
+                      backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                    },
+                  ]}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityLabel="Clear all alerts"
+                >
+                  <Feather name="trash-2" size={12} color="#EF4444" />
+                  <Text style={styles.clearBtnText}>{t('notif_clear')}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
           </>
         )}
       </View>
-
-      {/* Secondary Action Row (Read All / Clear) keeps header clean on 360dp / Hindi */}
-      {!isSelectionMode && (unreadCount > 0 || notifications.length > 0) && (
-        <View
-          style={[
-            styles.subHeaderActionsBar,
-            {
-              backgroundColor: colors.backgroundCard,
-              borderBottomColor: colors.border,
-            },
-          ]}
-        >
-          {unreadCount > 0 && (
-            <TouchableOpacity
-              onPress={handleMarkAllRead}
-              style={[
-                styles.headerPillBtn,
-                {
-                  borderWidth: 1,
-                  borderColor: colors.accent + '44',
-                  backgroundColor: colors.accent + '14',
-                },
-              ]}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            >
-              <Text style={[styles.markAllText, { color: colors.accent }]}>
-                {t('notif_read_all')}
-              </Text>
-            </TouchableOpacity>
-          )}
-          {notifications.length > 0 && (
-            <TouchableOpacity
-              onPress={handleClearAll}
-              disabled={isDeleting}
-              style={[
-                styles.clearBtn,
-                {
-                  borderColor: 'rgba(239, 68, 68, 0.35)',
-                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
-                },
-              ]}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              accessibilityLabel="Clear all alerts"
-            >
-              <Feather name="trash-2" size={12} color="#EF4444" />
-              <Text style={styles.clearBtnText}>{t('notif_clear')}</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
 
       {/* Content */}
       {loading ? (
@@ -1465,17 +1473,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 14,
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
   },
   backBtn: {
     paddingVertical: 6,
-    paddingRight: 10,
+    paddingRight: 6,
+    flexShrink: 0,
   },
   backBtnText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   titleWrap: {
@@ -1483,28 +1493,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-start',
-    gap: 8,
+    gap: 6,
     minWidth: 0,
   },
-  subHeaderActionsBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-  },
   headerTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '800',
   },
   unreadCounterBadge: {
     backgroundColor: '#EF4444',
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 10,
+    flexShrink: 0,
   },
   unreadCounterText: {
     color: '#FFFFFF',
@@ -1512,31 +1513,32 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   markAllText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
   },
   headerActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
   headerPillBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: 8,
   },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 9,
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
     borderWidth: 1,
   },
   clearBtnText: {
     color: '#EF4444',
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '800',
   },
   deleteActionBtn: {
