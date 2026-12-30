@@ -1122,6 +1122,32 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   >
                     {t('settings_guard_sub', appLanguage)}
                   </Text>
+                  {guardModeEnabled && !isBatteryUnrestricted && (
+                    <TouchableOpacity
+                      onPress={handleRequestBatteryExemption}
+                      activeOpacity={0.8}
+                      style={{
+                        marginTop: 6,
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 8,
+                        backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(245, 158, 11, 0.4)',
+                        alignSelf: 'flex-start',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: '700',
+                          color: '#F59E0B',
+                        }}
+                      >
+                        Battery saver active — tap to allow Unrestricted
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
                 <Switch
                   value={guardModeEnabled}

@@ -485,6 +485,19 @@ export const SafetyOpsPage: React.FC = () => {
     }
   };
 
+  const handlePrefillOsmPlace = (place: SafePlaceRecord) => {
+    setEditingStopId(null);
+    setStopName(place.name || '');
+    setStopCategory(place.type || 'campus_helpdesk');
+    setStopAddress('');
+    setStopPhone(place.phone || '');
+    setStopHours(place.openingHours || '24/7');
+    setStopHelpNote('Verified from public OSM safe place');
+    setStopLat(String(place.latitude));
+    setStopLng(String(place.longitude));
+    showToast('success', `Loaded "${place.name}" into form. Review and click Create to verify it.`);
+  };
+
   const handleToggleStopActive = async (stop: SafeStopRecord) => {
     setTogglingStopId(stop.id);
     try {
@@ -1190,6 +1203,69 @@ export const SafetyOpsPage: React.FC = () => {
                 ))}
               </div>
             )}
+
+            {/* Public OSM Safe Places (fetched alongside Verified Safe Stops) */}
+            <div className="pt-4 border-t border-white/10 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-indigo-300 uppercase font-mono tracking-wider">
+                    Public OSM Safe Places ({nearbyPlaces.length})
+                  </h3>
+                  <p className="text-[10px] font-mono text-gray-500">
+                    Live public police, hospitals, clinics &amp; pharmacies in radius. Click Verify to save one as a Verified Safe Stop.
+                  </p>
+                </div>
+              </div>
+
+              {nearbyPlaces.length === 0 ? (
+                <div className="py-5 text-center text-[11px] font-mono text-gray-500 border border-dashed border-white/10 rounded-xl">
+                  No public OSM safe places returned for this radius.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                  {nearbyPlaces.map((place) => (
+                    <div
+                      key={`osm-${place.type}-${place.id}`}
+                      className="p-3.5 rounded-xl border border-white/10 bg-obsidian-900/55 flex flex-wrap items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge variant="info" size="sm">
+                            {String(place.type || 'place').replace(/_/g, ' ')}
+                          </Badge>
+                          {place.distanceMeters != null && (
+                            <span className="text-[10px] font-mono text-gray-400">
+                              {place.distanceMeters}m away
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs font-bold text-white break-words">
+                          {place.name}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-gray-400">
+                          <span>
+                            {isValidCoord(place.latitude, place.longitude)
+                              ? `${Number(place.latitude).toFixed(5)}, ${Number(place.longitude).toFixed(5)}`
+                              : 'N/A'}
+                          </span>
+                          {place.openingHours && <span>Hours: {place.openingHours}</span>}
+                          {place.phone && <span className="text-indigo-300">{place.phone}</span>}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handlePrefillOsmPlace(place)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 transition-colors shrink-0"
+                      >
+                        <PlusCircle className="w-3.5 h-3.5" />
+                        <span>Verify</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
