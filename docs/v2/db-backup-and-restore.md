@@ -28,4 +28,6 @@ Safora uses a weekly encrypted GitHub Actions backup workflow ([db-backup.yml](.
    ```
 5. Delete the temporary `restore-test` branch in Neon once verified.
 
+> **Note:** If your Neon direct URL includes `uselibpqcompat=true` (used by Node's `pg` driver), remove that query parameter when calling `pg_restore` locally (the GitHub Actions workflow strips it automatically for `pg_dump`).
+>
 > **Security:** Never store decrypted `.dump` files in the repo or share your `BACKUP_ENCRYPTION_KEY`.
