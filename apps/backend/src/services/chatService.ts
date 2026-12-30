@@ -838,6 +838,12 @@ export class ChatService {
               type: "CHAT_MESSAGE",
               threadId: params.threadId,
               kind: thread.kind,
+              senderName,
+              ...(thread.kind === "direct"
+                ? { peerUserId: String(params.senderId) }
+                : thread.ref_id != null
+                  ? { refId: String(thread.ref_id) }
+                  : {}),
             },
           }).catch(() => {});
         }

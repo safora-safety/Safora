@@ -1,6 +1,6 @@
 # Database Schema – V2 Additions
 
-> **Status: Implemented (V2 Phases 0–8; 32 unique app/migration tables, 35 total in Neon incl. 3 PostGIS built-ins: `geography_columns`, `geometry_columns`, `spatial_ref_sys`).** Full SQL lives in `apps/backend/migrations/001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`, applied by the custom idempotent runner `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`).
+> **Status: Implemented (V2 Phases 0–9; 34 unique app/migration tables, 37 total in Neon incl. 3 PostGIS built-ins: `geography_columns`, `geometry_columns`, `spatial_ref_sys`).** Full SQL lives in `apps/backend/migrations/001_report_confirmations_and_abuse_flags.sql` through `014_notification_journey_id.sql`, applied by the custom idempotent runner `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`).
 
 ## 1. New Tables by Feature
 
@@ -27,9 +27,11 @@
 | `weather_cache` | Short-lived cache of Open-Meteo responses | [`environmental-hazards.md`](./environmental-hazards.md) §2 (WX-1) |
 | `sos_events` | Admin dispatch audit trail | `accounts-email-local.md` §7 (ADM-1) |
 | `staff_audit_log` | Staff views of sensitive records | §7, §9 |
+| `support_reports` (`013`) | In-app "Report a Problem" / feedback queue (`PUB-5`) with status & `admin_note` replies | `accounts-email-local.md` §7 |
+| `tracking_links` (`013`) | Revocable, short-lived guardian web live-tracking links (`TRK-6`, SHA-256 `token_hash`, 5s HTTP polling) | `safety-and-tracking.md` §5 |
 | `schema_migrations` | Applied migration tracking table managed by `migrate.ts` | ENG-1 |
 
-`tracking_links` (`TRK-6` web tracking link) is **deferred / not created in the schema**. `organizations` (campus scoping) is dropped from the plan.
+`organizations` (campus scoping) is dropped from the plan.
 
 ## 2. Column Additions to Existing Tables
 
@@ -38,8 +40,9 @@
 | `users` | `email_verified_at`, `email_bounced_at`, `token_version`, `language`, `trust_score`, `age_confirmed_18_plus`, `age_confirmed_at`, `consents` | `accounts-email-local.md` §1, §4; `map-routing-search.md` §9 (MAP-9c) |
 | `users` (`010`) | `avatar_url`, `avatar_public_id`, `deletion_requested_at`, `deletion_scheduled_for`, `deletion_reason`, `deletion_status` | Profile avatar and 7-day admin-reviewed account deletion |
 | `users` (`011`) | `duress_pin_enc`, `duress_codeword_enc` (AES-256-GCM using `MEDICAL_CARD_ENC_KEY`) | Encrypted safety codes (`GET, PUT /api/users/me/safety-codes`) |
-| `trusted_contacts` | `status` (`pending`, `accepted`, `revoked`), `guardian_user_id`, `accepted_at`, `revoked_at`, `language`, `priority_tier` | `safety-and-tracking.md` §1, §2 |
-| `journeys` | `mode`, `escalation_reason`, `type` (`safe_walk` or `walk_with_me`); `last_location`, `last_seen_at`, `deviated_at` and `escalated_at` already exist from V1 | §3, §4, §6c |
+| `trusted_contacts` | `status` (`pending`, `accepted`, `declined`, `revoked`), `guardian_user_id`, `accepted_at`, `revoked_at`, `language`, `priority_tier` | `safety-and-tracking.md` §1, §2 |
+| `journeys` (`012`) | `mode` (`walk`, `bicycle`, `bike`, `scooter`, `car`), `escalation_reason`, `type` (`safe_walk` or `walk_with_me`); `last_location`, `last_seen_at`, `deviated_at` and `escalated_at` already exist from V1 | §3, §4, §6c |
+| `notifications` (`014`) | `journey_id` (`REFERENCES journeys(id) ON DELETE SET NULL`, partial index `idx_notifications_journey_id`) for Safe Walk / watchdog deep-linking | §4 |
 | `reports` | `show_reporter_name`, `duplicate_of` | `accounts-email-local.md` §2; `map-routing-search.md` §9 (MAP-9d) |
 
 Category-specific decay is handled in application code and needs no schema change.
@@ -60,6 +63,9 @@ erDiagram
     trusted_contacts ||--o| guardian_invites : "invited via"
     journeys ||--o{ checkins : "may include"
     journeys ||--o{ battery_warnings : "records"
+    journeys ||--o{ tracking_links : "shared via"
+    journeys ||--o{ notifications : "linked to"
+    users ||--o{ support_reports : "submits"
     contacts ||--o{ threads : "opens"
     threads ||--o{ messages : "contains"
     reports ||--o{ report_confirmations : "confirmed by"
@@ -71,8 +77,8 @@ erDiagram
 
 ## 4. Retention
 
-See [`security-privacy-compliance.md`](./security-privacy-compliance.md) §2 for the full table. In short: breadcrumbs 30 days, SOS audio 30 days, chat messages 30 days after the last activity, OTP codes purged 24 hours after use or expiry, and tracking links purged 30 days after expiry. A scheduled purge job (ENG-1) is required once these tables exist. **Do not ship the tables without it.**
+See [`security-privacy-compliance.md`](./security-privacy-compliance.md) §2 for the full table. In short: breadcrumbs 30 days, SOS audio 30 days, chat messages 30 days after the last activity, OTP codes purged 24 hours after use or expiry, and tracking links purged 7 days after expiry (or revocation). A scheduled purge job (ENG-1) is required once these tables exist. **Do not ship the tables without it.**
 
 ## 5. Migration Runner
 
-Migrations are applied via the **custom idempotent runner** `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`), which tracks applied SQL files in `schema_migrations` (`001_report_confirmations_and_abuse_flags.sql` through `011_encrypted_safety_codes.sql`). Always apply additive migrations before deploying backend code that depends on them.
+Migrations are applied via the **custom idempotent runner** `apps/backend/scripts/migrate.ts` (`npm run migrate --workspace=apps/backend`), which tracks applied SQL files in `schema_migrations` (`001_report_confirmations_and_abuse_flags.sql` through `014_notification_journey_id.sql`). Always apply additive migrations before deploying backend code that depends on them.

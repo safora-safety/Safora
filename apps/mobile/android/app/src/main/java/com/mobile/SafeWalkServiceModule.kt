@@ -171,13 +171,14 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
-    fun startWithDetails(
+    fun startWithDetailsAndMode(
         journeyId: String,
         destLat: Double,
         destLng: Double,
         destName: String?,
         totalDistance: Double,
         token: String?,
+        mode: String?,
         promise: Promise
     ) {
         try {
@@ -189,6 +190,7 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                 putExtra(SafeWalkService.EXTRA_DEST_NAME, destName ?: "Destination")
                 putExtra(SafeWalkService.EXTRA_TOTAL_DISTANCE, totalDistance)
                 putExtra(SafeWalkService.EXTRA_AUTH_TOKEN, token ?: "")
+                putExtra(SafeWalkService.EXTRA_MODE, mode ?: "walk")
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -200,6 +202,19 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
         } catch (e: Exception) {
             promise.reject("START_ERROR", e.message, e)
         }
+    }
+
+    @ReactMethod
+    fun startWithDetails(
+        journeyId: String,
+        destLat: Double,
+        destLng: Double,
+        destName: String?,
+        totalDistance: Double,
+        token: String?,
+        promise: Promise
+    ) {
+        startWithDetailsAndMode(journeyId, destLat, destLng, destName, totalDistance, token, "walk", promise)
     }
 
     @ReactMethod
@@ -763,6 +778,7 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
         title: String,
         body: String,
         channelId: String?,
+        dataJson: String?,
         promise: Promise
     ) {
         try {
@@ -771,7 +787,11 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                 promise.resolve(false)
                 return
             }
-            val effectiveChannel = if (!channelId.isNullOrBlank()) channelId else "safety_alerts_v2"
+            val effectiveChannel = when (channelId?.trim()) {
+                "emergency_sos" -> "emergency_sos"
+                "safety_alerts_v2" -> "safety_alerts_v2"
+                else -> "safety_alerts_v2"
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val existing = nm.getNotificationChannel(effectiveChannel)
                 if (existing == null) {
@@ -788,13 +808,16 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
                     nm.createNotificationChannel(channel)
                 }
             }
+            val notifId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
             val launchIntent = Intent(reactContext, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (!dataJson.isNullOrBlank()) {
+                    putExtra(MainActivity.EXTRA_NOTIF_DATA, dataJson)
+                }
             }
             val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-            val contentPending = PendingIntent.getActivity(reactContext, 701, launchIntent, pendingFlags)
-            val notifId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+            val contentPending = PendingIntent.getActivity(reactContext, notifId, launchIntent, pendingFlags)
             val notif = NotificationCompat.Builder(reactContext, effectiveChannel)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
@@ -812,6 +835,13 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
             Log.w("SafeWalkServiceModule", "showLocalNotification failed: ${e.message}")
             promise.resolve(false)
         }
+    }
+
+    @ReactMethod
+    fun consumePendingNotificationData(promise: Promise) {
+        val raw = MainActivity.pendingNotificationData
+        MainActivity.pendingNotificationData = null
+        promise.resolve(raw)
     }
 
     @ReactMethod
@@ -1251,6 +1281,18 @@ class SafeWalkServiceModule(private val reactContext: ReactApplicationContext) :
             }
         } catch (e: Exception) {
             promise.reject("UPDATE_PROGRESS_FAILED", e.message)
+        }
+    }
+
+    @ReactMethod
+    fun consumeFailedMasterAudio(promise: Promise) {
+        try {
+            val prefs = reactContext.getSharedPreferences("safora_failed_master_audio", Context.MODE_PRIVATE)
+            val raw = prefs.getString("entries", "[]") ?: "[]"
+            prefs.edit().remove("entries").apply()
+            promise.resolve(raw)
+        } catch (e: Exception) {
+            promise.resolve("[]")
         }
     }
 

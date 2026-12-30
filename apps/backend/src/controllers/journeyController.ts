@@ -75,6 +75,8 @@ export async function getActiveJourneys(
         },
         lastSeenAt: r.last_seen_at || r.started_at,
         deviatedAt: r.deviated_at || null,
+        battery: (r as any).battery ?? null,
+        speed: (r as any).speed ?? null,
         status: r.status,
         type: r.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
         mode: r.mode || "walk",
@@ -439,7 +441,18 @@ export async function getActiveEscort(
 ): Promise<void> {
   try {
     if (!req.user) throw new AppError("Unauthorized", 401);
-    const escort = await JourneyService.getActiveEscortForGuardian(req.user.id);
+    const rawJourneyId = req.query?.journeyId;
+    const journeyId =
+      rawJourneyId !== undefined && rawJourneyId !== ""
+        ? parsePositiveId(
+            Array.isArray(rawJourneyId) ? rawJourneyId[0] : rawJourneyId,
+            "journey ID",
+          )
+        : undefined;
+    const escort = await JourneyService.getActiveEscortForGuardian(
+      req.user.id,
+      journeyId,
+    );
     res.status(200).json({
       success: true,
       escort,

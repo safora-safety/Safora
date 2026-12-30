@@ -10,6 +10,8 @@ import {
 import { encodeGeohash } from "../utils/geohash";
 import { evaluateExifSanity, ExifInfo } from "../utils/exifParser";
 import { FirebaseService } from "./firebaseService";
+import { SosRepository } from "../repositories/sosRepository";
+import { db } from "../config/database";
 
 // MAP-9: Per-category temporal decay half-lives in hours (null = static / until cleared)
 export const CATEGORY_HALF_LIFE_HOURS: Record<string, number | null> = {
@@ -417,6 +419,64 @@ export class ReportService {
       ReportRepository.recomputeUserTrustScore(existing.user_id).catch(
         (err) => console.warn("[Report] Trust score recompute failed:", err),
       );
+
+      // Notify citizen reporter when staff changes report status (best-effort)
+      if (status !== existing.status && ["resolved", "duplicate", "fake", "active"].includes(status)) {
+        const titleMap: Record<string, string> = {
+          resolved: "Hazard Report Resolved",
+          duplicate: "Hazard Report Marked Duplicate",
+          fake: "Hazard Report Dismissed",
+          active: "Hazard Report Reopened",
+        };
+        const labelMap: Record<string, string> = {
+          resolved: "resolved",
+          duplicate: "marked as a duplicate",
+          fake: "dismissed after review",
+          active: "reopened on the map",
+        };
+        const cleanNote = resolutionNotes?.trim()
+          ? ` Note: ${resolutionNotes.trim().slice(0, 140)}${resolutionNotes.trim().length > 140 ? "…" : ""}`
+          : "";
+        const title = titleMap[status] || "Hazard Report Updated";
+        const body = `Your report "${existing.title || "Hazard report"}" was ${labelMap[status] || status}.${cleanNote}`;
+
+        SosRepository.createNotification({
+          userId: existing.user_id,
+          senderId: null,
+          senderName: "Safora Safety Team",
+          type: "hazard_update",
+          title,
+          body,
+          latitude: existing.latitude != null ? Number(existing.latitude) : null,
+          longitude: existing.longitude != null ? Number(existing.longitude) : null,
+          isTest: false,
+        }).catch(() => {});
+
+        db.query(
+          `SELECT fcm_token FROM users WHERE id = $1 AND fcm_token IS NOT NULL LIMIT 1;`,
+          [existing.user_id],
+        )
+          .then((tokRes: any) => {
+            const token = tokRes.rows?.[0]?.fcm_token;
+            if (!token) return;
+            return FirebaseService.sendSafetyAlert([token], {
+              title,
+              body,
+              data: {
+                type: "HAZARD_UPDATE",
+                reportId: String(reportId),
+                status,
+              },
+              color:
+                status === "resolved"
+                  ? "#10B981"
+                  : status === "fake"
+                    ? "#EF4444"
+                    : "#F59E0B",
+            });
+          })
+          .catch(() => {});
+      }
     }
     MemoryCache.invalidatePattern("reports_");
   }

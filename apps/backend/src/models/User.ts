@@ -28,6 +28,7 @@ export interface UserRow {
   email_verified_at?: Date | string | null;
   email_bounced_at?: Date | string | null;
   token_version?: number | null;
+  fcm_token?: string | null;
   language?: string | null;
   created_at: Date | string;
 }

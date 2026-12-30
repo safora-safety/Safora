@@ -53,6 +53,7 @@ import {
 } from '../services/environmentService';
 import { CheckinModal } from '../components/safety/CheckinModal';
 import { notificationService } from '../services/notificationService';
+import { getJourneyLabel, getJourneyModeIcon } from '../utils/journeyMode';
 
 const CURRENT_APP_VERSION = '2.0.0';
 
@@ -104,6 +105,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     walkerName: string;
     latitude: number;
     longitude: number;
+    mode?: string;
     deviated?: boolean;
     lastSeen: Date;
   } | null>(null);
@@ -184,6 +186,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             walkerName: escort.walkerName || `Walker #${escort.userId}`,
             latitude: lat,
             longitude: lng,
+            mode: (escort as any).mode ? String((escort as any).mode) : 'walk',
             deviated: escort.status === 'deviated',
             lastSeen: new Date(escort.lastSeenAt || escort.startedAt),
           });
@@ -224,6 +227,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           walkerName: payload.walkerName,
           latitude: lat,
           longitude: lng,
+          mode: payload.mode ? String(payload.mode) : undefined,
           deviated: payload.deviated,
           lastSeen: new Date(),
         });
@@ -966,7 +970,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             }}
           >
             <View style={styles.guardianLiveIconCircle}>
-              <FontAwesome5 name="walking" size={18} color="#10B981" />
+              <FontAwesome5
+                name={getJourneyModeIcon(activeTrackedWalker.mode)}
+                size={18}
+                color={activeTrackedWalker.deviated ? '#EF4444' : '#10B981'}
+              />
             </View>
             <View style={{ flex: 1, marginLeft: 12 }}>
               <View
@@ -989,7 +997,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   ]}
                   numberOfLines={1}
                 >
-                  {activeTrackedWalker.walkerName} is on a Safe Walk
+                  {activeTrackedWalker.walkerName} is on a{' '}
+                  {getJourneyLabel(activeTrackedWalker.mode)}
                 </Text>
               </View>
               <Text
@@ -1371,7 +1380,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               numberOfLines={1}
               ellipsizeMode="tail"
             >
-              Scheduled
+              {t('home_scheduled_walks')}
             </Text>
           </TouchableOpacity>
         </View>

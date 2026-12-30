@@ -12,11 +12,8 @@ import {
   LineChart,
   Line,
   CartesianGrid,
-  Legend,
 } from 'recharts';
 import {
-  BarChart3,
-  TrendingUp,
   ShieldCheck,
   AlertTriangle,
   RefreshCw,
@@ -25,9 +22,6 @@ import {
   Footprints,
   FileText,
   MapPin,
-  Calendar,
-  Layers,
-  ChevronRight,
   Download,
   Timer,
   CheckCircle2,
@@ -35,6 +29,7 @@ import {
   BellRing,
 } from 'lucide-react';
 import { StatCard } from '../components/common/StatCard';
+import { parseBlobErrorMessage } from '../services/api';
 import { reportService, AnalyticsData, HazardCluster } from '../services/reportService';
 import { sosService, ResponseTimeAnalyticsData } from '../services/sosService';
 import { LiveCommandMap } from '../components/map/LiveCommandMap';
@@ -217,7 +212,11 @@ export const AnalyticsPage: React.FC = () => {
       await sosService.downloadResponseTimeCsv();
     } catch (err) {
       console.error('Failed to export response times CSV:', err);
-      setResponseError('Failed to export SOS response-time CSV.');
+      const msg = await parseBlobErrorMessage(
+        err,
+        'Failed to export SOS response-time CSV.',
+      );
+      setResponseError(msg);
     } finally {
       setIsExportingCsv(false);
     }
@@ -359,7 +358,7 @@ export const AnalyticsPage: React.FC = () => {
           value={isLoading && !kpis ? 'Loading...' : kpis?.totalSos ?? 'N/A'}
           subtitle={
             kpis
-              ? `Avg Ack SLA: ${
+              ? `Avg Guardian Ack: ${
                   kpis.averageDispatchSla && kpis.averageDispatchSla !== 'N/A'
                     ? kpis.averageDispatchSla
                     : formatDurationSec(responseStats?.avgTimeToAckSec)

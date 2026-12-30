@@ -331,11 +331,11 @@ export const sosService = {
   async markFalseAlarm(
     sosId: string | number,
     reason?: string,
-  ): Promise<{ isFalseAlarm: boolean; event: SosDispatchEventItem }> {
+  ): Promise<{ isFalseAlarm: boolean; event?: SosDispatchEventItem }> {
     const response = await apiClient.post<{
       success: boolean;
       isFalseAlarm: boolean;
-      event: SosDispatchEventItem;
+      event?: SosDispatchEventItem;
     }>(`/sos/${sosId}/false-alarm`, {
       reason: reason?.trim() ? reason.trim() : null,
     });

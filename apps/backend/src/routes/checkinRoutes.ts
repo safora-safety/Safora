@@ -230,7 +230,7 @@ router.post(
             userId: g.id,
             senderId: req.user.id,
             senderName: walker?.name || "Your contact",
-            type: "sos_all_clear",
+            type: "checkin_ok",
             title: `${firstName} checked in safe`,
             body: `Safety Check-In completed. All good!`,
             isTest: false,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { apiClient } from '../services/api';
+import { apiClient, parseBlobErrorMessage } from '../services/api';
 import {
   sosService,
   AdminSosAlert,
@@ -9,6 +9,7 @@ import {
   SosCallbackOutcome,
 } from '../services/sosService';
 import { useSocket, LiveAudioChunk, InboundSosAlert } from '../context/SocketContext';
+import { useAuth } from '../context/AuthContext';
 import { Badge } from '../components/common/Badge';
 import { AudioPlayer } from '../components/common/AudioPlayer';
 import { isValidCoord, formatSafeDate } from '../utils/coord';
@@ -34,8 +35,12 @@ import {
 } from 'lucide-react';
 
 export const SosAlertsPage: React.FC = () => {
+  const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusParam = searchParams.get('status') || 'all';
+
+  const canModifyAlertStatus = (alert: AdminSosAlert) =>
+    !alert.isTest || String(alert.userId) === String(user?.id);
 
   const [alerts, setAlerts] = useState<AdminSosAlert[]>([]);
   const [selectedAlert, setSelectedAlert] = useState<AdminSosAlert | null>(null);
@@ -420,21 +425,26 @@ export const SosAlertsPage: React.FC = () => {
   const handleAssignResponder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAlert || selectedAlert.isTest || selectedAlert.status === 'resolved') return;
-    if (responderName.trim().length < 2 || responderPhone.trim().length < 7) {
-      showFeedback('warning', 'Enter a valid responder name and phone number.');
+    const trimmedPhone = responderPhone.trim();
+    if (responderName.trim().length < 2) {
+      showFeedback('warning', 'Enter a valid responder name (at least 2 characters).');
+      return;
+    }
+    if (!/^[+()\d\s-]{7,40}$/.test(trimmedPhone)) {
+      showFeedback('warning', 'Enter a valid responder phone number (7–40 chars: digits, +, -, (), spaces).');
       return;
     }
     const targetId = selectedAlert.id;
     setOpsSubmitting('assign');
     try {
-      await sosService.assignResponder(targetId, responderName, responderPhone);
+      await sosService.assignResponder(targetId, responderName, trimmedPhone);
       setAlerts((prev) =>
         prev.map((a) =>
           String(a.id) === String(targetId)
             ? {
                 ...a,
                 assignedResponderName: responderName.trim(),
-                assignedResponderPhone: responderPhone.trim(),
+                assignedResponderPhone: trimmedPhone,
               }
             : a,
         ),
@@ -444,7 +454,7 @@ export const SosAlertsPage: React.FC = () => {
           ? {
               ...prev,
               assignedResponderName: responderName.trim(),
-              assignedResponderPhone: responderPhone.trim(),
+              assignedResponderPhone: trimmedPhone,
             }
           : prev,
       );
@@ -455,7 +465,9 @@ export const SosAlertsPage: React.FC = () => {
     } catch (err: any) {
       showFeedback(
         'error',
-        err?.response?.data?.message || 'Failed to assign responder.',
+        err?.response?.data?.details?.[0]?.message ||
+          err?.response?.data?.message ||
+          'Failed to assign responder.',
       );
     } finally {
       setOpsSubmitting(null);
@@ -563,15 +575,7 @@ export const SosAlertsPage: React.FC = () => {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       showFeedback('success', 'CAP 1.2 XML exported (manual export — not sent to live 112 ERSS).');
     } catch (err: any) {
-      let msg = 'Failed to export CAP 1.2 XML.';
-      try {
-        if (err?.response?.data instanceof Blob) {
-          const parsed = JSON.parse(await err.response.data.text());
-          if (parsed?.message) msg = parsed.message;
-        } else if (err?.response?.data?.message) {
-          msg = err.response.data.message;
-        }
-      } catch {}
+      const msg = await parseBlobErrorMessage(err, 'Failed to export CAP 1.2 XML.');
       showFeedback('error', msg);
     } finally {
       setEvidenceDownloading(null);
@@ -592,10 +596,11 @@ export const SosAlertsPage: React.FC = () => {
         `Evidence packet (${format.toUpperCase()}) downloaded.${hashNote} ${res.disclaimer}`,
       );
     } catch (err: any) {
-      showFeedback(
-        'error',
-        err?.response?.data?.message || `Failed to export ${format.toUpperCase()} evidence packet.`,
+      const msg = await parseBlobErrorMessage(
+        err,
+        `Failed to export ${format.toUpperCase()} evidence packet.`,
       );
+      showFeedback('error', msg);
     } finally {
       setEvidenceDownloading(null);
     }
@@ -605,6 +610,9 @@ export const SosAlertsPage: React.FC = () => {
     id: string | number,
     status: 'dispatched' | 'acknowledged' | 'resolved',
   ) => {
+    const targetAlert =
+      alerts.find((a) => String(a.id) === String(id)) ||
+      (selectedAlert && String(selectedAlert.id) === String(id) ? selectedAlert : null);
     setUpdatingStatusId(id);
     try {
       await sosService.updateAlertStatus(id, status);
@@ -617,6 +625,12 @@ export const SosAlertsPage: React.FC = () => {
       setSelectedAlert((prev) =>
         prev && String(prev.id) === String(id) ? { ...prev, status } : prev
       );
+      if (String(selectedAlertIdRef.current) === String(id)) {
+        if (!targetAlert?.isTest) {
+          fetchTimelineForAlert(id);
+        }
+        fetchDeliveriesForAlert(id);
+      }
       showFeedback('success', `Alert #${id} marked as ${status.toUpperCase()}.`);
     } catch (err: any) {
       console.error('Failed to update alert status:', err);
@@ -632,11 +646,25 @@ export const SosAlertsPage: React.FC = () => {
   const unresolvedCount = alerts.filter((a) => a.status !== 'resolved').length;
 
   const handleResolveAll = async () => {
-    const unresolved = alerts.filter((a) => a.status !== 'resolved');
-    if (unresolved.length === 0) return;
+    const allUnresolved = alerts.filter((a) => a.status !== 'resolved');
+    if (allUnresolved.length === 0) return;
+    const unresolved = allUnresolved.filter((a) => canModifyAlertStatus(a));
+    const skippedCount = allUnresolved.length - unresolved.length;
 
+    if (unresolved.length === 0) {
+      showFeedback(
+        'warning',
+        `Skipped ${skippedCount} test drill(s) owned by other operators.`,
+      );
+      return;
+    }
+
+    const skipNotice =
+      skippedCount > 0
+        ? ` (${skippedCount} test drill(s) owned by other operators will be skipped.)`
+        : '';
     const confirmed = window.confirm(
-      `Are you sure you want to mark all ${unresolved.length} active emergency alert(s) as resolved? This action will archive them as handled.`,
+      `Are you sure you want to mark ${unresolved.length} active emergency alert(s) as resolved?${skipNotice} This action will archive them as handled.`,
     );
     if (!confirmed) return;
 
@@ -669,17 +697,36 @@ export const SosAlertsPage: React.FC = () => {
         setSelectedAlert((prev) =>
           prev && succeededIds.has(String(prev.id)) ? { ...prev, status: 'resolved' } : prev
         );
+        if (
+          selectedAlertIdRef.current != null &&
+          succeededIds.has(String(selectedAlertIdRef.current))
+        ) {
+          const currentSelected = alerts.find(
+            (a) => String(a.id) === String(selectedAlertIdRef.current),
+          );
+          if (!currentSelected?.isTest) {
+            fetchTimelineForAlert(selectedAlertIdRef.current);
+          }
+          fetchDeliveriesForAlert(selectedAlertIdRef.current);
+        }
       }
 
+      const skippedSuffix =
+        skippedCount > 0
+          ? ` Skipped ${skippedCount} test drill(s) owned by other operators.`
+          : '';
       if (failedCount === 0) {
-        showFeedback('success', `All ${succeededIds.size} alert(s) marked as resolved.`);
+        showFeedback(
+          skippedCount > 0 ? 'warning' : 'success',
+          `Resolved ${succeededIds.size} alert(s).${skippedSuffix}`,
+        );
       } else if (succeededIds.size > 0) {
         showFeedback(
           'warning',
-          `Resolved ${succeededIds.size} of ${unresolved.length} alert(s); ${failedCount} failed. Please retry remaining alerts.`
+          `Resolved ${succeededIds.size} of ${unresolved.length} alert(s); ${failedCount} failed.${skippedSuffix} Please retry remaining alerts.`
         );
       } else {
-        showFeedback('error', `Failed to resolve ${failedCount} alert(s). Please check connectivity and retry.`);
+        showFeedback('error', `Failed to resolve ${failedCount} alert(s).${skippedSuffix} Please check connectivity and retry.`);
       }
     } finally {
       setIsResolvingAll(false);
@@ -1028,32 +1075,46 @@ export const SosAlertsPage: React.FC = () => {
                       Email: {selectedAlert.userEmail}
                     </p>
                   )}
+                  {selectedAlert.createdAt && (
+                    <p className="text-xs text-gray-400 font-mono mt-1 flex items-center gap-1.5">
+                      <Clock className="w-3 h-3 text-gray-500" />
+                      <span>Triggered: {formatSafeDate(selectedAlert.createdAt)}</span>
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {selectedAlert.status === 'dispatched' && (
-                    <button
-                      disabled={updatingStatusId !== null}
-                      onClick={() =>
-                        handleUpdateStatus(selectedAlert.id, 'acknowledged')
-                      }
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <AlertCircle className="w-4 h-4" />
-                      <span>{updatingStatusId === selectedAlert.id ? 'Updating...' : 'Acknowledge'}</span>
-                    </button>
-                  )}
-                  {selectedAlert.status !== 'resolved' && (
-                    <button
-                      disabled={updatingStatusId !== null}
-                      onClick={() =>
-                        handleUpdateStatus(selectedAlert.id, 'resolved')
-                      }
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{updatingStatusId === selectedAlert.id ? 'Updating...' : 'Resolve'}</span>
-                    </button>
+                  {canModifyAlertStatus(selectedAlert) ? (
+                    <>
+                      {selectedAlert.status === 'dispatched' && (
+                        <button
+                          disabled={updatingStatusId !== null}
+                          onClick={() =>
+                            handleUpdateStatus(selectedAlert.id, 'acknowledged')
+                          }
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <AlertCircle className="w-4 h-4" />
+                          <span>{updatingStatusId === selectedAlert.id ? 'Updating...' : 'Acknowledge'}</span>
+                        </button>
+                      )}
+                      {selectedAlert.status !== 'resolved' && (
+                        <button
+                          disabled={updatingStatusId !== null}
+                          onClick={() =>
+                            handleUpdateStatus(selectedAlert.id, 'resolved')
+                          }
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>{updatingStatusId === selectedAlert.id ? 'Updating...' : 'Resolve'}</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-[11px] font-mono text-gray-400 px-2.5 py-1.5 rounded-lg bg-obsidian-800 border border-white/10">
+                      Other operator&apos;s drill
+                    </span>
                   )}
                 </div>
               </div>
@@ -1391,10 +1452,10 @@ export const SosAlertsPage: React.FC = () => {
                         disabled={opsSubmitting === 'callback'}
                         className="sm:col-span-4 px-2.5 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-xs text-white font-mono outline-none"
                       >
-                        <option value="answered">answered</option>
-                        <option value="no_answer">no_answer</option>
-                        <option value="busy">busy</option>
-                        <option value="unreachable">unreachable</option>
+                        <option value="answered">Answered</option>
+                        <option value="no_answer">No Answer</option>
+                        <option value="busy">Busy</option>
+                        <option value="unreachable">Unreachable</option>
                       </select>
                       <input
                         type="text"
@@ -1717,31 +1778,38 @@ export const SosAlertsPage: React.FC = () => {
                               Received 5s Audio Slices (Click to listen):
                             </div>
                             <div className="flex flex-wrap gap-1.5">
-                              {alertChunks.map((chunk) => {
-                                const isCurrentlyPlaying = playingChunkSeq === chunk.seq;
-                                return (
-                                  <button
-                                    key={chunk.seq}
-                                    onClick={() => playChunk(chunk, false, selectedAlert.id)}
-                                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-all border ${
-                                      isCurrentlyPlaying
-                                        ? 'bg-red-600 text-white border-red-400 shadow-md animate-pulse'
-                                        : 'bg-obsidian-800 hover:bg-obsidian-700 text-red-200 border-red-500/20'
-                                    }`}
-                                  >
-                                    {isCurrentlyPlaying ? (
-                                      <Pause className="w-3 h-3 text-white" />
-                                    ) : (
-                                      <Play className="w-3 h-3 text-red-400" />
-                                    )}
-                                    <span>
-                                      Slice #{chunk.seq} ({chunk.seq === 0
-                                        ? '0-5s'
-                                        : `${Math.max(0, (chunk.seq - 1) * 5)}-${Math.max(5, chunk.seq * 5)}s`})
-                                    </span>
-                                  </button>
-                                );
-                              })}
+                              {(() => {
+                                const isZeroBasedSeq = alertChunks.some((c) => c.seq === 0);
+                                return alertChunks.map((chunk) => {
+                                  const isCurrentlyPlaying = playingChunkSeq === chunk.seq;
+                                  const startSec = isZeroBasedSeq
+                                    ? chunk.seq * 5
+                                    : Math.max(0, (chunk.seq - 1) * 5);
+                                  const endSec = isZeroBasedSeq
+                                    ? (chunk.seq + 1) * 5
+                                    : Math.max(5, chunk.seq * 5);
+                                  return (
+                                    <button
+                                      key={chunk.seq}
+                                      onClick={() => playChunk(chunk, false, selectedAlert.id)}
+                                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-all border ${
+                                        isCurrentlyPlaying
+                                          ? 'bg-red-600 text-white border-red-400 shadow-md animate-pulse'
+                                          : 'bg-obsidian-800 hover:bg-obsidian-700 text-red-200 border-red-500/20'
+                                      }`}
+                                    >
+                                      {isCurrentlyPlaying ? (
+                                        <Pause className="w-3 h-3 text-white" />
+                                      ) : (
+                                        <Play className="w-3 h-3 text-red-400" />
+                                      )}
+                                      <span>
+                                        Slice #{chunk.seq} ({startSec}-{endSec}s)
+                                      </span>
+                                    </button>
+                                  );
+                                });
+                              })()}
                             </div>
                           </div>
                         )}

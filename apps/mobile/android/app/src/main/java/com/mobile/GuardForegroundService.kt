@@ -310,9 +310,10 @@ class GuardForegroundService : Service(), SensorEventListener {
             return
         }
         sm.unregisterListener(this)
-        // SENSOR_DELAY_GAME (~50Hz) reliably captures rapid panic shakes without missing peaks
-        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
-        Log.i(TAG, "Shake listener armed (threshold=${SHAKE_THRESHOLD_G}g, tau=${GRAVITY_FILTER_TAU_SEC}s)")
+        // SENSOR_DELAY_GAME (~50Hz) with maxReportLatencyUs=0 disables OEM sensor batching
+        // so rapid panic shakes fire immediately instead of getting buffered after swipe-away.
+        sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, 0)
+        Log.i(TAG, "Shake listener armed (threshold=${SHAKE_THRESHOLD_G}g, tau=${GRAVITY_FILTER_TAU_SEC}s, unbatched)")
     }
 
     private fun stopShakeListener() {

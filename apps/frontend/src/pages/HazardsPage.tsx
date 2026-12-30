@@ -173,11 +173,13 @@ export const HazardsPage: React.FC = () => {
   const handleConfirmResolution = async () => {
     if (!resolveTarget) return;
     setSubmittingResolution(true);
+    const trimmedNotes = resolutionNotes.trim();
+    const notesPayload = trimmedNotes.length > 0 ? trimmedNotes : undefined;
     try {
       if (resolveTarget.isBatch) {
         const ids = Array.from(selectedIds);
         const results = await Promise.allSettled(
-          ids.map((id) => reportService.moderateReport(id, 'resolved', resolutionNotes))
+          ids.map((id) => reportService.moderateReport(id, 'resolved', notesPayload))
         );
         const succeeded = new Set<string | number>();
         const failedIds = new Set<string | number>();
@@ -192,7 +194,11 @@ export const HazardsPage: React.FC = () => {
           setReports((prev) =>
             prev.map((r) =>
               succeeded.has(r.id)
-                ? { ...r, status: 'resolved', resolutionNotes }
+                ? {
+                    ...r,
+                    status: 'resolved',
+                    resolutionNotes: notesPayload ?? r.resolutionNotes,
+                  }
                 : r
             )
           );
@@ -209,7 +215,7 @@ export const HazardsPage: React.FC = () => {
           showToast('Failed to apply resolution to selected reports');
         }
       } else if (resolveTarget.id) {
-        const ok = await handleModerateSingle(resolveTarget.id, 'resolved', resolutionNotes);
+        const ok = await handleModerateSingle(resolveTarget.id, 'resolved', notesPayload);
         if (ok) {
           setResolveTarget(null);
           setResolutionNotes('');
@@ -264,8 +270,8 @@ export const HazardsPage: React.FC = () => {
 
   const handleCreateAdminHazard = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newHazardTitle.trim()) {
-      showToast('Please provide a hazard title');
+    if (newHazardTitle.trim().length < 3) {
+      showToast('Hazard title must be at least 3 characters');
       return;
     }
     if (!isValidCoord(newHazardLat, newHazardLng)) {

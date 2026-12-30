@@ -392,28 +392,28 @@ export function renderMailTemplate(
         `Scheduled review date: ${scheduledFor}`,
         ...(reason ? [`Reason provided: ${reason}`] : []),
         "",
-        "Your account remains active while pending review. You can cancel this request anytime before the scheduled date from Profile -> Account Security -> Cancel Deletion.",
+        `All active sessions have been signed out while your request is pending review. You can sign back in within ${graceDays} days to cancel this request via Profile -> Cancel Deletion Request.`,
         "",
         "Once approved and finalized, your profile, avatar, credentials, contacts, journeys, notifications, SOS audio, and chat media will be permanently removed or anonymized.",
         "",
-        "If you did NOT request this, sign in to cancel it immediately and change your password.",
+        `If you did NOT request this, sign back in within ${graceDays} days to cancel it immediately and change your password.`,
         "",
         SAFETY_FOOTER_TEXT,
       ].join("\n");
       const html = wrapHtml(
         "Account deletion requested",
-        `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">Hi ${safeName}, your request to delete your Safora account has entered a <strong>${graceDays}-day grace and review window</strong>.</p>
+        `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#334155;">Hi ${safeName}, your request to delete your Safora account has entered a <strong>${graceDays}-day grace and review window</strong>. All active sessions have been signed out while pending review.</p>
          ${renderDetailRows([
            { label: "Status", value: "Pending Admin Review" },
            { label: "Scheduled for", value: scheduledFor },
            ...(reason ? [{ label: "Reason", value: reason }] : []),
          ])}
-         ${renderCallout("Changed your mind? Open Safora and cancel anytime before the scheduled date via <strong>Profile → Cancel Deletion Request</strong>. Nothing has been deleted yet.", "warning")}
-         <p style="margin:12px 0 0;font-size:13px;line-height:1.5;color:#64748b;">If you did <strong>not</strong> make this request, cancel it in the app right away and update your password.</p>`,
+         ${renderCallout(`Changed your mind? Sign back in within <strong>${graceDays} days</strong> and cancel anytime via <strong>Profile &rarr; Cancel Deletion Request</strong>. Nothing has been deleted yet.`, "warning")}
+         <p style="margin:12px 0 0;font-size:13px;line-height:1.5;color:#64748b;">If you did <strong>not</strong> make this request, sign back in right away to cancel it and update your password.</p>`,
         {
           tone: "warning",
           badge: `${graceDays}-Day Grace Period`,
-          preheader: `Account deletion scheduled for ${scheduledFor}. Cancel anytime before then.`,
+          preheader: `Account deletion scheduled for ${scheduledFor}. Sign back in within ${graceDays} days to cancel.`,
         },
       );
       return { subject, text, html };

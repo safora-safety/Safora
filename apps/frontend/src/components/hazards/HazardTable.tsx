@@ -247,6 +247,16 @@ export const HazardTable: React.FC<HazardTableProps> = ({
 
                   {/* Actions */}
                   <td className="py-3 px-4 whitespace-nowrap text-right space-x-1.5">
+                    {report.status !== 'active' && (
+                      <button
+                        disabled={moderatingId === report.id || moderatingId === 'batch'}
+                        onClick={() => onModerateStatus(report.id, 'active')}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 font-semibold transition-colors disabled:opacity-50"
+                        title="Reopen / Approve Report as Active"
+                      >
+                        Reopen
+                      </button>
+                    )}
                     {report.status !== 'resolved' && (
                       <button
                         disabled={moderatingId === report.id || moderatingId === 'batch'}

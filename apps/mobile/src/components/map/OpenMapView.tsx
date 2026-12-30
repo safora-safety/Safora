@@ -549,7 +549,7 @@ const generateHtml = (
         if (t === 'clinic') return { bg: '#E11D48', glyph: '+', label: 'Clinic' };
         if (t === 'pharmacy') return { bg: '#0891B2', glyph: 'Rx', label: 'Pharmacy' };
         if (t === 'fire_station') return { bg: '#EA580C', glyph: 'F', label: 'Fire Station' };
-        if (t === 'fuel') return { bg: '#D97706', glyph: '⛽', label: 'Fuel Station' };
+        if (t === 'fuel') return { bg: '#D97706', glyph: 'G', label: 'Fuel Station' };
         if (t === 'transit') return { bg: '#7C3AED', glyph: 'T', label: 'Transit Station' };
         return { bg: '#0EA5E9', glyph: 'S', label: 'Safe Place' };
       }
@@ -638,6 +638,26 @@ const generateHtml = (
         if (m.icon === 'walk' || m.icon === 'walking') {
           var walkBg = sanitizeColor(m.color, '#4F46E5');
           htmlIcon = '<div class="walker-marker" style="background:' + walkBg + ';"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"></path><path d="M6 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2"></path></svg></div>';
+          iconSize = [36, 36];
+          iconAnchor = [18, 18];
+        } else if (m.icon === 'car') {
+          var carBg = sanitizeColor(m.color, '#4F46E5');
+          htmlIcon = '<div class="walker-marker" style="background:' + carBg + ';"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-5H7l-2 5v5z"></path><circle cx="7.5" cy="17.5" r="1.5"></circle><circle cx="16.5" cy="17.5" r="1.5"></circle><path d="M5 12h14"></path></svg></div>';
+          iconSize = [36, 36];
+          iconAnchor = [18, 18];
+        } else if (m.icon === 'bicycle') {
+          var bicycleBg = sanitizeColor(m.color, '#4F46E5');
+          htmlIcon = '<div class="walker-marker" style="background:' + bicycleBg + ';"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"></circle><circle cx="18.5" cy="17.5" r="3.5"></circle><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"></path></svg></div>';
+          iconSize = [36, 36];
+          iconAnchor = [18, 18];
+        } else if (m.icon === 'bike' || m.icon === 'motorcycle') {
+          var motoBg = sanitizeColor(m.color, '#4F46E5');
+          htmlIcon = '<div class="walker-marker" style="background:' + motoBg + ';"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="16.5" r="3"></circle><circle cx="18.5" cy="16.5" r="3"></circle><path d="M8.5 16.5h6l2-5.5h-4l-2 3H8"></path><path d="M14 7h4"></path></svg></div>';
+          iconSize = [36, 36];
+          iconAnchor = [18, 18];
+        } else if (m.icon === 'scooter') {
+          var scootBg = sanitizeColor(m.color, '#4F46E5');
+          htmlIcon = '<div class="walker-marker" style="background:' + scootBg + ';"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="17" r="2.5"></circle><circle cx="18" cy="17" r="2.5"></circle><path d="M8.5 17h7"></path><path d="M15.5 17L14 7h3"></path><path d="M6 14.5l1.5-2.5H11"></path></svg></div>';
           iconSize = [36, 36];
           iconAnchor = [18, 18];
         } else if (m.isUser) {

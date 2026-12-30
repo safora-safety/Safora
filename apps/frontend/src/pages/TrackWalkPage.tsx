@@ -227,6 +227,7 @@ export const TrackWalkPage: React.FC = () => {
         {
           attribution: 'Tiles &copy; Esri',
           maxZoom: 19,
+          className: 'dark-canvas-tiles',
         },
       ).addTo(mapRef.current);
     }

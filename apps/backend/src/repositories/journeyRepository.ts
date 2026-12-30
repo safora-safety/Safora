@@ -294,6 +294,8 @@ export class JourneyRepository {
         last_lng?: number;
         last_seen_at?: Date | string | null;
         deviated_at?: Date | string | null;
+        battery?: number | null;
+        speed?: number | null;
       }
     >
   > {
@@ -301,9 +303,18 @@ export class JourneyRepository {
       `SELECT j.*,
               u.name as user_name, u.phone as user_phone, u.email as user_email,
               ST_Y(j.last_location::geometry) as last_lat,
-              ST_X(j.last_location::geometry) as last_lng
+              ST_X(j.last_location::geometry) as last_lng,
+              lb.battery,
+              lb.speed
        FROM journeys j
        LEFT JOIN users u ON j.user_id = u.id
+       LEFT JOIN LATERAL (
+         SELECT jb.battery, jb.speed
+         FROM journey_breadcrumbs jb
+         WHERE jb.journey_id = j.id
+         ORDER BY jb.recorded_at DESC
+         LIMIT 1
+       ) lb ON TRUE
        WHERE j.status IN ('active', 'deviated')
        ORDER BY j.started_at DESC;`,
     );
@@ -331,23 +342,43 @@ export class JourneyRepository {
         user_email?: string;
         last_lat?: number;
         last_lng?: number;
+        battery?: number | null;
+        speed?: number | null;
       }
     >
   > {
     const query = status
       ? `SELECT j.*, u.name as user_name, u.phone as user_phone, u.email as user_email,
                 ST_Y(j.last_location::geometry) as last_lat,
-                ST_X(j.last_location::geometry) as last_lng
+                ST_X(j.last_location::geometry) as last_lng,
+                lb.battery,
+                lb.speed
          FROM journeys j
          LEFT JOIN users u ON j.user_id = u.id
+         LEFT JOIN LATERAL (
+           SELECT jb.battery, jb.speed
+           FROM journey_breadcrumbs jb
+           WHERE jb.journey_id = j.id
+           ORDER BY jb.recorded_at DESC
+           LIMIT 1
+         ) lb ON TRUE
          WHERE j.status = $2
          ORDER BY j.started_at DESC
          LIMIT $1 OFFSET $3;`
       : `SELECT j.*, u.name as user_name, u.phone as user_phone, u.email as user_email,
                 ST_Y(j.last_location::geometry) as last_lat,
-                ST_X(j.last_location::geometry) as last_lng
+                ST_X(j.last_location::geometry) as last_lng,
+                lb.battery,
+                lb.speed
          FROM journeys j
          LEFT JOIN users u ON j.user_id = u.id
+         LEFT JOIN LATERAL (
+           SELECT jb.battery, jb.speed
+           FROM journey_breadcrumbs jb
+           WHERE jb.journey_id = j.id
+           ORDER BY jb.recorded_at DESC
+           LIMIT 1
+         ) lb ON TRUE
          ORDER BY j.started_at DESC
          LIMIT $1 OFFSET $2;`;
     const params: any[] = status ? [limit, status, offset] : [limit, offset];
@@ -398,15 +429,31 @@ export class JourneyRepository {
 
   static async findActiveEscortForGuardian(
     guardianUserId: string | number,
+    journeyId?: string | number | null,
   ): Promise<any | null> {
+    const hasJourneyFilter = journeyId != null;
+    const params: any[] = hasJourneyFilter
+      ? [guardianUserId, Number(journeyId)]
+      : [guardianUserId];
+    const journeyFilter = hasJourneyFilter ? "AND j.id = $2" : "";
     const result = await db.query(
       `SELECT j.*,
               u.name as walker_name, u.phone as walker_phone, u.email as walker_email,
               ST_Y(j.last_location::geometry) as last_lat,
-              ST_X(j.last_location::geometry) as last_lng
+              ST_X(j.last_location::geometry) as last_lng,
+              lb.battery,
+              lb.speed
        FROM journeys j
        JOIN users u ON j.user_id = u.id
+       LEFT JOIN LATERAL (
+         SELECT jb.battery, jb.speed
+         FROM journey_breadcrumbs jb
+         WHERE jb.journey_id = j.id
+         ORDER BY jb.recorded_at DESC
+         LIMIT 1
+       ) lb ON TRUE
        WHERE j.status IN ('active', 'deviated')
+         ${journeyFilter}
          AND (
            j.trusted_contact_ids IS NULL
            OR $1 = ANY(j.trusted_contact_ids)
@@ -423,7 +470,7 @@ export class JourneyRepository {
          )
        ORDER BY j.started_at DESC
        LIMIT 1;`,
-      [guardianUserId],
+      params,
     );
     return result.rows[0] || null;
   }

@@ -132,19 +132,27 @@ export class JourneyService {
    * Fetch active escorting journey for current user (as a guardian).
    * Throws on transient network/server errors so callers never mistake an outage for "walk ended".
    */
-  static async getActiveEscortStrict(): Promise<any | null> {
+  static async getActiveEscortStrict(
+    journeyId?: string | number,
+  ): Promise<any | null> {
+    const query =
+      journeyId != null && String(journeyId).trim() !== ''
+        ? `?journeyId=${encodeURIComponent(String(journeyId))}`
+        : '';
     const res = await apiClient.get<
       ApiResponse<{ escort: any }> & { escort: any }
-    >('/journeys/escorting');
+    >(`/journeys/escorting${query}`);
     return res.data.escort ?? (res.data as any).data?.escort ?? null;
   }
 
   /**
    * Fetch active escorting journey for current user (as a guardian)
    */
-  static async getActiveEscort(): Promise<any | null> {
+  static async getActiveEscort(
+    journeyId?: string | number,
+  ): Promise<any | null> {
     try {
-      return await JourneyService.getActiveEscortStrict();
+      return await JourneyService.getActiveEscortStrict(journeyId);
     } catch {
       return null;
     }

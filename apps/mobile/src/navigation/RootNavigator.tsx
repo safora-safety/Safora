@@ -20,6 +20,7 @@ import { MainTabNavigator } from './MainTabNavigator';
 import { LanguageProvider } from '../i18n/LanguageContext';
 import { useTheme } from '../theme/ThemeContext';
 import { userNeedsTerms } from '../utils/authHelpers';
+import { flushPendingNotificationRoute } from '../utils/notificationRouter';
 
 export type RootStackParamList = {
   AccountSelect: undefined;
@@ -31,8 +32,24 @@ export type RootStackParamList = {
       }
     | undefined;
   Onboarding: undefined;
-  MainTabs: undefined;
-  Settings: undefined;
+  MainTabs:
+    | {
+        targetTab?: 'Home' | 'Map' | 'SafeWalk' | 'Chat' | 'Profile';
+        tabNavSeq?: number;
+        threadId?: string | number;
+        chatKind?: string;
+        chatRefId?: number;
+        chatPeerUserId?: number;
+        chatSenderName?: string;
+        chatNavSeq?: number;
+      }
+    | undefined;
+  Settings:
+    | {
+        openSupportReports?: boolean;
+        supportNavSeq?: number;
+      }
+    | undefined;
   Notifications: undefined;
   GuardianLive:
     | {
@@ -119,6 +136,10 @@ export const RootNavigator: React.FC = () => {
       prevAuthRef.current = isAuthenticated;
       prevIsGuestRef.current = isGuest;
       prevNeedsTermsRef.current = needsTerms;
+
+      if (isAuthenticated && !needsTerms) {
+        flushPendingNotificationRoute();
+      }
     }
   }, [isAuthenticated, isGuest, isHydrated, needsTerms, hasSeenOnboarding]);
 
@@ -147,7 +168,14 @@ export const RootNavigator: React.FC = () => {
 
   return (
     <LanguageProvider>
-      <NavigationContainer ref={navigationRef}>
+      <NavigationContainer
+        ref={navigationRef}
+        onReady={() => {
+          if (isAuthenticated && !needsTerms) {
+            flushPendingNotificationRoute();
+          }
+        }}
+      >
         <Stack.Navigator
           id="root"
           initialRouteName={initialRoute}

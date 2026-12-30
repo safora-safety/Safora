@@ -11,7 +11,12 @@ import { AccountDeletionService } from "../services/accountDeletionService";
 import { CloudinaryService } from "../services/cloudinaryService";
 import { MailService } from "../mail/mailService";
 import { SafetyCodesService } from "../services/safetyCodesService";
-import { disconnectUserSockets } from "../sockets/journeySocket";
+import {
+  disconnectUserSockets,
+  broadcastJourneyEnded,
+  evictUserFromChatRooms,
+  evictUserFromJourneyRooms,
+} from "../sockets/journeySocket";
 import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
 
@@ -262,7 +267,9 @@ export async function createUserByAdmin(
         password: rawPassword,
         role: rawRole,
         portalUrl:
-          process.env.ADMIN_PORTAL_URL || "https://safora-admin.onrender.com",
+          process.env.ADMIN_PORTAL_URL ||
+          process.env.ADMIN_WEB_URL ||
+          "https://safora-admin.onrender.com",
       },
       1,
     ).catch(() => {});
@@ -370,7 +377,9 @@ export async function updateUserRole(
             newRole: role,
             changedAt: new Date().toISOString(),
             portalUrl:
-              process.env.ADMIN_PORTAL_URL || "https://safora-admin.onrender.com",
+              process.env.ADMIN_PORTAL_URL ||
+              process.env.ADMIN_WEB_URL ||
+              "https://safora-admin.onrender.com",
           },
           2,
         ).catch(() => {});
@@ -1078,7 +1087,7 @@ export async function safeExit(
       `UPDATE journeys
        SET status = 'completed', ended_at = CURRENT_TIMESTAMP
        WHERE user_id = $1 AND status IN ('active', 'deviated')
-       RETURNING id;`,
+       RETURNING id, trusted_contact_ids;`,
       [userId],
     );
     const completedJourneyIds = journeysRes.rows.map((r: any) => Number(r.id));
@@ -1098,7 +1107,7 @@ export async function safeExit(
       `UPDATE trusted_contacts
        SET status = 'revoked', revoked_at = CURRENT_TIMESTAMP
        WHERE user_id = $1 AND status IN ('accepted', 'pending')
-       RETURNING id;`,
+       RETURNING id, guardian_user_id;`,
       [userId],
     );
 
@@ -1110,24 +1119,59 @@ export async function safeExit(
       [userId],
     );
 
+    let closedThreadIds: string[] = [];
     if (completedJourneyIds.length > 0) {
-      await client.query(
+      const threadsRes = await client.query(
         `UPDATE threads
          SET closed_at = COALESCE(closed_at, NOW() + INTERVAL '24 hours')
-         WHERE kind = 'journey' AND ref_id = ANY($1::int[]);`,
+         WHERE kind = 'journey' AND ref_id = ANY($1::int[])
+         RETURNING id;`,
         [completedJourneyIds],
       );
+      closedThreadIds = (threadsRes?.rows || []).map((r: any) => String(r.id));
     }
 
     await client.query("COMMIT");
 
+    const revokedGuardianIds = Array.from(
+      new Set(
+        [
+          ...(contactsRes.rows || []).map((r: any) => r.guardian_user_id),
+          ...(journeysRes.rows || []).flatMap((r: any) =>
+            Array.isArray(r.trusted_contact_ids) ? r.trusted_contact_ids : [],
+          ),
+        ]
+          .map((id) => Number(id))
+          .filter((id) => Number.isSafeInteger(id) && id > 0),
+      ),
+    );
+
     const cancelledCheckinIds = checkinsRes.rows.map((r: any) => Number(r.id));
-    for (const journeyId of completedJourneyIds) {
+    for (const jRow of journeysRes.rows) {
+      const journeyId = Number(jRow.id);
       JourneyService.clearDeviationSnooze(journeyId);
       WatchdogService.unregisterJourney(journeyId);
+      broadcastJourneyEnded({
+        journeyId,
+        userId,
+        status: "completed",
+        guardianUserIds:
+          Array.isArray(jRow.trusted_contact_ids) &&
+          jRow.trusted_contact_ids.length > 0
+            ? jRow.trusted_contact_ids
+            : revokedGuardianIds,
+      });
     }
     for (const checkinId of cancelledCheckinIds) {
       WatchdogService.unregisterCheckin(checkinId);
+    }
+    for (const guardianId of revokedGuardianIds) {
+      if (completedJourneyIds.length > 0) {
+        void evictUserFromJourneyRooms(guardianId, completedJourneyIds);
+      }
+      if (closedThreadIds.length > 0) {
+        void evictUserFromChatRooms(guardianId, closedThreadIds);
+      }
     }
 
     res.status(200).json({

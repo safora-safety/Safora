@@ -23,9 +23,19 @@ import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 interface ChatScreenProps {
   isFocused?: boolean;
+  incomingThread?: {
+    kind?: string;
+    refId?: number;
+    peerUserId?: number;
+    senderName?: string;
+    navSeq: number;
+  };
 }
 
-export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
+export const ChatScreen: React.FC<ChatScreenProps> = ({
+  isFocused = true,
+  incomingThread,
+}) => {
   const { colors, isDark } = useTheme();
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
@@ -40,9 +50,37 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
   const [busyId, setBusyId] = useState<number | null>(null);
   const loadReqIdRef = useRef(0);
   const [chatPeer, setChatPeer] = useState<{
-    userId: number;
+    userId?: number;
+    kind: 'direct' | 'journey' | 'sos';
+    refId?: number;
     name: string;
   } | null>(null);
+  const lastIncomingChatSeqRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!incomingThread?.navSeq || incomingThread.navSeq === lastIncomingChatSeqRef.current) {
+      return;
+    }
+    const k = incomingThread.kind === 'journey' || incomingThread.kind === 'sos'
+      ? incomingThread.kind
+      : 'direct';
+    if (k === 'direct' && incomingThread.peerUserId) {
+      lastIncomingChatSeqRef.current = incomingThread.navSeq;
+      const match = contacts.find(c => Number(c.userId) === Number(incomingThread.peerUserId));
+      setChatPeer({
+        kind: 'direct',
+        userId: Number(incomingThread.peerUserId),
+        name: match?.name || incomingThread.senderName || 'Chat',
+      });
+    } else if ((k === 'journey' || k === 'sos') && incomingThread.refId) {
+      lastIncomingChatSeqRef.current = incomingThread.navSeq;
+      setChatPeer({
+        kind: k,
+        refId: Number(incomingThread.refId),
+        name: incomingThread.senderName || (k === 'journey' ? 'Safe Walk Chat' : 'SOS Chat'),
+      });
+    }
+  }, [incomingThread, contacts]);
 
   const loadContacts = useCallback(
     async (isPull = false) => {
@@ -473,7 +511,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
                       ]}
                       activeOpacity={0.8}
                       onPress={() =>
-                        setChatPeer({ userId: c.userId, name: c.name })
+                        setChatPeer({ kind: 'direct', userId: c.userId, name: c.name })
                       }
                     >
                       <View
@@ -601,8 +639,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ isFocused = true }) => {
       {chatPeer && (
         <ChatThreadModal
           visible={Boolean(chatPeer)}
-          kind="direct"
-          peerUserId={chatPeer.userId}
+          kind={chatPeer.kind}
+          peerUserId={chatPeer.kind === 'direct' ? chatPeer.userId : undefined}
+          refId={chatPeer.kind !== 'direct' ? chatPeer.refId : undefined}
           title={chatPeer.name}
           onClose={() => setChatPeer(null)}
         />

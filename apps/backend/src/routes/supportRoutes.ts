@@ -15,6 +15,8 @@ import {
 } from "../middleware/rateLimiter";
 import { db } from "../config/database";
 import { AppError } from "../errors/AppError";
+import { SosRepository } from "../repositories/sosRepository";
+import { FirebaseService } from "../services/firebaseService";
 
 const supportCreateSchema = z.object({
   category: z
@@ -207,14 +209,19 @@ router.patch(
           ? null
           : String(req.body.adminNote).trim();
       const result = await db.query(
-        `UPDATE support_reports
-         SET status = $2,
-             admin_note = CASE WHEN $6::boolean THEN $3 ELSE admin_note END,
-             resolved_by = CASE WHEN $4::boolean THEN $5 ELSE NULL END,
-             resolved_at = CASE WHEN $4::boolean THEN COALESCE(resolved_at, NOW()) ELSE NULL END
-         WHERE id = $1
-         RETURNING id, user_id, category, subject, description, device_info, app_version,
-                   status, admin_note, resolved_by, resolved_at, created_at;`,
+        `WITH updated AS (
+           UPDATE support_reports
+           SET status = $2::varchar,
+               admin_note = CASE WHEN $6::boolean THEN $3::text ELSE admin_note END,
+               resolved_by = CASE WHEN $4::boolean THEN $5::integer ELSE NULL END,
+               resolved_at = CASE WHEN $4::boolean THEN COALESCE(resolved_at, NOW()) ELSE NULL END
+           WHERE id = $1::bigint
+           RETURNING id, user_id, category, subject, description, device_info, app_version,
+                     status, admin_note, resolved_by, resolved_at, created_at
+         )
+         SELECT updated.*, u.name AS user_name, u.email AS user_email
+         FROM updated
+         LEFT JOIN users u ON u.id = updated.user_id;`,
         [
           reportId,
           req.body.status,
@@ -227,6 +234,7 @@ router.patch(
       if (result.rows.length === 0) {
         throw new AppError("Support report not found", 404);
       }
+      const updatedReport = result.rows[0];
       await db
         .query(
           `INSERT INTO staff_audit_log (actor_id, action, target_type, target_id, metadata)
@@ -238,9 +246,77 @@ router.patch(
           ],
         )
         .catch(() => {});
+
+      // Notify reporting user on actionable status transitions (best-effort; never fail PATCH)
+      const shouldNotifyUser =
+        updatedReport.user_id != null &&
+        (req.body.status === "resolved" ||
+          req.body.status === "dismissed" ||
+          req.body.status === "in_progress");
+      if (shouldNotifyUser) {
+        const statusTitleMap: Record<string, string> = {
+          resolved: "Support Report Resolved",
+          dismissed: "Support Report Dismissed",
+          in_progress: "Support Report Updated",
+        };
+        const statusLabelMap: Record<string, string> = {
+          resolved: "resolved",
+          dismissed: "dismissed",
+          in_progress: "in progress",
+        };
+        const title =
+          statusTitleMap[req.body.status] || "Support Report Updated";
+        const statusLabel =
+          statusLabelMap[req.body.status] || String(req.body.status);
+        const rawNote = updatedReport.admin_note
+          ? String(updatedReport.admin_note).trim()
+          : "";
+        const noteSnippet = rawNote
+          ? ` Note: ${rawNote.slice(0, 140)}${rawNote.length > 140 ? "…" : ""}`
+          : "";
+        const body = `Your report "${updatedReport.subject}" is now ${statusLabel}.${noteSnippet}`;
+
+        await SosRepository.createNotification({
+          userId: updatedReport.user_id,
+          senderId: req.user?.id ?? null,
+          senderName: "Safora Support",
+          type: "support_update",
+          title,
+          body,
+          isTest: false,
+        }).catch(() => {});
+
+        try {
+          const tokenRes = await db.query(
+            `SELECT fcm_token FROM users WHERE id = $1 AND fcm_token IS NOT NULL LIMIT 1;`,
+            [updatedReport.user_id],
+          );
+          const fcmToken = tokenRes.rows?.[0]?.fcm_token;
+          if (fcmToken) {
+            await FirebaseService.sendSafetyAlert([fcmToken], {
+              title,
+              body,
+              data: {
+                type: "SUPPORT_UPDATE",
+                reportId: String(updatedReport.id),
+                status: String(updatedReport.status),
+              },
+              color:
+                req.body.status === "resolved"
+                  ? "#10B981"
+                  : req.body.status === "dismissed"
+                    ? "#64748B"
+                    : "#38BDF8",
+            });
+          }
+        } catch {
+          // Best-effort FCM push; never fail admin PATCH
+        }
+      }
+
       res.status(200).json({
         success: true,
-        report: serializeSupportReport(result.rows[0], false),
+        report: serializeSupportReport(updatedReport, false),
       });
     } catch (err) {
       next(err);

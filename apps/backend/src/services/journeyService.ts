@@ -854,6 +854,7 @@ export class JourneyService {
         latitude: lat,
         longitude: lng,
         batteryPercentage: level,
+        journeyId: jId,
         isTest: false,
       }).catch(() => {});
       if (g.fcm_token) fcmTokens.push(g.fcm_token);
@@ -876,6 +877,7 @@ export class JourneyService {
         data: {
           type: "LOW_BATTERY",
           journeyId: String(jId),
+          walkerName,
           batteryLevel: String(level),
           latitude: String(lat),
           longitude: String(lng),
@@ -931,9 +933,12 @@ export class JourneyService {
 
   static async getActiveEscortForGuardian(
     guardianUserId: string | number,
+    journeyId?: string | number | null,
   ): Promise<any | null> {
-    const row =
-      await JourneyRepository.findActiveEscortForGuardian(guardianUserId);
+    const row = await JourneyRepository.findActiveEscortForGuardian(
+      guardianUserId,
+      journeyId,
+    );
     if (!row) return null;
 
     const realLat =
@@ -962,6 +967,8 @@ export class JourneyService {
         latitude: realLat,
         longitude: realLng,
       },
+      battery: row.battery != null ? Number(row.battery) : null,
+      speed: row.speed != null ? Number(row.speed) : null,
       status: row.status,
       type: row.type === "walk_with_me" ? "walk_with_me" : "safe_walk",
       mode:

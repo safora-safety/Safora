@@ -608,6 +608,7 @@ export class SosService {
           ackedByUserId: actorUserId,
           ackedByName: "Operations Staff",
           isTest: Boolean(alert.isTest),
+          guardianUserIds,
         });
       }
     }
@@ -715,15 +716,44 @@ export class SosService {
       });
     }
 
-    // Non-blocking email notice to walker when guardian accepts or declines
+    // Non-blocking in-app, push & email notice to walker when guardian accepts or declines
     Promise.all([
       UserRepository.findById(updated.user_id),
       UserRepository.findById(guardianUserId),
     ])
       .then(([ward, guardian]) => {
-        if (!ward?.email) return undefined;
         const guardianName = guardian?.name || updated.name || "Your contact";
-        if (action === "accept") {
+        const isAccept = action === "accept";
+        const notifTitle = isAccept
+          ? "Guardian Request Accepted"
+          : "Guardian Request Declined";
+        const notifBody = isAccept
+          ? `${guardianName} accepted your Safety Guardian invite and will receive your Safe Walk updates and SOS alerts.`
+          : `${guardianName} declined your Safety Guardian request.`;
+
+        SosRepository.createNotification({
+          userId: updated.user_id,
+          senderId: guardianUserId,
+          senderName: guardianName,
+          type: isAccept ? "guardian_accepted" : "guardian_declined",
+          title: notifTitle,
+          body: notifBody,
+        }).catch(() => {});
+
+        if (ward?.fcm_token) {
+          FirebaseService.sendSafetyAlert([ward.fcm_token], {
+            title: notifTitle,
+            body: notifBody,
+            data: {
+              type: isAccept ? "GUARDIAN_ACCEPTED" : "GUARDIAN_DECLINED",
+              contactId: String(contactId),
+            },
+            color: isAccept ? "#10B981" : "#EF4444",
+          }).catch(() => {});
+        }
+
+        if (!ward?.email) return undefined;
+        if (isAccept) {
           return MailService.enqueue(
             "guardian-accepted",
             ward.email,

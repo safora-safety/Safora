@@ -24,5 +24,7 @@ object FlavorCapabilities {
 
     fun isVolumeTriggerEnabled(context: Context): Boolean = false
 
+    fun isQuickSosButtonEnabled(context: Context): Boolean = false
+
     fun openAccessibilitySettings(context: Context): Boolean = false
 }

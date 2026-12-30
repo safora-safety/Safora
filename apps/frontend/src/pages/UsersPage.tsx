@@ -140,15 +140,7 @@ export const UsersPage: React.FC = () => {
       setCurrentPage(1);
       loadData();
     } catch (err: any) {
-      if (err?.userCreated) {
-        setShowCreateModal(false);
-        setCreateForm({ name: '', email: '', phone: '', password: '', role: 'user' });
-        setCurrentPage(1);
-        loadData();
-        showToast(err.message);
-      } else {
-        showToast(err.response?.data?.message || err.message || 'Failed to create user', 'error');
-      }
+      showToast(err.response?.data?.message || err.message || 'Failed to create user', 'error');
     } finally {
       setCreateLoading(false);
     }

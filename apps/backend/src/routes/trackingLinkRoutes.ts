@@ -54,6 +54,7 @@ function parsePosInt(raw: string | string[], label: string): number {
 function getWebTrackingBaseUrl(): string {
   const raw = (
     process.env.TRACKING_WEB_BASE_URL ||
+    process.env.ADMIN_PORTAL_URL ||
     process.env.ADMIN_WEB_URL ||
     "https://safora-admin.onrender.com"
   )

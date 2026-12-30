@@ -178,6 +178,10 @@ export async function updateAbuseFlag(
       Number(req.user.id),
     );
     if (!flag) {
+      const existing = await AbuseFlagRepository.findById(id);
+      if (existing && existing.status !== "open") {
+        throw new AppError("Abuse flag has already been reviewed", 409);
+      }
       throw new AppError("Abuse flag not found", 404);
     }
 

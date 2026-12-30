@@ -43,7 +43,7 @@ export const SafeWalksPage: React.FC = () => {
 
   // Corridor Detail Modal State
   const [selectedJourney, setSelectedJourney] = useState<ActiveJourney | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [updatingId, setUpdatingId] = useState<string | number | null>(null);
   const [corridorThresholdMeters, setCorridorThresholdMeters] = useState<number>(150);
 
@@ -52,11 +52,11 @@ export const SafeWalksPage: React.FC = () => {
   const journeysReqSeqRef = useRef(0);
   const pingAudioCtxRef = useRef<AudioContext | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message: msg, type });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
-      setToastMessage(null);
+      setToast(null);
       toastTimerRef.current = null;
     }, 3500);
   };
@@ -290,10 +290,10 @@ export const SafeWalksPage: React.FC = () => {
       if (selectedJourney && String(selectedJourney.id) === String(journeyId)) {
         setSelectedJourney((prev) => (prev ? { ...prev, ...updated, status: newStatus } : null));
       }
-      showToast(`Journey #${journeyId} status updated to '${newStatus.toUpperCase()}'!`);
+      showToast(`Journey #${journeyId} status updated to '${newStatus.toUpperCase()}'!`, 'success');
     } catch (err) {
       console.error('Failed to update journey status:', err);
-      showToast(`Failed to update status for Journey #${journeyId}`);
+      showToast(`Failed to update status for Journey #${journeyId}`, 'error');
     } finally {
       setUpdatingId(null);
     }
@@ -328,7 +328,7 @@ export const SafeWalksPage: React.FC = () => {
       await navigator.clipboard.writeText(url);
       showToast(`Tracking link for Session #${journeyId} copied to clipboard!`);
     } catch {
-      showToast('Could not copy link — clipboard access denied by browser.');
+      showToast('Could not copy link — clipboard access denied by browser.', 'error');
     }
   };
 
@@ -406,10 +406,20 @@ export const SafeWalksPage: React.FC = () => {
   return (
     <div className="p-3 sm:p-6 space-y-4 sm:space-y-6 relative max-w-full">
       {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-[10100] bg-indigo-600 text-white px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 border border-indigo-400">
-          <Sparkles className="w-4 h-4 text-indigo-200" />
-          <span>{toastMessage}</span>
+      {toast && (
+        <div
+          className={`fixed bottom-6 right-6 z-[10100] text-white px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 border ${
+            toast.type === 'error'
+              ? 'bg-red-600 border-red-400'
+              : 'bg-emerald-600 border-emerald-400'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-red-100" />
+          ) : (
+            <Sparkles className="w-4 h-4 text-emerald-100" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
@@ -987,8 +997,9 @@ export const SafeWalksPage: React.FC = () => {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <button
                   type="button"
+                  disabled={updatingId === selectedJourney.id}
                   onClick={() => handleUpdateStatus(selectedJourney.id, 'active')}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors ${selectedJourney.status === 'active'
+                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectedJourney.status === 'active'
                       ? 'bg-emerald-600 text-white'
                       : 'bg-obsidian-900 hover:bg-emerald-950/60 text-emerald-400 border border-emerald-500/30'
                     }`}
@@ -997,8 +1008,9 @@ export const SafeWalksPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  disabled={updatingId === selectedJourney.id}
                   onClick={() => handleUpdateStatus(selectedJourney.id, 'deviated')}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors ${selectedJourney.status === 'deviated'
+                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectedJourney.status === 'deviated'
                       ? 'bg-red-600 text-white'
                       : 'bg-obsidian-900 hover:bg-red-950/60 text-red-400 border border-red-500/30'
                     }`}
@@ -1007,8 +1019,9 @@ export const SafeWalksPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  disabled={updatingId === selectedJourney.id}
                   onClick={() => handleUpdateStatus(selectedJourney.id, 'completed')}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors ${selectedJourney.status === 'completed'
+                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectedJourney.status === 'completed'
                       ? 'bg-blue-600 text-white'
                       : 'bg-obsidian-900 hover:bg-blue-950/60 text-blue-400 border border-blue-500/30'
                     }`}
@@ -1017,8 +1030,9 @@ export const SafeWalksPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  disabled={updatingId === selectedJourney.id}
                   onClick={() => handleUpdateStatus(selectedJourney.id, 'cancelled')}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors ${selectedJourney.status === 'cancelled'
+                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectedJourney.status === 'cancelled'
                       ? 'bg-amber-600 text-white'
                       : 'bg-obsidian-900 hover:bg-amber-950/60 text-amber-400 border border-amber-500/30'
                     }`}

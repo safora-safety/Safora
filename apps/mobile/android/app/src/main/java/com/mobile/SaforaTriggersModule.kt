@@ -184,6 +184,11 @@ class SaforaTriggersModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun isQuickSosButtonEnabled(promise: Promise) {
+        promise.resolve(FlavorCapabilities.isQuickSosButtonEnabled(reactContext))
+    }
+
+    @ReactMethod
     fun openAccessibilitySettings(promise: Promise) {
         promise.resolve(FlavorCapabilities.openAccessibilitySettings(reactContext))
     }

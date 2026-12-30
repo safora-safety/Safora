@@ -90,6 +90,33 @@ export async function evictUserFromChatRooms(
   }
 }
 
+export async function evictUserFromJourneyRooms(
+  userId: string | number,
+  journeyIds?: (string | number)[],
+): Promise<void> {
+  if (!socketServerInstance) return;
+  try {
+    const sockets = await socketServerInstance
+      .in(`user:${userId}`)
+      .fetchSockets();
+    for (const s of sockets) {
+      if (journeyIds && journeyIds.length > 0) {
+        for (const jid of journeyIds) {
+          s.leave(`journey:${jid}`);
+        }
+      } else {
+        for (const room of s.rooms) {
+          if (room.startsWith("journey:")) {
+            s.leave(room);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[Socket.IO] Failed evicting user from journey rooms:", err);
+  }
+}
+
 export function broadcastSosStatus(data: {
   alertId: string | number;
   userId: string | number | null;

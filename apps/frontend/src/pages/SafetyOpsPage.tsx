@@ -14,6 +14,7 @@ import {
   UserX,
   RotateCcw,
   Map as MapIcon,
+  Pencil,
 } from 'lucide-react';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
@@ -79,6 +80,7 @@ export const SafetyOpsPage: React.FC = () => {
   const [stopLat, setStopLat] = useState('30.3165');
   const [stopLng, setStopLng] = useState('78.0322');
   const [creatingStop, setCreatingStop] = useState(false);
+  const [editingStopId, setEditingStopId] = useState<number | null>(null);
 
   // Audit Log state
   const [auditEntries, setAuditEntries] = useState<MedicalCardAuditLogItem[]>([]);
@@ -400,36 +402,81 @@ export const SafetyOpsPage: React.FC = () => {
     }
   };
 
+  const resetStopForm = () => {
+    setEditingStopId(null);
+    setStopName('');
+    setStopCategory('campus_helpdesk');
+    setStopAddress('');
+    setStopPhone('');
+    setStopHours('24/7');
+    setStopHelpNote('');
+    setStopLat('30.3165');
+    setStopLng('78.0322');
+  };
+
+  const handleStartEditStop = (stop: SafeStopRecord) => {
+    setEditingStopId(stop.id);
+    setStopName(stop.name || '');
+    setStopCategory(stop.category || 'campus_helpdesk');
+    setStopAddress(stop.address || '');
+    setStopPhone(stop.phone || '');
+    setStopHours(stop.openingHours || '24/7');
+    setStopHelpNote(stop.helpNote || '');
+    setStopLat(String(stop.latitude));
+    setStopLng(String(stop.longitude));
+  };
+
   const handleCreateStop = async (e: React.FormEvent) => {
     e.preventDefault();
     if (stopName.trim().length < 2 || !isValidCoord(stopLat, stopLng)) {
       showToast('error', 'Stop name (at least 2 characters) and valid coordinates are required.');
       return;
     }
+    const trimmedPhone = stopPhone.trim();
+    if (trimmedPhone.length > 0 && !/^[+()\d\s-]{7,30}$/.test(trimmedPhone)) {
+      showToast('error', 'Phone number must be 7–30 characters (digits, +, -, (), spaces).');
+      return;
+    }
     const lat = Number(stopLat);
     const lng = Number(stopLng);
     setCreatingStop(true);
     try {
-      const created = await environmentService.createSafeStop({
-        name: stopName.trim(),
-        category: stopCategory.trim() || null,
-        address: stopAddress.trim() || null,
-        phone: stopPhone.trim() || null,
-        openingHours: stopHours.trim() || null,
-        helpNote: stopHelpNote.trim() || null,
-        latitude: lat,
-        longitude: lng,
-      });
-      setSafeStops((prev) => [created, ...prev]);
-      setStopName('');
-      setStopAddress('');
-      setStopPhone('');
-      setStopHelpNote('');
-      showToast('success', `Verified Safe Stop "${created.name}" created.`);
+      if (editingStopId !== null) {
+        const updated = await environmentService.updateSafeStop(editingStopId, {
+          name: stopName.trim(),
+          category: stopCategory.trim() || null,
+          address: stopAddress.trim() || null,
+          phone: trimmedPhone || null,
+          openingHours: stopHours.trim() || null,
+          helpNote: stopHelpNote.trim() || null,
+        });
+        setSafeStops((prev) =>
+          prev.map((s) => (s.id === editingStopId ? updated : s)),
+        );
+        resetStopForm();
+        showToast('success', `Verified Safe Stop "${updated.name}" updated.`);
+      } else {
+        const created = await environmentService.createSafeStop({
+          name: stopName.trim(),
+          category: stopCategory.trim() || null,
+          address: stopAddress.trim() || null,
+          phone: trimmedPhone || null,
+          openingHours: stopHours.trim() || null,
+          helpNote: stopHelpNote.trim() || null,
+          latitude: lat,
+          longitude: lng,
+        });
+        setSafeStops((prev) => [created, ...prev]);
+        resetStopForm();
+        showToast('success', `Verified Safe Stop "${created.name}" created.`);
+      }
     } catch (err: any) {
       showToast(
         'error',
-        err?.response?.data?.message || 'Failed to create verified safe stop.',
+        err?.response?.data?.message ||
+          (editingStopId !== null
+            ? 'Failed to update verified safe stop.'
+            : 'Failed to create verified safe stop.'),
       );
     } finally {
       setCreatingStop(false);
@@ -595,6 +642,11 @@ export const SafetyOpsPage: React.FC = () => {
             <div className="flex items-center gap-2 text-sm font-bold text-white">
               <PlusCircle className="w-4 h-4 text-indigo-400" />
               <span>Publish Manual Advisory</span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+              <span>Publishing immediately sends a push notification to subscribed mobile users.</span>
             </div>
 
             <div className="space-y-3 text-xs">
@@ -826,9 +878,28 @@ export const SafetyOpsPage: React.FC = () => {
             onSubmit={handleCreateStop}
             className="lg:col-span-5 p-6 rounded-2xl bg-obsidian-850 border border-white/10 space-y-4 shadow-xl h-fit"
           >
-            <div className="flex items-center gap-2 text-sm font-bold text-white">
-              <PlusCircle className="w-4 h-4 text-emerald-400" />
-              <span>Add Verified Safe Stop</span>
+            <div className="flex items-center justify-between gap-2 text-sm font-bold text-white">
+              <div className="flex items-center gap-2">
+                {editingStopId !== null ? (
+                  <Pencil className="w-4 h-4 text-indigo-400" />
+                ) : (
+                  <PlusCircle className="w-4 h-4 text-emerald-400" />
+                )}
+                <span>
+                  {editingStopId !== null
+                    ? `Edit Safe Stop #${editingStopId}`
+                    : 'Add Verified Safe Stop'}
+                </span>
+              </div>
+              {editingStopId !== null && (
+                <button
+                  type="button"
+                  onClick={resetStopForm}
+                  className="text-[11px] font-mono text-gray-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
 
             <div className="space-y-3 text-xs">
@@ -914,9 +985,10 @@ export const SafetyOpsPage: React.FC = () => {
                     type="number"
                     step="any"
                     required
+                    disabled={editingStopId !== null}
                     value={stopLat}
                     onChange={(e) => setStopLat(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none disabled:opacity-50"
                   />
                 </div>
                 <div>
@@ -925,29 +997,44 @@ export const SafetyOpsPage: React.FC = () => {
                     type="number"
                     step="any"
                     required
+                    disabled={editingStopId !== null}
                     value={stopLng}
                     onChange={(e) => setStopLng(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none"
+                    className="w-full px-3 py-2 rounded-xl bg-obsidian-900 border border-white/10 text-white font-mono outline-none disabled:opacity-50"
                   />
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setMapPickerTarget('stop')}
-                className="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <MapIcon className="w-3.5 h-3.5 text-emerald-300" />
-                <span>Pick Safe Stop on Map</span>
-              </button>
+              {editingStopId === null ? (
+                <button
+                  type="button"
+                  onClick={() => setMapPickerTarget('stop')}
+                  className="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 font-mono text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <MapIcon className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Pick Safe Stop on Map</span>
+                </button>
+              ) : (
+                <p className="text-[10px] font-mono text-gray-500">
+                  Coordinates are fixed after creation. Deactivate and create a new stop to relocate.
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
               disabled={creatingStop}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-colors disabled:opacity-50"
+              className={`w-full py-2.5 rounded-xl text-white font-semibold text-xs transition-colors disabled:opacity-50 ${
+                editingStopId !== null
+                  ? 'bg-indigo-600 hover:bg-indigo-500'
+                  : 'bg-emerald-600 hover:bg-emerald-500'
+              }`}
             >
-              {creatingStop ? 'Saving...' : 'Create Verified Safe Stop'}
+              {creatingStop
+                ? 'Saving...'
+                : editingStopId !== null
+                  ? 'Save Safe Stop Changes'
+                  : 'Create Verified Safe Stop'}
             </button>
           </form>
 
@@ -1064,18 +1151,29 @@ export const SafetyOpsPage: React.FC = () => {
                         <h3 className="text-sm font-bold text-white">{stop.name}</h3>
                       </div>
 
-                      <button
-                        onClick={() => handleToggleStopActive(stop)}
-                        disabled={togglingStopId === stop.id}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-50 shrink-0 ${
-                          stop.isActive
-                            ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-300'
-                            : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-300'
-                        }`}
-                      >
-                        <Power className="w-3.5 h-3.5" />
-                        <span>{stop.isActive ? 'Deactivate' : 'Activate'}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditStop(stop)}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-500/30 text-indigo-300 transition-colors"
+                          title="Edit safe stop"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          onClick={() => handleToggleStopActive(stop)}
+                          disabled={togglingStopId === stop.id}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-50 shrink-0 ${
+                            stop.isActive
+                              ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-300'
+                              : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-300'
+                          }`}
+                        >
+                          <Power className="w-3.5 h-3.5" />
+                          <span>{stop.isActive ? 'Deactivate' : 'Activate'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div className="text-xs text-gray-300 space-y-0.5">

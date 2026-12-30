@@ -14,10 +14,11 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SafetyCheckin, ScheduledWalk } from '@safora/shared-types';
+import { SafetyCheckin, ScheduledWalk, TrustedContact } from '@safora/shared-types';
 import { useTheme } from '../../theme/ThemeContext';
 import { Feather } from '../common/Icon';
 import { CheckinService } from '../../services/checkinService';
+import { SosService } from '../../services/sosService';
 import { triggerHapticPattern } from '../../utils/haptics';
 import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 
@@ -48,6 +49,9 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
   const [checkins, setCheckins] = useState<SafetyCheckin[]>([]);
   const [reason, setReason] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(30);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [acceptedGuardians, setAcceptedGuardians] = useState<TrustedContact[]>([]);
+  const [selectedContactIds, setSelectedContactIds] = useState<(string | number)[]>([]);
 
   // TRK-13 Scheduled Walks state
   const [scheduledWalks, setScheduledWalks] = useState<ScheduledWalk[]>([]);
@@ -55,17 +59,31 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
   const [timeOfDay, setTimeOfDay] = useState('21:00');
   const [scheduleTimeError, setScheduleTimeError] = useState<string | null>(null);
   const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [editingWalkId, setEditingWalkId] = useState<string | number | null>(null);
 
   const loadData = async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [cList, sList] = await Promise.all([
+      const [cList, sList, contactsList] = await Promise.all([
         CheckinService.listCheckins(),
         CheckinService.listScheduledWalks(),
+        SosService.getContacts().catch(() => [] as TrustedContact[]),
       ]);
       setCheckins(cList);
       setScheduledWalks(sList);
+      setAcceptedGuardians(
+        (contactsList || []).filter(c => {
+          const idStr = String(c.id);
+          return (
+            c.status === 'accepted' &&
+            !idStr.startsWith('police-') &&
+            !idStr.startsWith('ambulance-') &&
+            Number.isFinite(Number(c.id)) &&
+            Number(c.id) > 0
+          );
+        }),
+      );
     } catch (err: any) {
       setLoadError(
         err?.response?.data?.message ||
@@ -80,9 +98,40 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
     if (visible) {
       setActiveTab(initialTab || 'timer');
       setScheduleTimeError(null);
+      setEditingWalkId(null);
+      setNowMs(Date.now());
       loadData();
     }
   }, [visible, initialTab]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const hasActive = checkins.some(c => c.status === 'active');
+    if (!hasActive) return;
+    const ticker = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(ticker);
+  }, [visible, checkins]);
+
+  const formatCountdown = (dueAt: string) => {
+    const remainingSec = Math.floor((new Date(dueAt).getTime() - nowMs) / 1000);
+    if (!Number.isFinite(remainingSec)) return '--:--';
+    if (remainingSec <= 0) return 'DUE NOW';
+    const hrs = Math.floor(remainingSec / 3600);
+    const mins = Math.floor((remainingSec % 3600) / 60);
+    const secs = remainingSec % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const toggleContact = (id: string | number) => {
+    setSelectedContactIds(prev =>
+      prev.some(x => String(x) === String(id))
+        ? prev.filter(x => String(x) !== String(id))
+        : [...prev, id],
+    );
+  };
 
   const handleStartCheckin = async () => {
     setBusy(true);
@@ -90,9 +139,14 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
       const created = await CheckinService.startCheckin({
         reason: reason.trim().slice(0, 30) || undefined,
         durationMinutes,
+        ...(selectedContactIds.length > 0
+          ? { contactIds: selectedContactIds }
+          : {}),
       });
       setCheckins(prev => [created, ...prev]);
       setReason('');
+      setSelectedContactIds([]);
+      setNowMs(Date.now());
       triggerHapticPattern('checkin');
       Alert.alert(
         'Check-in Timer Started',
@@ -178,6 +232,26 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
     );
   };
 
+  const handleStartEditScheduled = (walk: ScheduledWalk) => {
+    setEditingWalkId(walk.id);
+    setDestLabel(walk.destinationLabel || '');
+    setTimeOfDay(walk.timeOfDay || '21:00');
+    setDays(
+      Array.isArray(walk.dayOfWeek) && walk.dayOfWeek.length > 0
+        ? [...walk.dayOfWeek].sort()
+        : [1, 2, 3, 4, 5],
+    );
+    setScheduleTimeError(null);
+  };
+
+  const handleCancelEditScheduled = () => {
+    setEditingWalkId(null);
+    setDestLabel('');
+    setTimeOfDay('21:00');
+    setDays([1, 2, 3, 4, 5]);
+    setScheduleTimeError(null);
+  };
+
   const handleCreateScheduledWalk = async () => {
     const trimmedTime = timeOfDay.trim();
     if (!TIME_24H_REGEX.test(trimmedTime)) {
@@ -189,17 +263,29 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
     setScheduleTimeError(null);
     setBusy(true);
     try {
-      const created = await CheckinService.createScheduledWalk({
-        destinationLabel: destLabel.trim() || 'Evening Commute',
-        dayOfWeek: days,
-        timeOfDay: trimmedTime,
-        active: true,
-      });
-      setScheduledWalks(prev => [created, ...prev]);
-      setDestLabel('');
+      if (editingWalkId !== null) {
+        const updated = await CheckinService.updateScheduledWalk(editingWalkId, {
+          destinationLabel: destLabel.trim() || 'Evening Commute',
+          dayOfWeek: days,
+          timeOfDay: trimmedTime,
+        });
+        setScheduledWalks(prev =>
+          prev.map(w => (String(w.id) === String(editingWalkId) ? updated : w)),
+        );
+        handleCancelEditScheduled();
+      } else {
+        const created = await CheckinService.createScheduledWalk({
+          destinationLabel: destLabel.trim() || 'Evening Commute',
+          dayOfWeek: days,
+          timeOfDay: trimmedTime,
+          active: true,
+        });
+        setScheduledWalks(prev => [created, ...prev]);
+        setDestLabel('');
+      }
     } catch (err: any) {
       Alert.alert(
-        'Could Not Save Schedule',
+        editingWalkId !== null ? 'Could Not Update Schedule' : 'Could Not Save Schedule',
         err?.response?.data?.message || 'Please check your connection and try again.',
       );
     } finally {
@@ -430,6 +516,49 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                     );
                   })}
                 </View>
+                {acceptedGuardians.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
+                      Notify Guardians (optional — defaults to all accepted)
+                    </Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {acceptedGuardians.map(g => {
+                        const selected = selectedContactIds.some(
+                          id => String(id) === String(g.id),
+                        );
+                        return (
+                          <TouchableOpacity
+                            key={String(g.id)}
+                            onPress={() => toggleContact(g.id)}
+                            style={[
+                              styles.presetChip,
+                              {
+                                flex: 0,
+                                paddingHorizontal: 10,
+                                paddingVertical: 6,
+                                backgroundColor: selected
+                                  ? 'rgba(16, 185, 129, 0.18)'
+                                  : colors.backgroundCard,
+                                borderColor: selected ? '#10B981' : colors.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={{
+                                color: selected ? '#10B981' : colors.textSecondary,
+                                fontSize: 11.5,
+                                fontWeight: '700',
+                              }}
+                            >
+                              {selected ? '✓ ' : ''}
+                              {(g.name || 'Guardian').split(' ')[0]}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
                 <TouchableOpacity
                   style={[
                     styles.primaryBtn,
@@ -470,8 +599,18 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                         <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 14 }}>
                           {item.reason || 'Safety Check-in'}
                         </Text>
-                        <Text style={{ color: '#10B981', fontWeight: '800', fontSize: 11 }}>
-                          DUE {dueTime}
+                        <Text
+                          style={{
+                            color:
+                              new Date(item.dueAt).getTime() <= nowMs
+                                ? '#EF4444'
+                                : '#10B981',
+                            fontWeight: '800',
+                            fontSize: 11.5,
+                            fontVariant: ['tabular-nums'],
+                          }}
+                        >
+                          {formatCountdown(item.dueAt)} · {dueTime}
                         </Text>
                       </View>
                       <Text style={{ color: colors.textMuted, fontSize: 11 }}>
@@ -533,9 +672,20 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                   },
                 ]}
               >
-                <Text style={[styles.sectionLabel, { color: colors.textPrimary }]}>
-                  Add Recurring Walk Reminder
-                </Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[styles.sectionLabel, { color: colors.textPrimary }]}>
+                    {editingWalkId !== null
+                      ? 'Edit Recurring Walk Reminder'
+                      : 'Add Recurring Walk Reminder'}
+                  </Text>
+                  {editingWalkId !== null && (
+                    <TouchableOpacity onPress={handleCancelEditScheduled}>
+                      <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '700' }}>
+                        Cancel Edit
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
                 <View
                   style={{
                     flexDirection: 'row',
@@ -655,7 +805,9 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                   onPress={handleCreateScheduledWalk}
                 >
                   <Feather name="calendar" size={14} color="#FFFFFF" />
-                  <Text style={styles.primaryBtnText}>Save Schedule</Text>
+                  <Text style={styles.primaryBtnText}>
+                    {editingWalkId !== null ? 'Update Schedule' : 'Save Schedule'}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
@@ -695,6 +847,13 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                       trackColor={{ false: '#334155', true: colors.primary }}
                       thumbColor="#FFFFFF"
                     />
+                    <TouchableOpacity
+                      onPress={() => handleStartEditScheduled(walk)}
+                      style={{ padding: 6 }}
+                      accessibilityLabel="Edit scheduled walk"
+                    >
+                      <Feather name="edit-2" size={15} color={colors.primary} />
+                    </TouchableOpacity>
                     <TouchableOpacity
                       onPress={() => handleDeleteScheduled(walk.id)}
                       style={{ padding: 6 }}

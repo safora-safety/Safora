@@ -301,7 +301,7 @@ export const DashboardPage: React.FC = () => {
               Live Geospatial Operations Map
             </h2>
             <span className="text-xs text-indigo-400 font-mono">
-              {mapHazards.length} hazards &bull; {activeJourneys.length} Safe Walks
+              {mapHazards.length} hazards &bull; {unresolvedSosAlerts.length} active SOS
             </span>
           </div>
 
