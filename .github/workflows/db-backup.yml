@@ -49,8 +49,16 @@ jobs:
           DUMP_FILE="safora_${STAMP}.dump"
           ENC_FILE="${DUMP_FILE}.gpg"
 
+          # Strip Node.js-only query param `uselibpqcompat` that libpq pg_dump rejects
+          CLEAN_DB_URL="$(python3 -c "
+          import os, urllib.parse
+          u = urllib.parse.urlsplit(os.environ['DATABASE_URL_DIRECT'].strip())
+          q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if k != 'uselibpqcompat']
+          print(urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, urllib.parse.urlencode(q), u.fragment)))
+          ")"
+
           # Use direct (non-pooled) connection for reliable pg_dump
-          pg_dump "$DATABASE_URL_DIRECT" \
+          pg_dump "$CLEAN_DB_URL" \
             --format=custom \
             --no-owner \
             --no-acl \
