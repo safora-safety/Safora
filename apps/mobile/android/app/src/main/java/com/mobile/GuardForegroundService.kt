@@ -120,8 +120,7 @@ class GuardForegroundService : Service(), SensorEventListener {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                     if (pm != null && !pm.isIgnoringBatteryOptimizations(appCtx.packageName)) {
-                        Log.d(TAG, "Skipping restart alarm (no battery optimization exemption on API ${Build.VERSION.SDK_INT})")
-                        return
+                        Log.w(TAG, "Attempting restart alarm without battery optimization exemption on API ${Build.VERSION.SDK_INT}")
                     }
                 }
                 val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -151,6 +150,7 @@ class GuardForegroundService : Service(), SensorEventListener {
     private var lastEventTimestampNs = 0L
     private val shakeTimestamps = ArrayList<Long>()
     private var lastShakeTriggerMs = 0L
+    private var lastStartSucceeded = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -271,10 +271,12 @@ class GuardForegroundService : Service(), SensorEventListener {
             } else {
                 startForeground(NOTIFICATION_ID, buildNotification())
             }
+            lastStartSucceeded = true
             true
         } catch (e: Exception) {
             Log.w(TAG, "Unable to start Guard foreground notification: ${e.message}")
             isRunning = false
+            lastStartSucceeded = false
             false
         }
     }
@@ -299,6 +301,13 @@ class GuardForegroundService : Service(), SensorEventListener {
     override fun onDestroy() {
         stopShakeListener()
         isRunning = false
+        val enabled = SecureTokenStore.isGuardEnabled(applicationContext)
+        val hasToken = SecureTokenStore.getToken(applicationContext).isNotBlank()
+        val hasRefresh = SecureTokenStore.getRefreshToken(applicationContext).isNotBlank()
+        // Only schedule restart if the service was actually running (avoids retry loop when FGS start is blocked)
+        if (lastStartSucceeded && enabled && (hasToken || hasRefresh)) {
+            scheduleRestartAlarm(applicationContext)
+        }
         super.onDestroy()
     }
 

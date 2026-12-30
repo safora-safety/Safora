@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafetyCheckin, ScheduledWalk, TrustedContact } from '@safora/shared-types';
 import { useTheme } from '../../theme/ThemeContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { Feather } from '../common/Icon';
 import { CheckinService } from '../../services/checkinService';
 import { SosService } from '../../services/sosService';
@@ -38,6 +39,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
   initialTab = 'timer',
 }) => {
   const { colors } = useTheme();
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const [activeTab, setActiveTab] = useState<'timer' | 'scheduled'>(initialTab);
@@ -368,10 +370,10 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
           <View style={styles.header}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.title, { color: colors.textPrimary }]}>
-                Check-ins &amp; Scheduled Walks
+                {t('checkin_title')}
               </Text>
               <Text style={{ fontSize: 11, color: colors.textSecondary }}>
-                Set safety timers or recurring commute reminders
+                {t('checkin_subtitle')}
               </Text>
             </View>
             <TouchableOpacity
@@ -402,7 +404,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                   { color: activeTab === 'timer' ? '#FFFFFF' : colors.textSecondary },
                 ]}
               >
-                Check-in Timer ({activeCheckins.length})
+                {t('checkin_tab_timer')} ({activeCheckins.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -428,7 +430,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                   },
                 ]}
               >
-                Scheduled ({scheduledWalks.length})
+                {t('checkin_tab_scheduled')} ({scheduledWalks.length})
               </Text>
             </TouchableOpacity>
           </View>
@@ -454,7 +456,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                 onPress={loadData}
               >
                 <Feather name="refresh-cw" size={14} color="#FFFFFF" />
-                <Text style={styles.primaryBtnText}>Retry</Text>
+                <Text style={styles.primaryBtnText}>{t('common_retry')}</Text>
               </TouchableOpacity>
             </View>
           ) : activeTab === 'timer' ? (
@@ -469,7 +471,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                 ]}
               >
                 <Text style={[styles.sectionLabel, { color: colors.textPrimary }]}>
-                  Start New Safety Timer
+                  {t('checkin_start_new')}
                 </Text>
                 <TextInput
                   style={[
@@ -482,7 +484,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                   ]}
                   value={reason}
                   onChangeText={setReason}
-                  placeholder="Optional note (e.g. Cab ride home)"
+                  placeholder={t('checkin_note_placeholder')}
                   placeholderTextColor={colors.textMuted}
                   maxLength={30}
                 />
@@ -519,7 +521,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                 {acceptedGuardians.length > 0 && (
                   <View style={{ gap: 6 }}>
                     <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
-                      Notify Guardians (optional — defaults to all accepted)
+                      {t('checkin_guardians_label')}
                     </Text>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                       {acceptedGuardians.map(g => {
@@ -576,7 +578,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
 
               {activeCheckins.length === 0 ? (
                 <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: 'center', marginTop: 8 }}>
-                  No active check-in timers right now.
+                  {t('checkin_none_active')}
                 </Text>
               ) : (
                 activeCheckins.map(item => {
@@ -622,7 +624,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                           disabled={busy}
                           onPress={() => handleConfirmOk(item.id)}
                         >
-                          <Text style={styles.smallBtnTextWhite}>I&apos;m OK</Text>
+                          <Text style={styles.smallBtnTextWhite}>{t('checkin_im_ok')}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[
@@ -638,7 +640,7 @@ export const CheckinModal: React.FC<CheckinModalProps> = ({
                           onPress={() => handleExtend(item.id)}
                         >
                           <Text style={{ color: colors.textPrimary, fontSize: 12, fontWeight: '700' }}>
-                            Extend
+                            {t('checkin_extend')}
                           </Text>
                         </TouchableOpacity>
                         <TouchableOpacity

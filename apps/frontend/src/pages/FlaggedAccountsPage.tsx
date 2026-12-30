@@ -5,6 +5,7 @@ import {
   AbuseFlag,
   AbuseFlagCounts,
   AbuseFlagStatus,
+  GlobalBlockSummary,
 } from '../services/abuseFlagService';
 import { StatCard } from '../components/common/StatCard';
 import { Badge, BadgeVariant } from '../components/common/Badge';
@@ -20,9 +21,11 @@ import {
   ShieldAlert,
   Clock,
   FileWarning,
+  MessageSquareWarning,
+  Ban,
 } from 'lucide-react';
 
-type FilterTab = 'all' | AbuseFlagStatus;
+type FilterTab = 'all' | 'blocks' | AbuseFlagStatus;
 
 export const FlaggedAccountsPage: React.FC = () => {
   const [flags, setFlags] = useState<AbuseFlag[]>([]);
@@ -34,6 +37,11 @@ export const FlaggedAccountsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<FilterTab>('open');
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [blocks, setBlocks] = useState<GlobalBlockSummary>({
+    chatBlocks: [],
+    guardianBlocks: [],
+  });
+  const [loadingBlocks, setLoadingBlocks] = useState(false);
   const [reviewingId, setReviewingId] = useState<string | number | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -64,7 +72,7 @@ export const FlaggedAccountsPage: React.FC = () => {
     setLoadError(null);
     try {
       const res = await abuseFlagService.getAbuseFlags(
-        statusFilter === 'all' ? undefined : statusFilter
+        statusFilter === 'all' || statusFilter === 'blocks' ? undefined : statusFilter
       );
       if (seq !== flagsReqSeqRef.current) return;
       setFlags(res.flags);
@@ -83,9 +91,29 @@ export const FlaggedAccountsPage: React.FC = () => {
     }
   }, [statusFilter]);
 
+  const loadBlocks = useCallback(async () => {
+    setLoadingBlocks(true);
+    setLoadError(null);
+    try {
+      const summary = await abuseFlagService.getGlobalBlocks();
+      setBlocks(summary);
+    } catch (err: any) {
+      setLoadError(
+        err?.response?.data?.message ||
+          'Unable to load block lists from the backend API.'
+      );
+    } finally {
+      setLoadingBlocks(false);
+    }
+  }, []);
+
   useEffect(() => {
-    loadFlags();
-  }, [loadFlags]);
+    if (statusFilter === 'blocks') {
+      loadBlocks();
+    } else {
+      loadFlags();
+    }
+  }, [statusFilter, loadFlags, loadBlocks]);
 
   const handleReview = async (flag: AbuseFlag, nextStatus: 'actioned' | 'dismissed') => {
     setReviewingId(flag.id);
@@ -195,12 +223,12 @@ export const FlaggedAccountsPage: React.FC = () => {
           </Link>
 
           <button
-            onClick={() => loadFlags()}
-            disabled={isLoading}
+            onClick={() => (statusFilter === 'blocks' ? loadBlocks() : loadFlags())}
+            disabled={isLoading || loadingBlocks}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-obsidian-800 hover:bg-obsidian-700 border border-white/10 text-gray-300 font-semibold text-xs transition-colors disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Refresh Queue</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading || loadingBlocks ? 'animate-spin' : ''}`} />
+            <span>{statusFilter === 'blocks' ? 'Refresh Blocks' : 'Refresh Queue'}</span>
           </button>
         </div>
       </div>
@@ -273,6 +301,7 @@ export const FlaggedAccountsPage: React.FC = () => {
             { id: 'actioned', label: `Actioned (${counts.actioned})` },
             { id: 'dismissed', label: `Dismissed (${counts.dismissed})` },
             { id: 'all', label: 'All Flags' },
+            { id: 'blocks', label: 'Block Lists' },
           ] as Array<{ id: FilterTab; label: string }>
         ).map((tab) => (
           <button
@@ -289,7 +318,80 @@ export const FlaggedAccountsPage: React.FC = () => {
         ))}
       </div>
 
-      {/* Queue List */}
+      {/* Queue List / Block Lists */}
+      {statusFilter === 'blocks' ? (
+        <div className="space-y-4">
+          {loadingBlocks ? (
+            <div className="p-12 rounded-2xl bg-obsidian-850 border border-white/10 text-center text-gray-400 font-mono text-xs">
+              <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-400" />
+              Loading chat and guardian block lists...
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="p-5 rounded-2xl bg-obsidian-850 border border-white/10 space-y-3">
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Ban className="w-4 h-4 text-rose-400" />
+                  <span>Chat Blocks ({blocks.chatBlocks.length})</span>
+                </h2>
+                {blocks.chatBlocks.length === 0 ? (
+                  <p className="text-xs font-mono text-gray-500">No chat blocks recorded.</p>
+                ) : (
+                  <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                    {blocks.chatBlocks.map((b, i) => (
+                      <div
+                        key={`cb-${b.blockerId}-${b.blockedId}-${i}`}
+                        className="p-3 rounded-xl bg-obsidian-900 border border-white/5 text-xs space-y-1"
+                      >
+                        <div className="text-gray-200">
+                          <strong>{b.blockerName || `User #${b.blockerId}`}</strong>{' '}
+                          <span className="text-rose-400 font-mono">blocked</span>{' '}
+                          <strong>{b.blockedName || `User #${b.blockedId}`}</strong>
+                        </div>
+                        <div className="text-[11px] font-mono text-gray-500 flex flex-wrap gap-x-3">
+                          {b.blockedEmail && <span>{b.blockedEmail}</span>}
+                          <span>{formatSafeDate(b.createdAt)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-5 rounded-2xl bg-obsidian-850 border border-white/10 space-y-3">
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-400" />
+                  <span>Guardian Blocks ({blocks.guardianBlocks.length})</span>
+                </h2>
+                {blocks.guardianBlocks.length === 0 ? (
+                  <p className="text-xs font-mono text-gray-500">No guardian blocks recorded.</p>
+                ) : (
+                  <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                    {blocks.guardianBlocks.map((b) => (
+                      <div
+                        key={`gb-${b.id}`}
+                        className="p-3 rounded-xl bg-obsidian-900 border border-white/5 text-xs space-y-1"
+                      >
+                        <div className="text-gray-200">
+                          <strong>{b.blockerName || `User #${b.blockerId}`}</strong>{' '}
+                          <span className="text-amber-400 font-mono">blocked</span>{' '}
+                          <strong>{b.blockedName || `User #${b.blockedId}`}</strong>
+                        </div>
+                        {b.reason && (
+                          <div className="text-gray-400 italic">{b.reason}</div>
+                        )}
+                        <div className="text-[11px] font-mono text-gray-500 flex flex-wrap gap-x-3">
+                          {b.blockedEmail && <span>{b.blockedEmail}</span>}
+                          <span>{formatSafeDate(b.createdAt)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="space-y-4">
         {isLoading && flags.length === 0 ? (
           <div className="p-12 rounded-2xl bg-obsidian-850 border border-white/10 text-center text-gray-400 font-mono text-xs">
@@ -369,6 +471,43 @@ export const FlaggedAccountsPage: React.FC = () => {
                   {flag.reason}
                 </div>
 
+                {/* Reported Chat Message Context (PUB-3) */}
+                {flag.reportedMessage && (
+                  <div className="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/30 text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-indigo-300 uppercase">
+                        <MessageSquareWarning className="w-3.5 h-3.5" />
+                        <span>
+                          Reported {flag.reportedMessage.threadKind} {flag.reportedMessage.kind} message #{flag.reportedMessage.id}
+                        </span>
+                      </span>
+                      <span className="text-[10px] font-mono text-gray-400">
+                        {formatSafeDate(flag.reportedMessage.createdAt, {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}
+                      </span>
+                    </div>
+                    {flag.reportedMessage.deleted ? (
+                      <p className="text-gray-400 italic">Message was deleted by the sender.</p>
+                    ) : flag.reportedMessage.body ? (
+                      <p className="text-gray-100 whitespace-pre-wrap break-words">
+                        {flag.reportedMessage.body}
+                      </p>
+                    ) : flag.reportedMessage.hasMedia ? (
+                      <p className="text-indigo-200 font-mono text-[11px]">
+                        Contains {flag.reportedMessage.kind} attachment
+                        {flag.reportedMessage.mediaSeconds != null
+                          ? ` (${flag.reportedMessage.mediaSeconds}s)`
+                          : ''}
+                        .
+                      </p>
+                    ) : (
+                      <p className="text-gray-400 italic">No text content.</p>
+                    )}
+                  </div>
+                )}
+
                 {/* Evidence Reports */}
                 {flag.evidenceReportIds.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -447,6 +586,7 @@ export const FlaggedAccountsPage: React.FC = () => {
           })
         )}
       </div>
+      )}
     </div>
   );
 };

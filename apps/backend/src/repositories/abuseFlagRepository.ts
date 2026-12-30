@@ -21,6 +21,46 @@ export interface AbuseFlagRow {
   created_at: Date | string;
 }
 
+export interface ReportedChatMessageContext {
+  id: number;
+  threadKind: "journey" | "sos" | "direct";
+  kind: string;
+  body: string | null;
+  hasMedia: boolean;
+  mediaSeconds: number | null;
+  deleted: boolean;
+  createdAt: string;
+}
+
+export interface GlobalBlockSummary {
+  chatBlocks: Array<{
+    blockerId: number;
+    blockerName: string | null;
+    blockerEmail: string | null;
+    blockedId: number;
+    blockedName: string | null;
+    blockedEmail: string | null;
+    createdAt: string;
+  }>;
+  guardianBlocks: Array<{
+    id: number;
+    blockerId: number;
+    blockerName: string | null;
+    blockerEmail: string | null;
+    blockedId: number;
+    blockedName: string | null;
+    blockedEmail: string | null;
+    reason: string | null;
+    createdAt: string;
+  }>;
+}
+
+export type AbuseFlagWithContext = AbuseFlag & {
+  reportedMessage?: ReportedChatMessageContext | null;
+};
+
+const CHAT_MSG_PREFIX_RE = /\[chat_msg:(\d+)\]/;
+
 function toAbuseFlag(row: AbuseFlagRow): AbuseFlag {
   return {
     id: Number(row.id),
@@ -81,7 +121,7 @@ export class AbuseFlagRepository {
     return toAbuseFlag(result.rows[0]);
   }
 
-  static async findAll(status?: AbuseFlagStatus): Promise<AbuseFlag[]> {
+  static async findAll(status?: AbuseFlagStatus): Promise<AbuseFlagWithContext[]> {
     const params: any[] = [];
     let whereClause = "";
     if (status) {
@@ -116,7 +156,128 @@ export class AbuseFlagRepository {
       params,
     );
 
-    return result.rows.map((row: AbuseFlagRow) => toAbuseFlag(row));
+    const flags: AbuseFlagWithContext[] = result.rows.map((row: AbuseFlagRow) =>
+      toAbuseFlag(row),
+    );
+
+    // Enrich [chat_msg:<id>] flags with safe message context for admin review
+    const msgIdByFlagIndex = new Map<number, number>();
+    const uniqueMsgIds = new Set<number>();
+    flags.forEach((flag, idx) => {
+      const m = CHAT_MSG_PREFIX_RE.exec(flag.reason || "");
+      if (m) {
+        const msgId = Number(m[1]);
+        if (Number.isSafeInteger(msgId) && msgId > 0) {
+          msgIdByFlagIndex.set(idx, msgId);
+          uniqueMsgIds.add(msgId);
+        }
+      }
+    });
+
+    if (uniqueMsgIds.size > 0) {
+      try {
+        const msgRes = await db.query(
+          `SELECT m.id, m.kind, m.body, m.media_url, m.media_seconds,
+                  m.deleted_at, m.created_at, t.kind AS thread_kind
+           FROM messages m
+           JOIN threads t ON t.id = m.thread_id
+           WHERE m.id = ANY($1::bigint[]);`,
+          [Array.from(uniqueMsgIds)],
+        );
+        const byId = new Map<number, ReportedChatMessageContext>();
+        for (const r of msgRes.rows || []) {
+          const isDeleted = Boolean(r.deleted_at);
+          byId.set(Number(r.id), {
+            id: Number(r.id),
+            threadKind: r.thread_kind,
+            kind: r.kind,
+            body: isDeleted ? null : r.body || null,
+            hasMedia: !isDeleted && Boolean(r.media_url),
+            mediaSeconds:
+              !isDeleted && r.media_seconds != null
+                ? Number(r.media_seconds)
+                : null,
+            deleted: isDeleted,
+            createdAt:
+              r.created_at instanceof Date
+                ? r.created_at.toISOString()
+                : String(r.created_at),
+          });
+        }
+        msgIdByFlagIndex.forEach((msgId, idx) => {
+          flags[idx].reportedMessage = byId.get(msgId) || null;
+        });
+      } catch {
+        // Non-fatal: still return flags even if message context lookup fails
+      }
+    }
+
+    return flags;
+  }
+
+  static async listGlobalBlocks(): Promise<GlobalBlockSummary> {
+    const [chatRes, guardianRes] = await Promise.all([
+      db.query(
+        `SELECT c.user_id AS blocker_id,
+                u1.name AS blocker_name,
+                u1.email AS blocker_email,
+                c.contact_user_id AS blocked_id,
+                u2.name AS blocked_name,
+                u2.email AS blocked_email,
+                c.created_at
+         FROM contacts c
+         LEFT JOIN users u1 ON u1.id = c.user_id
+         LEFT JOIN users u2 ON u2.id = c.contact_user_id
+         WHERE c.status = 'blocked'
+         ORDER BY c.created_at DESC
+         LIMIT 200;`,
+      ),
+      db.query(
+        `SELECT gb.id,
+                gb.guardian_user_id AS blocker_id,
+                u1.name AS blocker_name,
+                u1.email AS blocker_email,
+                gb.blocked_user_id AS blocked_id,
+                u2.name AS blocked_name,
+                u2.email AS blocked_email,
+                gb.reason,
+                gb.created_at
+         FROM guardian_blocks gb
+         LEFT JOIN users u1 ON u1.id = gb.guardian_user_id
+         LEFT JOIN users u2 ON u2.id = gb.blocked_user_id
+         ORDER BY gb.created_at DESC
+         LIMIT 200;`,
+      ),
+    ]);
+
+    return {
+      chatBlocks: (chatRes.rows || []).map((r: any) => ({
+        blockerId: Number(r.blocker_id),
+        blockerName: r.blocker_name || null,
+        blockerEmail: r.blocker_email || null,
+        blockedId: Number(r.blocked_id),
+        blockedName: r.blocked_name || null,
+        blockedEmail: r.blocked_email || null,
+        createdAt:
+          r.created_at instanceof Date
+            ? r.created_at.toISOString()
+            : String(r.created_at),
+      })),
+      guardianBlocks: (guardianRes.rows || []).map((r: any) => ({
+        id: Number(r.id),
+        blockerId: Number(r.blocker_id),
+        blockerName: r.blocker_name || null,
+        blockerEmail: r.blocker_email || null,
+        blockedId: Number(r.blocked_id),
+        blockedName: r.blocked_name || null,
+        blockedEmail: r.blocked_email || null,
+        reason: r.reason || null,
+        createdAt:
+          r.created_at instanceof Date
+            ? r.created_at.toISOString()
+            : String(r.created_at),
+      })),
+    };
   }
 
   static async findByFlagger(
