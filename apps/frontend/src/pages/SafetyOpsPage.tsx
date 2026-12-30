@@ -81,6 +81,7 @@ export const SafetyOpsPage: React.FC = () => {
   const [stopLng, setStopLng] = useState('78.0322');
   const [creatingStop, setCreatingStop] = useState(false);
   const [editingStopId, setEditingStopId] = useState<number | null>(null);
+  const [loadedFromOsm, setLoadedFromOsm] = useState(false);
 
   // Audit Log state
   const [auditEntries, setAuditEntries] = useState<MedicalCardAuditLogItem[]>([]);
@@ -404,6 +405,7 @@ export const SafetyOpsPage: React.FC = () => {
 
   const resetStopForm = () => {
     setEditingStopId(null);
+    setLoadedFromOsm(false);
     setStopName('');
     setStopCategory('campus_helpdesk');
     setStopAddress('');
@@ -416,6 +418,7 @@ export const SafetyOpsPage: React.FC = () => {
 
   const handleStartEditStop = (stop: SafeStopRecord) => {
     setEditingStopId(stop.id);
+    setLoadedFromOsm(false);
     setStopName(stop.name || '');
     setStopCategory(stop.category || 'campus_helpdesk');
     setStopAddress(stop.address || '');
@@ -487,6 +490,7 @@ export const SafetyOpsPage: React.FC = () => {
 
   const handlePrefillOsmPlace = (place: SafePlaceRecord) => {
     setEditingStopId(null);
+    setLoadedFromOsm(true);
     setStopName(place.name || '');
     setStopCategory(place.type || 'campus_helpdesk');
     setStopAddress('');
@@ -495,7 +499,7 @@ export const SafetyOpsPage: React.FC = () => {
     setStopHelpNote('Verified from public OSM safe place');
     setStopLat(String(place.latitude));
     setStopLng(String(place.longitude));
-    showToast('success', `Loaded "${place.name}" into form. Review and click Create to verify it.`);
+    showToast('success', `Loaded "${place.name}" into form. Review and click Update Safe Place to verify it.`);
   };
 
   const handleToggleStopActive = async (stop: SafeStopRecord) => {
@@ -902,7 +906,7 @@ export const SafetyOpsPage: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-2 text-sm font-bold text-white">
               <div className="flex items-center gap-2">
-                {editingStopId !== null ? (
+                {editingStopId !== null || loadedFromOsm ? (
                   <Pencil className="w-4 h-4 text-indigo-400" />
                 ) : (
                   <PlusCircle className="w-4 h-4 text-emerald-400" />
@@ -910,10 +914,12 @@ export const SafetyOpsPage: React.FC = () => {
                 <span>
                   {editingStopId !== null
                     ? `Edit Safe Stop #${editingStopId}`
-                    : 'Add Verified Safe Stop'}
+                    : loadedFromOsm
+                      ? 'Update Safe Place'
+                      : 'Add Verified Safe Stop'}
                 </span>
               </div>
-              {editingStopId !== null && (
+              {(editingStopId !== null || loadedFromOsm) && (
                 <button
                   type="button"
                   onClick={resetStopForm}
@@ -1039,15 +1045,15 @@ export const SafetyOpsPage: React.FC = () => {
               type="submit"
               disabled={creatingStop}
               className={`w-full py-2.5 rounded-xl text-white font-semibold text-xs transition-colors disabled:opacity-50 ${
-                editingStopId !== null
+                editingStopId !== null || loadedFromOsm
                   ? 'bg-indigo-600 hover:bg-indigo-500'
                   : 'bg-emerald-600 hover:bg-emerald-500'
               }`}
             >
               {creatingStop
                 ? 'Saving...'
-                : editingStopId !== null
-                  ? 'Save Safe Stop Changes'
+                : editingStopId !== null || loadedFromOsm
+                  ? 'Update Safe Place'
                   : 'Create Verified Safe Stop'}
             </button>
           </form>
@@ -1071,12 +1077,12 @@ export const SafetyOpsPage: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 text-xs font-mono shrink-0">
                 <button
                   type="button"
                   onClick={() => setMapPickerTarget('search')}
                   title="Pick search center on map"
-                  className="p-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-300 transition-colors"
+                  className="p-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-300 transition-colors shrink-0"
                 >
                   <MapIcon className="w-3.5 h-3.5" />
                 </button>
@@ -1085,7 +1091,7 @@ export const SafetyOpsPage: React.FC = () => {
                   step="any"
                   value={searchLat}
                   onChange={(e) => setSearchLat(e.target.value)}
-                  className="w-24 px-2 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-white outline-none"
+                  className="w-[84px] px-2 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-white tabular-nums outline-none"
                   aria-label="Search latitude"
                 />
                 <input
@@ -1093,13 +1099,13 @@ export const SafetyOpsPage: React.FC = () => {
                   step="any"
                   value={searchLng}
                   onChange={(e) => setSearchLng(e.target.value)}
-                  className="w-24 px-2 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-white outline-none"
+                  className="w-[84px] px-2 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-white tabular-nums outline-none"
                   aria-label="Search longitude"
                 />
                 <select
                   value={searchRadius}
                   onChange={(e) => setSearchRadius(e.target.value)}
-                  className="px-2 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-white outline-none"
+                  className="px-2 py-1.5 rounded-lg bg-obsidian-900 border border-white/10 text-white outline-none shrink-0"
                   aria-label="Search radius"
                 >
                   <option value="2000">2 km</option>
@@ -1109,7 +1115,7 @@ export const SafetyOpsPage: React.FC = () => {
                 <button
                   onClick={loadSafeStops}
                   disabled={loadingStops}
-                  className="p-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+                  className="p-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50 shrink-0"
                   title="Search area"
                 >
                   <Search className="w-4 h-4" />
@@ -1134,11 +1140,11 @@ export const SafetyOpsPage: React.FC = () => {
               <p className="text-xs font-mono text-gray-500 py-8 text-center">
                 Querying PostGIS safe stops...
               </p>
-            ) : safeStops.length === 0 ? (
+            ) : safeStops.length === 0 && nearbyPlaces.length === 0 ? (
               <div className="py-10 text-center text-xs font-mono text-gray-500 border border-dashed border-white/10 rounded-xl">
                 No verified safe stops found in this radius. Add one using the form.
               </div>
-            ) : (
+            ) : safeStops.length === 0 ? null : (
               <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
                 {safeStops.map((stop) => (
                   <div

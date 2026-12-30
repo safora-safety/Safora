@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -209,8 +210,45 @@ class GuardForegroundService : Service(), SensorEventListener {
     private var isLinearAccelSensor = false
     private var shakeThread: HandlerThread? = null
     private var shakeHandler: Handler? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var shakeListenerArmed = false
+    @Volatile
+    private var sensorEventCount = 0
+    @Volatile
+    private var sensorFallbackAttempted = false
+    private val sensorHealthCheck = object : Runnable {
+        override fun run() {
+            if (!isRunning || !isShakeEnabled) return
+            if (sensorEventCount > 0) {
+                if (!shakeListenerArmed) {
+                    shakeListenerArmed = true
+                    try { updateNotification() } catch (_: Exception) {}
+                }
+                return
+            }
+            val sm = sensorManager ?: return
+            val sensor = shakeSensor ?: return
+            if (!sensorFallbackAttempted) {
+                sensorFallbackAttempted = true
+                Log.w(TAG, "No accelerometer events in 3s on HandlerThread/GAME — retrying SENSOR_DELAY_UI on main looper")
+                try {
+                    sm.unregisterListener(this@GuardForegroundService)
+                    val ok = sm.registerListener(this@GuardForegroundService, sensor, SensorManager.SENSOR_DELAY_UI)
+                    shakeListenerArmed = ok
+                    if (ok) {
+                        mainHandler.postDelayed(this, 3000L)
+                        return
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Fallback shake sensor registration failed: ${e.message}")
+                }
+            }
+            shakeListenerArmed = false
+            Log.w(TAG, "OS is suppressing accelerometer events in background — updating Guard Mode notification")
+            try { updateNotification() } catch (_: Exception) {}
+        }
+    }
     private val gravity = FloatArray(3)
     private var gravityInitialized = false
     private var lastEventTimestampNs = 0L
@@ -401,6 +439,14 @@ class GuardForegroundService : Service(), SensorEventListener {
             // Schedule an inexact wake-up restart for OEMs (Transsion/Infinix/Tecno/Xiaomi)
             // that terminate foreground services when the user swipes the app from Recents.
             scheduleRestartAlarm(applicationContext)
+            // Also re-arm shake immediately in case the OEM kept the process alive but detached sensors.
+            if (isRunning && isShakeEnabled) {
+                mainHandler.postDelayed({
+                    if (isRunning && isShakeEnabled) {
+                        startShakeListener()
+                    }
+                }, 400L)
+            }
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -413,6 +459,7 @@ class GuardForegroundService : Service(), SensorEventListener {
             screenReceiverRegistered = false
         }
         stopShakeListener()
+        mainHandler.removeCallbacksAndMessages(null)
         try {
             shakeThread?.quitSafely()
         } catch (_: Exception) {}
@@ -437,7 +484,10 @@ class GuardForegroundService : Service(), SensorEventListener {
             Log.w(TAG, "No accelerometer sensor available on this device; shake trigger inactive")
             return
         }
+        mainHandler.removeCallbacks(sensorHealthCheck)
         sm.unregisterListener(this)
+        sensorEventCount = 0
+        sensorFallbackAttempted = false
         if (shakeThread == null || shakeThread?.isAlive != true) {
             shakeThread = HandlerThread("SaforaShakeThread").apply { start() }
             shakeHandler = Handler(shakeThread!!.looper)
@@ -466,6 +516,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         shakeListenerArmed = registered
         if (registered) {
             Log.i(TAG, "Shake listener armed (type=${sensor.type}, threshold=${SHAKE_THRESHOLD_G}g, unbatched)")
+            mainHandler.postDelayed(sensorHealthCheck, 3000L)
         } else {
             Log.w(TAG, "OS rejected shake sensor registration after restart")
         }
@@ -477,8 +528,11 @@ class GuardForegroundService : Service(), SensorEventListener {
     }
 
     private fun stopShakeListener() {
+        mainHandler.removeCallbacks(sensorHealthCheck)
         sensorManager?.unregisterListener(this)
         shakeListenerArmed = false
+        sensorEventCount = 0
+        sensorFallbackAttempted = false
         shakeTimestamps.clear()
         gravityInitialized = false
         lastEventTimestampNs = 0L
@@ -507,6 +561,20 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (!isShakeEnabled || event == null || event.values.size < 3) return
+        if (sensorEventCount == 0) {
+            sensorEventCount = 1
+            mainHandler.removeCallbacks(sensorHealthCheck)
+            if (!shakeListenerArmed) {
+                shakeListenerArmed = true
+                if (isRunning) {
+                    mainHandler.post {
+                        if (isRunning && isShakeEnabled) {
+                            try { updateNotification() } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+        }
         val x = event.values[0]
         val y = event.values[1]
         val z = event.values[2]
@@ -626,7 +694,7 @@ class GuardForegroundService : Service(), SensorEventListener {
             isShakeEnabled && shakeListenerArmed ->
                 "Tap SOS anytime · Shake trigger ON (screen on)"
             isShakeEnabled ->
-                "Tap SOS anytime · Shake sensor paused — open app"
+                "Tap SOS anytime · Shake paused by OS — allow Unrestricted battery"
             else ->
                 "Tap SOS anytime to alert guardians"
         }
