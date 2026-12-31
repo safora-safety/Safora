@@ -29,6 +29,7 @@ import {
   getCurrentCoordinates,
   hasLocationPermission,
   watchUserLocation,
+  reverseGeocode,
   LocationCoordinates,
   CAMPUS_COORDINATES,
 } from '../services/locationService';
@@ -149,6 +150,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   } | null>(initialDestination || null);
 
   const lastConsumedHandoffRef = useRef<number>(0);
+  const pinGeocodeSeqRef = useRef<number>(0);
 
   // Search & Routing state
   const [searchQuery, setSearchQuery] = useState('');
@@ -212,6 +214,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
   const handleClearRoute = () => {
     routeSeqRef.current++;
     searchSeqRef.current++;
+    pinGeocodeSeqRef.current++;
     setIsCalculatingRoute(false);
     setIsSearching(false);
     setDestPos(null);
@@ -951,6 +954,7 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
     suppressNextSearchRef.current = true;
     Keyboard.dismiss();
     setIsSearching(false);
+    pinGeocodeSeqRef.current++;
     setDestPos({
       latitude: place.latitude,
       longitude: place.longitude,
@@ -1597,11 +1601,32 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
 
   const handleMapPress = (coords: { latitude: number; longitude: number }) => {
     if (isActive) return;
+    const coordLabel = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
+    const mySeq = ++pinGeocodeSeqRef.current;
     setDestPos({
       latitude: coords.latitude,
       longitude: coords.longitude,
-      name: `Selected Street Point (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)})`,
+      name: `Pinned Location (${coordLabel})`,
     });
+    reverseGeocode(coords.latitude, coords.longitude)
+      .then(resolved => {
+        if (mySeq !== pinGeocodeSeqRef.current) return;
+        const clean = typeof resolved === 'string' ? resolved.trim() : '';
+        const isRawCoords =
+          !clean ||
+          clean === coordLabel ||
+          /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(clean);
+        if (!isRawCoords) {
+          setDestPos(prev =>
+            prev &&
+            prev.latitude === coords.latitude &&
+            prev.longitude === coords.longitude
+              ? { ...prev, name: clean }
+              : prev,
+          );
+        }
+      })
+      .catch(() => {});
   };
 
   const formatCountdown = (totalSecs: number) => {
@@ -1787,6 +1812,18 @@ export const SafeWalkScreen: React.FC<SafeWalkScreenProps> = ({
                 : 76
           }
           onMapPress={handleMapPress}
+          onPoiPress={poi => {
+            if (isActive || !poi) return;
+            if (!Number.isFinite(poi.latitude) || !Number.isFinite(poi.longitude)) {
+              return;
+            }
+            pinGeocodeSeqRef.current++;
+            setDestPos({
+              latitude: poi.latitude,
+              longitude: poi.longitude,
+              name: poi.name || 'Pinned Location',
+            });
+          }}
           style={styles.map}
         />
 

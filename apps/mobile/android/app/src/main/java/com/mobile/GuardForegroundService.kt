@@ -38,7 +38,7 @@ class GuardForegroundService : Service(), SensorEventListener {
     companion object {
         private const val TAG = "GuardService"
         private const val CHANNEL_ID = "guard_mode"
-        private const val NOTIFICATION_ID = 9002
+        const val NOTIFICATION_ID = 9002
         private const val PAUSED_NOTIFICATION_ID = 9005
 
         const val ACTION_START = "com.mobile.action.GUARD_START"
@@ -57,7 +57,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         private const val SHAKE_COUNT_REQUIRED = 3
 
         private const val RESTART_ALARM_REQUEST_CODE = 109
-        private const val RESTART_DELAY_MS = 600L
+        private const val RESTART_DELAY_MS = 350L
 
         @Volatile
         var isRunning: Boolean = false
@@ -93,14 +93,14 @@ class GuardForegroundService : Service(), SensorEventListener {
             }
         }
 
-        private fun cancelPausedNotification(context: Context) {
+        internal fun cancelPausedNotification(context: Context) {
             try {
                 val nm = context.applicationContext.getSystemService(NotificationManager::class.java)
                 nm?.cancel(PAUSED_NOTIFICATION_ID)
             } catch (_: Exception) {}
         }
 
-        private fun showPausedNotification(context: Context) {
+        internal fun showPausedNotification(context: Context) {
             try {
                 val appCtx = context.applicationContext
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -142,18 +142,12 @@ class GuardForegroundService : Service(), SensorEventListener {
 
         private fun buildRestartPendingIntent(context: Context, extraFlags: Int): PendingIntent? {
             val appCtx = context.applicationContext
-            val intent = Intent(appCtx, GuardForegroundService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_SHAKE_ENABLED, SecureTokenStore.isShakeEnabled(appCtx))
-                putExtra(EXTRA_IS_AUTO_RESTART, true)
+            val intent = Intent(appCtx, GuardRestartReceiver::class.java).apply {
+                action = GuardRestartReceiver.ACTION_RESTART_GUARD
             }
             val flags = extraFlags or
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                PendingIntent.getForegroundService(appCtx, RESTART_ALARM_REQUEST_CODE, intent, flags)
-            } else {
-                PendingIntent.getService(appCtx, RESTART_ALARM_REQUEST_CODE, intent, flags)
-            }
+            return PendingIntent.getBroadcast(appCtx, RESTART_ALARM_REQUEST_CODE, intent, flags)
         }
 
         internal fun cancelRestartAlarm(context: Context) {
@@ -217,6 +211,8 @@ class GuardForegroundService : Service(), SensorEventListener {
     private var sensorEventCount = 0
     @Volatile
     private var sensorFallbackAttempted = false
+    @Volatile
+    private var sensorLinearFallbackAttempted = false
     private val sensorHealthCheck = object : Runnable {
         override fun run() {
             if (!isRunning || !isShakeEnabled) return
@@ -231,17 +227,37 @@ class GuardForegroundService : Service(), SensorEventListener {
             val sensor = shakeSensor ?: return
             if (!sensorFallbackAttempted) {
                 sensorFallbackAttempted = true
-                Log.w(TAG, "No accelerometer events in 3s on HandlerThread/GAME — retrying SENSOR_DELAY_UI on main looper")
+                Log.w(TAG, "No accelerometer events in 2s on HandlerThread/GAME — retrying SENSOR_DELAY_UI on main looper")
                 try {
                     sm.unregisterListener(this@GuardForegroundService)
                     val ok = sm.registerListener(this@GuardForegroundService, sensor, SensorManager.SENSOR_DELAY_UI)
                     shakeListenerArmed = ok
                     if (ok) {
-                        mainHandler.postDelayed(this, 3000L)
+                        mainHandler.postDelayed(this, 2500L)
                         return
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Fallback shake sensor registration failed: ${e.message}")
+                }
+            }
+            if (!sensorLinearFallbackAttempted && !isLinearAccelSensor) {
+                val linear = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+                if (linear != null) {
+                    sensorLinearFallbackAttempted = true
+                    Log.w(TAG, "Trying TYPE_LINEAR_ACCELERATION fallback after 0 raw accelerometer events")
+                    try {
+                        sm.unregisterListener(this@GuardForegroundService)
+                        shakeSensor = linear
+                        isLinearAccelSensor = true
+                        val ok = sm.registerListener(this@GuardForegroundService, linear, SensorManager.SENSOR_DELAY_UI)
+                        shakeListenerArmed = ok
+                        if (ok) {
+                            mainHandler.postDelayed(this, 2500L)
+                            return
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Linear accel fallback failed: ${e.message}")
+                    }
                 }
             }
             shakeListenerArmed = false
@@ -277,12 +293,14 @@ class GuardForegroundService : Service(), SensorEventListener {
         super.onCreate()
         createChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        // Prefer raw hardware TYPE_ACCELEROMETER with our own high-pass gravity filter
-        // (avoids software-fused TYPE_LINEAR_ACCELERATION lag/dropouts on budget/OEM ROMs)
+        // Prefer standard continuous TYPE_ACCELEROMETER (non-wake-up) so OEM SensorHubs
+        // never silently batch or suppress events after background restart.
         val rawAccel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
         if (rawAccel != null) {
             shakeSensor = rawAccel
             isLinearAccelSensor = false
+            Log.i(TAG, "Selected accelerometer sensor (wakeUp=${rawAccel.isWakeUpSensor})")
         } else {
             shakeSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
             isLinearAccelSensor = shakeSensor != null
@@ -488,6 +506,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         sm.unregisterListener(this)
         sensorEventCount = 0
         sensorFallbackAttempted = false
+        sensorLinearFallbackAttempted = false
         if (shakeThread == null || shakeThread?.isAlive != true) {
             shakeThread = HandlerThread("SaforaShakeThread").apply { start() }
             shakeHandler = Handler(shakeThread!!.looper)
@@ -516,7 +535,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         shakeListenerArmed = registered
         if (registered) {
             Log.i(TAG, "Shake listener armed (type=${sensor.type}, threshold=${SHAKE_THRESHOLD_G}g, unbatched)")
-            mainHandler.postDelayed(sensorHealthCheck, 3000L)
+            mainHandler.postDelayed(sensorHealthCheck, 2000L)
         } else {
             Log.w(TAG, "OS rejected shake sensor registration after restart")
         }
@@ -533,6 +552,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         shakeListenerArmed = false
         sensorEventCount = 0
         sensorFallbackAttempted = false
+        sensorLinearFallbackAttempted = false
         shakeTimestamps.clear()
         gravityInitialized = false
         lastEventTimestampNs = 0L
@@ -672,20 +692,20 @@ class GuardForegroundService : Service(), SensorEventListener {
             pendingFlags,
         )
 
-        val sosIntent = PendingIntent.getService(
+        val sosIntent = PendingIntent.getBroadcast(
             this,
             101,
-            Intent(this, GuardForegroundService::class.java).apply {
-                action = ACTION_SOS
+            Intent(this, GuardRestartReceiver::class.java).apply {
+                action = GuardRestartReceiver.ACTION_GUARD_SOS
             },
             pendingFlags,
         )
 
-        val stopIntent = PendingIntent.getService(
+        val stopIntent = PendingIntent.getBroadcast(
             this,
             102,
-            Intent(this, GuardForegroundService::class.java).apply {
-                action = ACTION_STOP
+            Intent(this, GuardRestartReceiver::class.java).apply {
+                action = GuardRestartReceiver.ACTION_STOP_GUARD
             },
             pendingFlags,
         )

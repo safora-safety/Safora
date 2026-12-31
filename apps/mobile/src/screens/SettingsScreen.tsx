@@ -553,6 +553,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           'Could Not Start Guard Mode',
           'Please check notification permissions for Safora and try again.',
         );
+      } else if (!isBatteryUnrestricted) {
+        Alert.alert(
+          'Keep Guard Mode Alive When App Is Closed',
+          'Android and phone makers (Infinix, Tecno, Xiaomi, Realme, Oppo, Vivo, Samsung) often stop background services and shake detection when you swipe an app away.\n\nFor reliable closed-app protection, please allow Unrestricted battery and Auto-start.',
+          [
+            { text: 'Later', style: 'cancel' },
+            {
+              text: 'Auto-start Settings',
+              onPress: () => {
+                handleOpenManufacturerSettings();
+              },
+            },
+            {
+              text: 'Allow Unrestricted',
+              onPress: () => {
+                handleRequestBatteryExemption();
+              },
+            },
+          ],
+        );
       }
     } else {
       const stopped = await stopGuardMode();

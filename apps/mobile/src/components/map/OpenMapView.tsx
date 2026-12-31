@@ -52,6 +52,16 @@ export interface MapClusterItem {
   reportIds?: number[];
 }
 
+export interface MapPoiItem {
+  name: string;
+  latitude: number;
+  longitude: number;
+  category?: string;
+  cuisine?: string;
+  openingHours?: string;
+  phone?: string;
+}
+
 export interface OpenMapViewProps {
   center: { latitude: number; longitude: number };
   zoom?: number;
@@ -75,6 +85,7 @@ export interface OpenMapViewProps {
   tilt3D?: boolean;
   onMarkerPress?: (markerId: string | number) => void;
   onMapPress?: (coord: { latitude: number; longitude: number }) => void;
+  onPoiPress?: (poi: MapPoiItem) => void;
   onOfflineCached?: (tileCount: number) => void;
   style?: ViewStyle;
 }
@@ -153,7 +164,66 @@ const generateHtml = (
     .leaflet-tile.dark-matrix-tiles,
     .leaflet-layer.dark-matrix-tiles .leaflet-tile,
     .dark-matrix-layer .leaflet-tile {
-      filter: invert(100%) hue-rotate(180deg) brightness(88%) contrast(95%) !important;
+      filter: invert(100%) hue-rotate(195deg) brightness(78%) contrast(128%) saturate(38%) !important;
+    }
+
+    /* Subtle Google Maps-style local POI pills (zoom >= 16, collision-culled) */
+    .safora-poi-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1.5px 6px 1.5px 2.5px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #F8FAFC;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 9.5px;
+      font-weight: 700;
+      line-height: 1.15;
+      white-space: nowrap;
+      max-width: 120px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .safora-poi-chip.light {
+      background: rgba(255, 255, 255, 0.95);
+      border: 1px solid rgba(15, 23, 42, 0.14);
+      color: #0F172A;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+    }
+    .safora-poi-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      font-size: 8px;
+      font-weight: 900;
+      flex-shrink: 0;
+    }
+    .safora-poi-dot-only {
+      width: 16px;
+      height: 16px;
+      border-radius: 8px;
+      border: 1.5px solid #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      font-size: 8px;
+      font-weight: 900;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .safora-poi-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 92px;
     }
 
     /* User pulse marker */
@@ -259,6 +329,15 @@ const generateHtml = (
     var tileLayer = null;
     var markersMap = {};
     var safePlacesLayer = null;
+    var poiLayer = null;
+    var lastPoiElements = [];
+    var poiFetchTimer = null;
+    var poiAbortCtrl = null;
+    var poiReqSeq = 0;
+    var poiCache = [];
+    var POI_CACHE_MAX = 20;
+    var POI_CACHE_TTL_MS = 10 * 60 * 1000;
+    var POI_MIN_ZOOM = 16;
     var polylineLayer = null;
     var currentIsDark = ${JSON.stringify(Boolean(isDark))};
     var currentLayer = ${JSON.stringify(initialLayer)};
@@ -283,19 +362,21 @@ const generateHtml = (
           kind: 'raster',
           url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
           className: '',
-          maxNativeZoom: 18,
+          maxNativeZoom: 17,
           bg: '#000000',
-          attribution: 'Imagery © <a href="https://www.esri.com">Esri</a>'
+          attribution: 'Imagery © <a href="https://www.esri.com">Esri</a>, © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         };
       }
       if (layerType === 'tactical') {
+        // Use Esri World_Street_Map with crisp dark-matrix inversion instead of sparse
+        // World_Dark_Gray_Base (which shows "Map data not yet available" in many Indian cities).
         return {
           kind: 'raster',
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-          className: '',
+          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+          className: 'dark-matrix-tiles',
           maxNativeZoom: 16,
-          bg: '#111827',
-          attribution: '© <a href="https://www.esri.com">Esri</a>'
+          bg: '#090D16',
+          attribution: '&copy; <a href="https://www.esri.com">Esri</a>, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         };
       }
       if (layerType === 'street') {
@@ -303,20 +384,20 @@ const generateHtml = (
           kind: 'raster',
           url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
           className: '',
-          maxNativeZoom: 18,
+          maxNativeZoom: 16,
           bg: '#F8FAFC',
-          attribution: '&copy; <a href="https://www.esri.com">Esri</a>, HERE, Garmin, OpenStreetMap contributors'
+          attribution: '&copy; <a href="https://www.esri.com">Esri</a>, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         };
       }
-      // Match Web Admin LiveCommandMap exactly: key-free Esri World_Street_Map
-      // (with .dark-canvas-tiles dark inversion in dark mode; full color in light mode).
+      // Key-free Esri World_Street_Map capped at maxNativeZoom 16 so Leaflet smoothly
+      // overzooms instead of requesting missing placeholder tiles at zoom 17-18.
       return {
         kind: 'raster',
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
         className: isDark ? 'dark-canvas-tiles' : '',
-        maxNativeZoom: 18,
+        maxNativeZoom: 16,
         bg: isDark ? '#070A11' : '#F8FAFC',
-        attribution: '&copy; <a href="https://www.esri.com">Esri</a>, HERE, Garmin, OpenStreetMap contributors'
+        attribution: '&copy; <a href="https://www.esri.com">Esri</a>, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
       };
     }
 
@@ -404,6 +485,14 @@ const generateHtml = (
         }
       });
 
+      map.on('moveend zoomend', function() {
+        if (lastPoiElements.length > 0) {
+          renderPois(lastPoiElements);
+        }
+        schedulePoiFetch();
+      });
+      schedulePoiFetch();
+
       // Google Maps style one-handed gestures:
       // 1. Two-finger tap -> Zoom out by 1 level
       // 2. Double-tap and drag -> Zoom in / out smoothly
@@ -488,6 +577,255 @@ const generateHtml = (
       }
     }
 
+    function escHtml(val) {
+      return String(val || '').replace(/[&<>"']/g, function(ch) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] || ch;
+      });
+    }
+
+    function clearPoiLayer() {
+      if (poiLayer && map) {
+        try { map.removeLayer(poiLayer); } catch (e) {}
+      }
+      poiLayer = null;
+    }
+
+    function poiMetaForTags(tags) {
+      var amenity = String(tags.amenity || '').toLowerCase();
+      var shop = String(tags.shop || '').toLowerCase();
+      var tourism = String(tags.tourism || '').toLowerCase();
+      if (amenity === 'restaurant' || amenity === 'fast_food' || amenity === 'food_court') {
+        return { bg: '#F97316', glyph: 'R', label: amenity.replace(/_/g, ' ') };
+      }
+      if (amenity === 'cafe' || amenity === 'ice_cream') {
+        return { bg: '#EA580C', glyph: 'C', label: amenity.replace(/_/g, ' ') };
+      }
+      if (amenity === 'bank' || amenity === 'atm') {
+        return { bg: '#7C3AED', glyph: '₹', label: amenity.toUpperCase() };
+      }
+      if (amenity === 'fuel') {
+        return { bg: '#D97706', glyph: 'F', label: 'Fuel Station' };
+      }
+      if (amenity === 'pharmacy') {
+        return { bg: '#0891B2', glyph: 'Rx', label: 'Pharmacy' };
+      }
+      if (tourism === 'hotel' || tourism === 'hostel' || tourism === 'guest_house') {
+        return { bg: '#EC4899', glyph: 'H', label: tourism.replace(/_/g, ' ') };
+      }
+      if (shop) {
+        return { bg: '#0EA5E9', glyph: 'S', label: shop.replace(/_/g, ' ') + ' shop' };
+      }
+      return { bg: '#64748B', glyph: '•', label: amenity || 'Place' };
+    }
+
+    function rectsOverlap(a, b, pad) {
+      return !(
+        a.x2 + pad < b.x1 ||
+        b.x2 + pad < a.x1 ||
+        a.y2 + pad < b.y1 ||
+        b.y2 + pad < a.y1
+      );
+    }
+
+    function sendPoiPress(payload) {
+      if (window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'poiPress',
+          poi: payload
+        }));
+      }
+    }
+
+    function renderPois(elements) {
+      if (!map) return;
+      clearPoiLayer();
+      if (map.getZoom() < POI_MIN_ZOOM || !Array.isArray(elements) || elements.length === 0) return;
+
+      var isLightChip = (currentLayer === 'street') || (currentLayer === 'default' && !currentIsDark);
+      var center = map.getCenter();
+      var bounds = map.getBounds();
+      var named = [];
+      for (var i = 0; i < elements.length; i++) {
+        var el = elements[i];
+        var tags = el && el.tags ? el.tags : null;
+        if (!tags || !tags.name || typeof tags.name !== 'string') continue;
+        var lat = typeof el.lat === 'number' ? el.lat : (el.center && typeof el.center.lat === 'number' ? el.center.lat : NaN);
+        var lng = typeof el.lon === 'number' ? el.lon : (el.center && typeof el.center.lon === 'number' ? el.center.lon : NaN);
+        if (!isValidCoord(lat, lng)) continue;
+        if (!bounds.contains([lat, lng])) continue;
+        var dLat = lat - center.lat;
+        var dLng = lng - center.lng;
+        named.push({ lat: lat, lng: lng, tags: tags, distSq: dLat * dLat + dLng * dLng });
+      }
+      named.sort(function(a, b) { return a.distSq - b.distSq; });
+      if (named.length > 40) named = named.slice(0, 40);
+      if (named.length === 0) return;
+
+      var placedLabelRects = [];
+      var placedDots = [];
+      poiLayer = L.layerGroup();
+
+      for (var j = 0; j < named.length; j++) {
+        var item = named[j];
+        var pt = map.latLngToContainerPoint([item.lat, item.lng]);
+        // Skip POIs whose base dot collides directly with an already placed dot
+        var dotBlocked = false;
+        for (var d = 0; d < placedDots.length; d++) {
+          var dx = pt.x - placedDots[d].x;
+          var dy = pt.y - placedDots[d].y;
+          if (dx * dx + dy * dy < 22 * 22) {
+            dotBlocked = true;
+            break;
+          }
+        }
+        if (dotBlocked) continue;
+
+        var meta = poiMetaForTags(item.tags);
+        var rawName = item.tags.name.trim();
+        var safeName = escHtml(rawName);
+        var estWidth = Math.min(120, Math.max(46, 26 + rawName.length * 5.6));
+        var labelRect = {
+          x1: pt.x - 8,
+          y1: pt.y - 10,
+          x2: pt.x - 8 + estWidth,
+          y2: pt.y + 10
+        };
+
+        var showLabel = true;
+        for (var r = 0; r < placedLabelRects.length; r++) {
+          if (rectsOverlap(labelRect, placedLabelRects[r], 4)) {
+            showLabel = false;
+            break;
+          }
+        }
+
+        // Prevent dot-only POI from sitting right on top of a placed label pill
+        if (!showLabel) {
+          var dotRect = { x1: pt.x - 9, y1: pt.y - 9, x2: pt.x + 9, y2: pt.y + 9 };
+          var overLabel = false;
+          for (var r2 = 0; r2 < placedLabelRects.length; r2++) {
+            if (rectsOverlap(dotRect, placedLabelRects[r2], 2)) {
+              overLabel = true;
+              break;
+            }
+          }
+          if (overLabel) continue;
+        }
+
+        placedDots.push(pt);
+        if (showLabel) {
+          placedLabelRects.push(labelRect);
+        }
+
+        var icon = showLabel
+          ? L.divIcon({
+              className: 'custom-div-icon',
+              html: '<div class="safora-poi-chip' + (isLightChip ? ' light' : '') + '"><span class="safora-poi-dot" style="background:' + meta.bg + ';">' + meta.glyph + '</span><span class="safora-poi-name">' + safeName + '</span></div>',
+              iconSize: [0, 0],
+              iconAnchor: [8, 9]
+            })
+          : L.divIcon({
+              className: 'custom-div-icon',
+              html: '<div class="safora-poi-dot-only" style="background:' + meta.bg + ';">' + meta.glyph + '</div>',
+              iconSize: [16, 16],
+              iconAnchor: [8, 8]
+            });
+
+        var phoneVal = item.tags.phone || item.tags['contact:phone'] || '';
+        var poiPayload = {
+          name: rawName,
+          latitude: item.lat,
+          longitude: item.lng,
+          category: meta.label,
+          cuisine: item.tags.cuisine ? String(item.tags.cuisine).replace(/;/g, ', ') : '',
+          openingHours: item.tags.opening_hours || '',
+          phone: phoneVal
+        };
+
+        var m = L.marker([item.lat, item.lng], {
+          icon: icon,
+          zIndexOffset: showLabel ? -180 : -220
+        });
+        (function(payload) {
+          m.on('click', function(ev) {
+            if (ev && ev.originalEvent && typeof ev.originalEvent.stopPropagation === 'function') {
+              ev.originalEvent.stopPropagation();
+            }
+            sendPoiPress(payload);
+          });
+        })(poiPayload);
+        poiLayer.addLayer(m);
+      }
+      poiLayer.addTo(map);
+    }
+
+    function schedulePoiFetch() {
+      if (poiFetchTimer) {
+        clearTimeout(poiFetchTimer);
+        poiFetchTimer = null;
+      }
+      if (!map || map.getZoom() < POI_MIN_ZOOM) {
+        if (poiAbortCtrl) {
+          try { poiAbortCtrl.abort(); } catch (e) {}
+          poiAbortCtrl = null;
+        }
+        clearPoiLayer();
+        return;
+      }
+      poiFetchTimer = setTimeout(fetchNearbyPois, 650);
+    }
+
+    function fetchNearbyPois() {
+      if (!map || map.getZoom() < POI_MIN_ZOOM) return;
+      var bounds = map.getBounds();
+      var s = bounds.getSouth();
+      var w = bounds.getWest();
+      var n = bounds.getNorth();
+      var e = bounds.getEast();
+      if ((n - s) > 0.035 || (e - w) > 0.035) return;
+
+      var key = s.toFixed(3) + ',' + w.toFixed(3) + ',' + n.toFixed(3) + ',' + e.toFixed(3);
+      var now = Date.now();
+      for (var c = poiCache.length - 1; c >= 0; c--) {
+        if (now - poiCache[c].ts > POI_CACHE_TTL_MS) {
+          poiCache.splice(c, 1);
+        } else if (poiCache[c].key === key) {
+          lastPoiElements = poiCache[c].elements;
+          renderPois(lastPoiElements);
+          return;
+        }
+      }
+
+      if (poiAbortCtrl) {
+        try { poiAbortCtrl.abort(); } catch (err) {}
+        poiAbortCtrl = null;
+      }
+      var mySeq = ++poiReqSeq;
+      if (typeof AbortController !== 'undefined') {
+        poiAbortCtrl = new AbortController();
+      }
+      var bbox = s.toFixed(4) + ',' + w.toFixed(4) + ',' + n.toFixed(4) + ',' + e.toFixed(4);
+      var query = '[out:json][timeout:12];(node["name"]["amenity"~"restaurant|cafe|fast_food|bank|atm|fuel|pharmacy"](' + bbox + ');node["name"]["shop"](' + bbox + ');node["name"]["tourism"~"hotel|hostel|guest_house"](' + bbox + '););out 60;';
+      var url = 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query);
+
+      fetch(url, poiAbortCtrl ? { signal: poiAbortCtrl.signal } : undefined)
+        .then(function(res) {
+          if (!res.ok) throw new Error('Overpass HTTP ' + res.status);
+          return res.json();
+        })
+        .then(function(data) {
+          if (mySeq !== poiReqSeq) return;
+          var elements = (data && Array.isArray(data.elements)) ? data.elements : [];
+          lastPoiElements = elements;
+          poiCache.push({ key: key, ts: Date.now(), elements: elements });
+          if (poiCache.length > POI_CACHE_MAX) poiCache.shift();
+          renderPois(elements);
+        })
+        .catch(function() {
+          // Silently ignore rate limits/offline/abort so base map remains unaffected
+        });
+    }
+
     // MAP-1: Tile prefetching to tile.openstreetmap.org removed for tile-policy compliance.
     // Offline map packs will be delivered via PMTiles (MAP-2).
     window.cacheSurrounding10km = function() {};
@@ -513,6 +851,7 @@ const generateHtml = (
       if (polylineLayer) {
         polylineLayer.bringToFront();
       }
+      schedulePoiFetch();
     };
 
     window.updateMapTheme = function(isDark) {
@@ -878,6 +1217,7 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
       tilt3D = false,
       onMarkerPress,
       onMapPress,
+      onPoiPress,
       onOfflineCached,
       style,
     },
@@ -1097,6 +1437,8 @@ export const OpenMapView = forwardRef<OpenMapViewRef, OpenMapViewProps>(
           onMarkerPress(data.markerId);
         } else if (data.type === 'mapPress' && onMapPress) {
           onMapPress(data.coordinate);
+        } else if (data.type === 'poiPress' && onPoiPress && data.poi) {
+          onPoiPress(data.poi);
         } else if (data.type === 'offlineCacheComplete' && onOfflineCached) {
           onOfflineCached(data.tileCount);
         } else if (data.type === 'error') {
