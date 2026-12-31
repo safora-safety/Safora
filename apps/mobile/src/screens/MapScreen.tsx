@@ -48,6 +48,7 @@ import {
   getCurrentCoordinates,
   hasLocationPermission,
   watchUserLocation,
+  reverseGeocode,
   LocationCoordinates,
   CAMPUS_COORDINATES,
 } from '../services/locationService';
@@ -117,6 +118,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const mapRef = useRef<OpenMapViewRef | null>(null);
   const searchSeqRef = useRef(0);
   const routeSeqRef = useRef(0);
+  const pinGeocodeSeqRef = useRef(0);
   const suppressNextSearchRef = useRef(false);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focusSearchAbortRef = useRef<AbortController | null>(null);
@@ -134,6 +136,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [selectedHazard, setSelectedHazard] = useState<HazardReport | null>(
     null,
   );
+  const [droppedPin, setDroppedPin] = useState<{
+    latitude: number;
+    longitude: number;
+    name: string;
+    isResolving: boolean;
+    category?: string;
+    cuisine?: string;
+    openingHours?: string;
+    phone?: string;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showGuestGuardModal, setShowGuestGuardModal] = useState(false);
@@ -513,6 +525,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         setSelectedHazard(null);
         return true;
       }
+      if (droppedPin !== null) {
+        pinGeocodeSeqRef.current++;
+        setDroppedPin(null);
+        return true;
+      }
       if (activeRoute !== null) {
         clearRouteAndSearch();
         return true;
@@ -531,6 +548,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     searchResults,
     searchQuery,
     selectedHazard,
+    droppedPin,
     activeRoute,
   ]);
 
@@ -711,6 +729,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     setIsSearching(false);
     setSearchResults([]);
     setIsSearchFocused(false);
+    pinGeocodeSeqRef.current++;
+    setDroppedPin(null);
     setSearchQuery(item.name);
     saveRecentSearch(item)
       .then(() => getRecentSearches())
@@ -832,7 +852,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     return activeRoute.travelTimes.carSeconds;
   };
 
-  const handleMapPress = (_coord: { latitude: number; longitude: number }) => {
+  const handleMapPress = (coord: { latitude: number; longitude: number }) => {
     if (isSearchFocused) {
       setIsSearchFocused(false);
       return;
@@ -841,6 +861,36 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       setSelectedHazard(null);
       return;
     }
+    const coordLabel = `${coord.latitude.toFixed(4)}, ${coord.longitude.toFixed(4)}`;
+    const mySeq = ++pinGeocodeSeqRef.current;
+    setDroppedPin({
+      latitude: coord.latitude,
+      longitude: coord.longitude,
+      name: 'Pinned Location',
+      isResolving: true,
+    });
+    reverseGeocode(coord.latitude, coord.longitude)
+      .then(resolved => {
+        if (mySeq !== pinGeocodeSeqRef.current) return;
+        const clean = typeof resolved === 'string' ? resolved.trim() : '';
+        const isRawCoords =
+          !clean ||
+          clean === coordLabel ||
+          /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(clean);
+        setDroppedPin(prev =>
+          prev
+            ? {
+                ...prev,
+                name: isRawCoords ? 'Pinned Location' : clean,
+                isResolving: false,
+              }
+            : null,
+        );
+      })
+      .catch(() => {
+        if (mySeq !== pinGeocodeSeqRef.current) return;
+        setDroppedPin(prev => (prev ? { ...prev, isResolving: false } : null));
+      });
   };
 
   const recenterMap = () => {
@@ -1032,7 +1082,19 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             color: '#EF4444',
           },
         ]
-      : []),
+      : droppedPin
+        ? [
+            {
+              id: 'dropped-pin',
+              latitude: droppedPin.latitude,
+              longitude: droppedPin.longitude,
+              title: droppedPin.name,
+              description: `${droppedPin.latitude.toFixed(4)}, ${droppedPin.longitude.toFixed(4)}`,
+              icon: 'pin',
+              color: '#EF4444',
+            },
+          ]
+        : []),
     ...(selectedCategoryFilter === 'all'
       ? hazards
       : selectedCategoryFilter === 'lighting'
@@ -1113,11 +1175,13 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const clearRouteAndSearch = () => {
     routeSeqRef.current++;
     searchSeqRef.current++;
+    pinGeocodeSeqRef.current++;
     setIsCalculatingRoute(false);
     setIsSearching(false);
     setIsSearchFocused(false);
     setActiveRoute(null);
     setSelectedHazard(null);
+    setDroppedPin(null);
     setSearchQuery('');
     setSearchResults([]);
     setVoiceNavEnabled(false);
@@ -1199,9 +1263,30 @@ export const MapScreen: React.FC<MapScreenProps> = ({
               : topInset + (activeRoute ? 210 : 152)
           }
           onMapPress={handleMapPress}
+          onPoiPress={poi => {
+            if (!poi || !Number.isFinite(poi.latitude) || !Number.isFinite(poi.longitude)) {
+              return;
+            }
+            pinGeocodeSeqRef.current++;
+            setIsSearchFocused(false);
+            setSelectedHazard(null);
+            setDroppedPin({
+              latitude: poi.latitude,
+              longitude: poi.longitude,
+              name: poi.name || 'Pinned Location',
+              isResolving: false,
+              category: poi.category,
+              cuisine: poi.cuisine,
+              openingHours: poi.openingHours,
+              phone: poi.phone,
+            });
+          }}
           onMarkerPress={markerId => {
+            if (String(markerId) === 'dropped-pin') return;
             const found = hazards.find(h => String(h.id) === String(markerId));
             if (found) {
+              pinGeocodeSeqRef.current++;
+              setDroppedPin(null);
               setSelectedHazard(found);
             }
           }}
@@ -1794,7 +1879,11 @@ export const MapScreen: React.FC<MapScreenProps> = ({
                 {
                   backgroundColor: colors.backgroundCard,
                   borderColor: colors.border,
-                  bottom: activeRoute ? routeCardHeight + 28 : 96,
+                  bottom: activeRoute
+                    ? routeCardHeight + 28
+                    : droppedPin && !selectedHazard
+                      ? 168
+                      : 96,
                 },
               ]}
               onPress={recenterMap}
@@ -2610,8 +2699,161 @@ export const MapScreen: React.FC<MapScreenProps> = ({
         </View>
       </Modal>
 
-      {/* Persistent Safety FAB & Sliding Quick Action Drawer (hidden while viewing a hazard card or route options card) */}
-      {!selectedHazard && !activeRoute && (
+      {/* Dropped Pin Card Sheet */}
+      {droppedPin && !selectedHazard && !activeRoute && (
+        <View
+          style={[
+            styles.bottomCard,
+            {
+              backgroundColor: colors.backgroundCard,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <View style={styles.bottomCardHeader}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                flex: 1,
+                paddingRight: 8,
+              }}
+            >
+              <Feather name="map-pin" size={16} color="#EF4444" />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.cardTitle, { color: colors.textPrimary, marginBottom: 2 }]}
+                  numberOfLines={1}
+                >
+                  {droppedPin.name}
+                </Text>
+                <Text
+                  style={[
+                    styles.confirmationsText,
+                    { color: colors.textSecondary, textTransform: droppedPin.category ? 'capitalize' : 'none' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {droppedPin.isResolving
+                    ? 'Finding place name...'
+                    : droppedPin.category
+                      ? [
+                          droppedPin.category,
+                          droppedPin.cuisine,
+                          droppedPin.openingHours,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : `${droppedPin.latitude.toFixed(5)}, ${droppedPin.longitude.toFixed(5)}`}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              style={styles.cardCloseBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Remove pinned location"
+              onPress={() => {
+                pinGeocodeSeqRef.current++;
+                setDroppedPin(null);
+              }}
+            >
+              <Feather name="x" size={18} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.cardActionRow}>
+            {Boolean(droppedPin.phone) && (
+              <TouchableOpacity
+                style={[
+                  styles.resolveBtn,
+                  {
+                    flex: 0.9,
+                    borderColor: '#38BDF8',
+                    backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                    flexDirection: 'row',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    gap: 5,
+                  },
+                ]}
+                onPress={() => {
+                  const tel = String(droppedPin.phone || '').replace(/[^+\d]/g, '');
+                  if (tel.length >= 3) {
+                    Linking.openURL(`tel:${tel}`).catch(() => {});
+                  }
+                }}
+              >
+                <Feather name="phone" size={13} color="#38BDF8" />
+                <Text style={[styles.resolveBtnText, { color: '#38BDF8' }]}>
+                  Call
+                </Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[
+                styles.confirmBtn,
+                {
+                  backgroundColor: colors.primary,
+                  flexDirection: 'row',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  gap: 6,
+                },
+              ]}
+              onPress={() => {
+                const target = {
+                  latitude: droppedPin.latitude,
+                  longitude: droppedPin.longitude,
+                  name:
+                    droppedPin.name === 'Pinned Location'
+                      ? `Pin (${droppedPin.latitude.toFixed(4)}, ${droppedPin.longitude.toFixed(4)})`
+                      : droppedPin.name,
+                };
+                pinGeocodeSeqRef.current++;
+                setDroppedPin(null);
+                plotRouteTo(target);
+              }}
+            >
+              <Feather name="navigation" size={13} color="#FFFFFF" />
+              <Text style={styles.confirmBtnText}>Route</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.resolveBtn,
+                {
+                  flex: 1.5,
+                  borderColor: '#10B981',
+                  flexDirection: 'row',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  gap: 6,
+                },
+              ]}
+              onPress={() => {
+                const dest = {
+                  latitude: droppedPin.latitude,
+                  longitude: droppedPin.longitude,
+                  name:
+                    droppedPin.name === 'Pinned Location'
+                      ? `Pin (${droppedPin.latitude.toFixed(4)}, ${droppedPin.longitude.toFixed(4)})`
+                      : droppedPin.name,
+                };
+                const mode = travelMode;
+                clearRouteAndSearch();
+                onNavigateTab?.('SafeWalk', { destination: dest, mode });
+              }}
+            >
+              <Feather name="shield" size={13} color="#10B981" />
+              <Text style={styles.resolveBtnText}>Safe Walk / Ride</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {/* Persistent Safety FAB & Sliding Quick Action Drawer (hidden while viewing a hazard card, dropped pin, or route options card) */}
+      {!selectedHazard && !droppedPin && !activeRoute && (
         <SafetyFabDrawer
           onTriggerFakeCall={() => setShowFakeCall(true)}
           onToggleSiren={handleToggleSiren}

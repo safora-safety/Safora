@@ -13,6 +13,7 @@ import { Feather, Ionicons, MaterialCommunityIcons } from '../common/Icon';
 import { useLanguage } from '../../i18n/LanguageContext';
 
 const SUNRISE_BG = require('../../assets/weather/sunrise_bg.jpg');
+const SUNNY_BG = require('../../assets/weather/sunny_bg.jpg');
 const SUNSET_BG = require('../../assets/weather/sunset_bg.jpg');
 const CLOUDY_BG = require('../../assets/weather/cloudy_bg.jpg');
 const CLOUDY_NIGHT_BG = require('../../assets/weather/cloudy_night_bg.jpg');
@@ -244,11 +245,11 @@ function resolveWeatherTheme(
     return {
       key: 'sunny',
       solarPhase,
-      bg: isSunset ? '#4C2111' : isSunrise ? '#3E2942' : '#163F6E',
-      tintOverlay: null,
+      bg: isSunset ? '#4C2111' : isSunrise ? '#3E2942' : '#0E3B6E',
+      tintOverlay: !isGolden ? 'rgba(6, 22, 44, 0.14)' : null,
       border: isGolden
         ? 'rgba(253, 186, 116, 0.34)'
-        : 'rgba(255, 255, 255, 0.22)',
+        : 'rgba(186, 230, 253, 0.28)',
       accent: isGolden ? '#FED7AA' : '#FDE68A',
       greetingSub: 'weather_sub_sunny',
       isNight: false,
@@ -309,18 +310,6 @@ const NIGHT_STARS = [
   { left: '76%', top: 16, size: 1.8, duration: 2900, delay: 1250 },
   { left: '24%', top: 68, size: 1.5, duration: 3600, delay: 760 },
   { left: '60%', top: 66, size: 1.7, duration: 3000, delay: 420 },
-];
-
-// Starburst lens-flare light lines inspired by real sunlight rays (midday sunny)
-const SUN_RAYS = [
-  { deg: '0deg', length: 190, thickness: 2.0, alpha: 0.42 },
-  { deg: '90deg', length: 180, thickness: 2.0, alpha: 0.38 },
-  { deg: '42deg', length: 165, thickness: 1.6, alpha: 0.32 },
-  { deg: '132deg', length: 175, thickness: 1.6, alpha: 0.34 },
-  { deg: '22deg', length: 125, thickness: 1.2, alpha: 0.22 },
-  { deg: '66deg', length: 120, thickness: 1.2, alpha: 0.2 },
-  { deg: '112deg', length: 130, thickness: 1.2, alpha: 0.22 },
-  { deg: '158deg', length: 128, thickness: 1.2, alpha: 0.22 },
 ];
 
 /** Solid multi-tone weather emblem using filled Ionicons/MaterialCommunityIcons. */
@@ -856,58 +845,35 @@ export const WeatherGreetingCard: React.FC<WeatherGreetingCardProps> = ({
         />
       )}
 
+      {/* Sunny (Midday): real photorealistic clear azure sky & natural sun flare */}
+      {theme.key === 'sunny' && !theme.isSunrise && !theme.isSunset && (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Animated.Image
+            source={SUNNY_BG}
+            resizeMode="cover"
+            style={[
+              styles.bgPhoto,
+              {
+                transform: [
+                  {
+                    scale: sunFlareAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [1.0, 1.045],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          />
+        </View>
+      )}
+
       {/* Subtle time-of-day atmospheric tint (cloudy sunrise/sunset, snowy night, rainy dawn) */}
       {theme.tintOverlay && (
         <View
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { backgroundColor: theme.tintOverlay }]}
         />
-      )}
-
-      {/* Sunny (Midday): starburst lens-flare light rays radiating from sun */}
-      {theme.key === 'sunny' && !theme.isSunrise && !theme.isSunset && (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.sunburstOrigin,
-            {
-              opacity: sunFlareAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0.68, 1],
-              }),
-              transform: [
-                {
-                  scale: sunFlareAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0.95, 1.06],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.sunFlareCore,
-              { backgroundColor: 'rgba(255, 255, 255, 0.55)' },
-            ]}
-          />
-          {SUN_RAYS.map((ray, i) => (
-            <View
-              key={`ray-${i}`}
-              style={[
-                styles.sunRayLine,
-                {
-                  width: ray.length,
-                  height: ray.thickness,
-                  backgroundColor: '#FEF9C3',
-                  opacity: ray.alpha,
-                  transform: [{ rotate: ray.deg }],
-                },
-              ]}
-            />
-          ))}
-        </Animated.View>
       )}
 
       {/* Thunderstorm real branching lightning bolt + soft sky illumination flash */}
@@ -1237,25 +1203,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: '100%',
     height: '100%',
-  },
-  sunburstOrigin: {
-    position: 'absolute',
-    right: 48,
-    top: 26,
-    width: 0,
-    height: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sunFlareCore: {
-    position: 'absolute',
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-  },
-  sunRayLine: {
-    position: 'absolute',
-    borderRadius: 2,
   },
   rainDropWrap: {
     position: 'absolute',

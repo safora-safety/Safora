@@ -40,6 +40,29 @@ export async function reverseGeocode(
     );
     if (!res.ok) return fallbackLabel;
     const data = await res.json();
+    const structuredPlace: string =
+      typeof data?.placeName === 'string' ? data.placeName.trim() : '';
+    const structuredLocality: string =
+      typeof data?.locality === 'string' ? data.locality.trim() : '';
+    const structuredRoad: string =
+      typeof data?.road === 'string' ? data.road.trim() : '';
+
+    if (structuredPlace) {
+      if (
+        structuredLocality &&
+        structuredLocality.toLowerCase() !== structuredPlace.toLowerCase()
+      ) {
+        return `${structuredPlace}, ${structuredLocality}`;
+      }
+      if (
+        structuredRoad &&
+        structuredRoad.toLowerCase() !== structuredPlace.toLowerCase()
+      ) {
+        return `${structuredPlace}, ${structuredRoad}`;
+      }
+      return structuredPlace;
+    }
+
     const rawName: string | undefined =
       data?.address ||
       data?.placeName ||
@@ -51,11 +74,11 @@ export async function reverseGeocode(
       data?.features?.[0]?.place_name ||
       data?.features?.[0]?.text;
     if (typeof rawName === 'string' && rawName.trim().length > 0) {
-      const parts = rawName.split(',');
+      const parts = rawName.split(',').map(p => p.trim()).filter(Boolean);
       if (parts.length > 2) {
-        return `${parts[0].trim()}, ${parts[1].trim()}`;
+        return `${parts[0]}, ${parts[1]}`;
       }
-      return rawName.trim();
+      return parts.join(', ');
     }
     return fallbackLabel;
   } catch {

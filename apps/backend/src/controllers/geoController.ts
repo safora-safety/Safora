@@ -28,7 +28,9 @@ interface MapTilerFeature {
   id?: string;
   text?: string;
   place_name?: string;
+  place_type?: string[];
   center?: [number, number];
+  context?: Array<{ id?: string; text?: string }>;
 }
 
 interface MapTilerResponse {
@@ -41,12 +43,15 @@ interface PhotonFeature {
     osm_id?: number;
     name?: string;
     street?: string;
+    housenumber?: string;
+    locality?: string;
     city?: string;
     county?: string;
     district?: string;
     state?: string;
     country?: string;
     countrycode?: string;
+    type?: string;
   };
 }
 
@@ -462,6 +467,80 @@ export function getMapConfig(_req: Request, res: Response): void {
   });
 }
 
+interface ReverseGeocodePayload {
+  address: string | null;
+  placeName?: string | null;
+  road?: string | null;
+  locality?: string | null;
+  city?: string | null;
+  provider: "maptiler" | "photon" | "none";
+}
+
+function buildReverseFromPhoton(props: PhotonFeature["properties"]): ReverseGeocodePayload | null {
+  if (!props) return null;
+  const rawName = (props.name || "").trim();
+  const road = (props.street || "").trim();
+  const locality = (props.locality || props.district || "").trim();
+  const city = (props.city || props.county || "").trim();
+
+  // Prefer actual POI/building/place name over bare street name
+  const hasDistinctName =
+    rawName.length > 0 && rawName.toLowerCase() !== road.toLowerCase();
+  const placeName = hasDistinctName ? rawName : locality || road || city || null;
+
+  const secondary = [locality, city].find(
+    (s) => s.length > 0 && s.toLowerCase() !== (placeName || "").toLowerCase(),
+  );
+  const fullParts: string[] = [];
+  for (const part of [hasDistinctName ? rawName : "", road, locality, city]) {
+    if (part && !fullParts.some((p) => p.toLowerCase() === part.toLowerCase())) {
+      fullParts.push(part);
+    }
+  }
+  const address =
+    placeName && secondary
+      ? `${placeName}, ${secondary}`
+      : fullParts.slice(0, 2).join(", ") || placeName;
+
+  if (!address && !placeName) return null;
+  return {
+    address: address || null,
+    placeName,
+    road: road || null,
+    locality: locality || secondary || null,
+    city: city || null,
+    provider: "photon",
+  };
+}
+
+function buildReverseFromMapTiler(feature: MapTilerFeature): ReverseGeocodePayload | null {
+  if (!feature?.place_name) return null;
+  const primary = (feature.text || "").trim();
+  const ctx = Array.isArray(feature.context) ? feature.context : [];
+  const locality =
+    ctx.find((c) => /^(neighbourhood|locality|suburb|place)/i.test(c.id || ""))?.text?.trim() || "";
+  const city =
+    ctx.find((c) => /^(municipality|city|county|region)/i.test(c.id || ""))?.text?.trim() || "";
+  const types = Array.isArray(feature.place_type) ? feature.place_type : [];
+  const isBareRoad =
+    types.length > 0 && types.every((t) => t === "street" || t === "road" || t === "address");
+  const secondary = [locality, city].find(
+    (s) => s.length > 0 && s.toLowerCase() !== primary.toLowerCase(),
+  );
+  const address =
+    primary && secondary
+      ? `${primary}, ${secondary}`
+      : feature.place_name;
+  return {
+    address,
+    placeName: primary || null,
+    road: isBareRoad ? primary || null : null,
+    locality: locality || city || null,
+    city: city || null,
+    provider: "maptiler",
+  };
+}
+
 export async function reverseGeocode(
   req: Request,
   res: Response,
@@ -471,44 +550,60 @@ export async function reverseGeocode(
     const lat = parseCoordParam(req.query.lat, -90, 90, "lat");
     const lng = parseCoordParam(req.query.lng, -180, 180, "lng");
 
-    const cacheKey = `geo_rev_${lat.toFixed(3)}_${lng.toFixed(3)}`;
-    const cached = MemoryCache.get<{
-      address: string | null;
-      provider: "maptiler" | "none";
-    }>(cacheKey);
+    // 4-decimal cache cell (~11m) prevents adjacent buildings/shops sharing one road name
+    const cacheKey = `geo_rev_v2_${lat.toFixed(4)}_${lng.toFixed(4)}`;
+    const cached = MemoryCache.get<ReverseGeocodePayload>(cacheKey);
     if (cached) {
       res.status(200).json({ success: true, ...cached });
       return;
     }
 
+    let result: ReverseGeocodePayload | null = null;
+    let mapTilerIsBareRoad = false;
+
     const apiKey = (process.env.MAPTILER_API_KEY || "").trim();
-    if (!apiKey) {
-      res.status(200).json({
-        success: true,
-        address: null,
-        provider: "none",
-      });
-      return;
+    if (apiKey) {
+      const url = `https://api.maptiler.com/geocoding/${encodeURIComponent(String(lng))},${encodeURIComponent(String(lat))}.json?key=${encodeURIComponent(apiKey)}&limit=1`;
+      const data = await fetchJsonWithTimeout<MapTilerResponse>(url);
+      const topFeature = data?.features?.[0];
+      if (topFeature) {
+        result = buildReverseFromMapTiler(topFeature);
+        const types = Array.isArray(topFeature.place_type) ? topFeature.place_type : [];
+        mapTilerIsBareRoad =
+          types.length > 0 && types.every((t) => t === "street" || t === "road" || t === "address");
+      }
     }
 
-    const url = `https://api.maptiler.com/geocoding/${encodeURIComponent(String(lng))},${encodeURIComponent(String(lat))}.json?key=${encodeURIComponent(apiKey)}&limit=1`;
-    const data = await fetchJsonWithTimeout<MapTilerResponse>(url);
-    const topFeature = data?.features?.[0];
-
-    if (!topFeature?.place_name) {
-      res.status(200).json({
-        success: true,
-        address: null,
-        provider: "none",
-      });
-      return;
+    // Fallback or enrich with Photon reverse when MapTiler is missing, empty, or returned only a road
+    if (!result || mapTilerIsBareRoad) {
+      const photonUrl = `https://photon.komoot.io/reverse?lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&limit=1`;
+      const photonData = await fetchJsonWithTimeout<{ features?: PhotonFeature[] }>(photonUrl);
+      const photonPayload = buildReverseFromPhoton(photonData?.features?.[0]?.properties);
+      if (photonPayload) {
+        const photonHasPlace =
+          Boolean(photonPayload.placeName) &&
+          photonPayload.placeName?.toLowerCase() !== photonPayload.road?.toLowerCase();
+        if (!result || photonHasPlace) {
+          result = photonPayload;
+        } else if (result && !result.locality && photonPayload.locality) {
+          result = {
+            ...result,
+            locality: photonPayload.locality,
+            address: result.placeName
+              ? `${result.placeName}, ${photonPayload.locality}`
+              : result.address,
+          };
+        }
+      }
     }
 
-    const payload = {
-      address: topFeature.place_name,
-      provider: "maptiler" as const,
+    const payload: ReverseGeocodePayload = result ?? {
+      address: null,
+      provider: "none",
     };
-    MemoryCache.set(cacheKey, payload, REVERSE_CACHE_TTL_SECONDS);
+    if (payload.address) {
+      MemoryCache.set(cacheKey, payload, REVERSE_CACHE_TTL_SECONDS);
+    }
 
     res.status(200).json({ success: true, ...payload });
   } catch (err) {
