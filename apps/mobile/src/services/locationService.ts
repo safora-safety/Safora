@@ -26,13 +26,34 @@ export const DEFAULT_COORDINATES: LocationCoordinates = {
 // Backwards compatibility alias
 export const CAMPUS_COORDINATES = DEFAULT_COORDINATES;
 
+const reverseGeocodeCache = new Map<string, { ts: number; label: string }>();
+const REVERSE_CACHE_TTL_MS = 10 * 60 * 1000;
+const REVERSE_CACHE_MAX = 50;
+
 export async function reverseGeocode(
   latitude: number,
   longitude: number,
 ): Promise<string> {
   const fallbackLabel = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+  const cacheKey = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
+  const cached = reverseGeocodeCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < REVERSE_CACHE_TTL_MS) {
+    return cached.label;
+  }
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const timeout = setTimeout(() => controller.abort(), 7500);
+  const storeAndReturn = (label: string) => {
+    if (label && label !== fallbackLabel) {
+      reverseGeocodeCache.delete(cacheKey);
+      reverseGeocodeCache.set(cacheKey, { ts: Date.now(), label });
+      if (reverseGeocodeCache.size > REVERSE_CACHE_MAX) {
+        const oldest = reverseGeocodeCache.keys().next().value;
+        if (oldest) reverseGeocodeCache.delete(oldest);
+      }
+    }
+    return label;
+  };
   try {
     const res = await fetch(
       `${API_BASE_URL}/geo/reverse?lat=${latitude}&lng=${longitude}`,
@@ -52,15 +73,15 @@ export async function reverseGeocode(
         structuredLocality &&
         structuredLocality.toLowerCase() !== structuredPlace.toLowerCase()
       ) {
-        return `${structuredPlace}, ${structuredLocality}`;
+        return storeAndReturn(`${structuredPlace}, ${structuredLocality}`);
       }
       if (
         structuredRoad &&
         structuredRoad.toLowerCase() !== structuredPlace.toLowerCase()
       ) {
-        return `${structuredPlace}, ${structuredRoad}`;
+        return storeAndReturn(`${structuredPlace}, ${structuredRoad}`);
       }
-      return structuredPlace;
+      return storeAndReturn(structuredPlace);
     }
 
     const rawName: string | undefined =
@@ -76,9 +97,9 @@ export async function reverseGeocode(
     if (typeof rawName === 'string' && rawName.trim().length > 0) {
       const parts = rawName.split(',').map(p => p.trim()).filter(Boolean);
       if (parts.length > 2) {
-        return `${parts[0]}, ${parts[1]}`;
+        return storeAndReturn(`${parts[0]}, ${parts[1]}`);
       }
-      return parts.join(', ');
+      return storeAndReturn(parts.join(', '));
     }
     return fallbackLabel;
   } catch {

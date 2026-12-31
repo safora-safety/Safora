@@ -43,14 +43,14 @@ class GuardRestartReceiver : BroadcastReceiver() {
                     Log.d(TAG, "No auth session; clearing Guard Mode pref")
                     return
                 }
-                var wakeLock: PowerManager.WakeLock? = null
                 try {
                     val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                    wakeLock = pm?.newWakeLock(
+                    pm?.newWakeLock(
                         PowerManager.PARTIAL_WAKE_LOCK,
                         "Safora:GuardRestartWakeLock",
                     )?.apply {
                         setReferenceCounted(false)
+                        // Let the 5s safety timeout release automatically after async startForegroundService completes
                         acquire(RESTART_WAKELOCK_MS)
                     }
                     val svcIntent = Intent(appCtx, GuardForegroundService::class.java).apply {
@@ -66,10 +66,6 @@ class GuardRestartReceiver : BroadcastReceiver() {
                 } catch (e: Exception) {
                     Log.w(TAG, "OS blocked Guard Mode restart from alarm: ${e.message}")
                     GuardForegroundService.showPausedNotification(appCtx)
-                } finally {
-                    try {
-                        if (wakeLock?.isHeld == true) wakeLock.release()
-                    } catch (_: Exception) {}
                 }
             }
 
