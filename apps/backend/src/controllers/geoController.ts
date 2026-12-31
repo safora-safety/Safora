@@ -7,8 +7,9 @@ import { db } from "../config/database";
 
 const REVERSE_CACHE_TTL_SECONDS = 30 * 60; // 30 minutes
 const SEARCH_CACHE_TTL_SECONDS = 24 * 60 * 60; // 24 hours
-const UPSTREAM_TIMEOUT_MS = 3500;
+const UPSTREAM_TIMEOUT_MS = 4500;
 const SEARCH_DEADLINE_MS = 6500;
+let lastNominatimReverseMs = 0;
 
 // Approximate bounding boxes (minLon, minLat, maxLon, maxLat)
 const BBOX_UTTARAKHAND = "77.5,28.7,81.1,31.5";
@@ -467,13 +468,61 @@ export function getMapConfig(_req: Request, res: Response): void {
   });
 }
 
+interface NominatimReverseResponse {
+  name?: string;
+  display_name?: string;
+  address?: {
+    amenity?: string;
+    shop?: string;
+    building?: string;
+    tourism?: string;
+    road?: string;
+    neighbourhood?: string;
+    suburb?: string;
+    city_district?: string;
+    village?: string;
+    town?: string;
+    city?: string;
+    county?: string;
+  };
+}
+
+function buildReverseFromNominatim(data: NominatimReverseResponse | null): ReverseGeocodePayload | null {
+  if (!data) return null;
+  const a = data.address || {};
+  const poi = (data.name || a.amenity || a.shop || a.tourism || a.building || "").trim();
+  const road = (a.road || "").trim();
+  const locality = (a.neighbourhood || a.suburb || a.city_district || a.village || "").trim();
+  const city = (a.city || a.town || a.county || "").trim();
+
+  const hasDistinctPoi = poi.length > 0 && poi.toLowerCase() !== road.toLowerCase();
+  const placeName = hasDistinctPoi ? poi : locality || road || city || null;
+  const secondary = [locality, city].find(
+    (s) => s.length > 0 && s.toLowerCase() !== (placeName || "").toLowerCase(),
+  );
+  const address =
+    placeName && secondary
+      ? `${placeName}, ${secondary}`
+      : placeName || (data.display_name || "").split(",").slice(0, 2).map((s) => s.trim()).filter(Boolean).join(", ") || null;
+
+  if (!address && !placeName) return null;
+  return {
+    address,
+    placeName,
+    road: road || null,
+    locality: locality || secondary || null,
+    city: city || null,
+    provider: "nominatim",
+  };
+}
+
 interface ReverseGeocodePayload {
   address: string | null;
   placeName?: string | null;
   road?: string | null;
   locality?: string | null;
   city?: string | null;
-  provider: "maptiler" | "photon" | "none";
+  provider: "maptiler" | "photon" | "nominatim" | "none";
 }
 
 function buildReverseFromPhoton(props: PhotonFeature["properties"]): ReverseGeocodePayload | null {
@@ -593,6 +642,26 @@ export async function reverseGeocode(
               ? `${result.placeName}, ${photonPayload.locality}`
               : result.address,
           };
+        }
+      }
+    }
+
+    // 3. Final fallback: OSM Nominatim (strict 1 req/sec policy throttle) when MapTiler & Photon miss or only yield a road
+    const resultIsBareRoad =
+      !result ||
+      (Boolean(result.road) &&
+        result.placeName?.toLowerCase() === result.road?.toLowerCase());
+    if (resultIsBareRoad && Date.now() - lastNominatimReverseMs >= 1100) {
+      lastNominatimReverseMs = Date.now();
+      const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=18&addressdetails=1`;
+      const nomData = await fetchJsonWithTimeout<NominatimReverseResponse>(nomUrl);
+      const nomPayload = buildReverseFromNominatim(nomData);
+      if (nomPayload) {
+        const nomHasPlace =
+          Boolean(nomPayload.placeName) &&
+          nomPayload.placeName?.toLowerCase() !== nomPayload.road?.toLowerCase();
+        if (!result || nomHasPlace || (!result.locality && nomPayload.locality)) {
+          result = nomPayload;
         }
       }
     }

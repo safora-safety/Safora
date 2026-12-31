@@ -335,9 +335,14 @@ const generateHtml = (
     var poiAbortCtrl = null;
     var poiReqSeq = 0;
     var poiCache = [];
-    var POI_CACHE_MAX = 20;
-    var POI_CACHE_TTL_MS = 10 * 60 * 1000;
+    var POI_CACHE_MAX = 30;
+    var POI_CACHE_TTL_MS = 15 * 60 * 1000;
     var POI_MIN_ZOOM = 16;
+    var OVERPASS_MIRRORS = [
+      'https://overpass-api.de/api/interpreter',
+      'https://lz4.overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter'
+    ];
     var polylineLayer = null;
     var currentIsDark = ${JSON.stringify(Boolean(isDark))};
     var currentLayer = ${JSON.stringify(initialLayer)};
@@ -409,6 +414,8 @@ const generateHtml = (
         subdomains: cfg.fallbackSubdomains || 'abc',
         className: cfg.fallbackClassName != null ? cfg.fallbackClassName : (cfg.className || ''),
         noWrap: true,
+        keepBuffer: 4,
+        updateWhenIdle: true,
         bounds: [[-85, -180], [85, 180]],
         crossOrigin: true,
         attribution: cfg.attribution
@@ -772,7 +779,46 @@ const generateHtml = (
         clearPoiLayer();
         return;
       }
-      poiFetchTimer = setTimeout(fetchNearbyPois, 650);
+      poiFetchTimer = setTimeout(fetchNearbyPois, 450);
+    }
+
+    function fetchOverpassWithFallback(query, mySeq, mirrorIdx) {
+      if (mySeq !== poiReqSeq || !map || map.getZoom() < POI_MIN_ZOOM) return Promise.resolve(null);
+      if (mirrorIdx >= OVERPASS_MIRRORS.length) return Promise.resolve(null);
+      var endpoint = OVERPASS_MIRRORS[mirrorIdx] + '?data=' + encodeURIComponent(query);
+      var localCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      poiAbortCtrl = localCtrl;
+      var timedOut = false;
+      var timer = setTimeout(function() {
+        timedOut = true;
+        if (localCtrl) {
+          try { localCtrl.abort(); } catch (e) {}
+        }
+      }, 6000);
+      return fetch(endpoint, {
+        signal: localCtrl ? localCtrl.signal : undefined,
+        headers: { 'Accept': 'application/json' }
+      })
+        .then(function(res) {
+          clearTimeout(timer);
+          if (!res.ok) {
+            throw new Error('HTTP ' + res.status);
+          }
+          return res.json();
+        })
+        .then(function(data) {
+          if (data && Array.isArray(data.elements)) return data.elements;
+          throw new Error('Bad JSON');
+        })
+        .catch(function() {
+          clearTimeout(timer);
+          if (mySeq !== poiReqSeq) return null;
+          // Try next Overpass mirror on timeout, network error, 429, or 5xx
+          if (timedOut || mirrorIdx + 1 < OVERPASS_MIRRORS.length) {
+            return fetchOverpassWithFallback(query, mySeq, mirrorIdx + 1);
+          }
+          return null;
+        });
     }
 
     function fetchNearbyPois() {
@@ -782,15 +828,19 @@ const generateHtml = (
       var w = bounds.getWest();
       var n = bounds.getNorth();
       var e = bounds.getEast();
-      if ((n - s) > 0.035 || (e - w) > 0.035) return;
+      if ((n - s) > 0.04 || (e - w) > 0.04) return;
 
-      var key = s.toFixed(3) + ',' + w.toFixed(3) + ',' + n.toFixed(3) + ',' + e.toFixed(3);
       var now = Date.now();
       for (var c = poiCache.length - 1; c >= 0; c--) {
-        if (now - poiCache[c].ts > POI_CACHE_TTL_MS) {
+        var entry = poiCache[c];
+        var ttl = entry.elements.length > 0 ? POI_CACHE_TTL_MS : 60 * 1000;
+        if (now - entry.ts > ttl) {
           poiCache.splice(c, 1);
-        } else if (poiCache[c].key === key) {
-          lastPoiElements = poiCache[c].elements;
+          continue;
+        }
+        // Cache containment hit: gentle panning inside already-fetched neighborhood is instant
+        if (entry.s <= s && entry.w <= w && entry.n >= n && entry.e >= e) {
+          lastPoiElements = entry.elements;
           renderPois(lastPoiElements);
           return;
         }
@@ -801,29 +851,21 @@ const generateHtml = (
         poiAbortCtrl = null;
       }
       var mySeq = ++poiReqSeq;
-      if (typeof AbortController !== 'undefined') {
-        poiAbortCtrl = new AbortController();
-      }
-      var bbox = s.toFixed(4) + ',' + w.toFixed(4) + ',' + n.toFixed(4) + ',' + e.toFixed(4);
-      var query = '[out:json][timeout:12];(node["name"]["amenity"~"restaurant|cafe|fast_food|bank|atm|fuel|pharmacy"](' + bbox + ');node["name"]["shop"](' + bbox + ');node["name"]["tourism"~"hotel|hostel|guest_house"](' + bbox + '););out 60;';
-      var url = 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query);
+      // Pad bbox slightly so neighboring pans stay instant cache hits
+      var ps = s - 0.004;
+      var pw = w - 0.004;
+      var pn = n + 0.004;
+      var pe = e + 0.004;
+      var bbox = ps.toFixed(4) + ',' + pw.toFixed(4) + ',' + pn.toFixed(4) + ',' + pe.toFixed(4);
+      var query = '[out:json][timeout:10];(node["name"]["amenity"~"restaurant|cafe|fast_food|bank|atm|fuel|pharmacy"](' + bbox + ');node["name"]["shop"](' + bbox + ');node["name"]["tourism"~"hotel|hostel|guest_house"](' + bbox + '););out 80;';
 
-      fetch(url, poiAbortCtrl ? { signal: poiAbortCtrl.signal } : undefined)
-        .then(function(res) {
-          if (!res.ok) throw new Error('Overpass HTTP ' + res.status);
-          return res.json();
-        })
-        .then(function(data) {
-          if (mySeq !== poiReqSeq) return;
-          var elements = (data && Array.isArray(data.elements)) ? data.elements : [];
-          lastPoiElements = elements;
-          poiCache.push({ key: key, ts: Date.now(), elements: elements });
-          if (poiCache.length > POI_CACHE_MAX) poiCache.shift();
-          renderPois(elements);
-        })
-        .catch(function() {
-          // Silently ignore rate limits/offline/abort so base map remains unaffected
-        });
+      fetchOverpassWithFallback(query, mySeq, 0).then(function(elements) {
+        if (mySeq !== poiReqSeq || !Array.isArray(elements)) return;
+        lastPoiElements = elements;
+        poiCache.push({ s: ps, w: pw, n: pn, e: pe, ts: Date.now(), elements: elements });
+        if (poiCache.length > POI_CACHE_MAX) poiCache.shift();
+        renderPois(elements);
+      });
     }
 
     // MAP-1: Tile prefetching to tile.openstreetmap.org removed for tile-policy compliance.

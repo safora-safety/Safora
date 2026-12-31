@@ -57,7 +57,7 @@ class GuardForegroundService : Service(), SensorEventListener {
         private const val SHAKE_COUNT_REQUIRED = 3
 
         private const val RESTART_ALARM_REQUEST_CODE = 109
-        private const val RESTART_DELAY_MS = 350L
+        private const val RESTART_DELAY_MS = 1200L
 
         @Volatile
         var isRunning: Boolean = false
@@ -293,10 +293,10 @@ class GuardForegroundService : Service(), SensorEventListener {
         super.onCreate()
         createChannel()
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        // Prefer standard continuous TYPE_ACCELEROMETER (non-wake-up) so OEM SensorHubs
-        // never silently batch or suppress events after background restart.
-        val rawAccel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
+        // Try standard continuous accelerometer first; on devices where only wake-up exists, fall back.
+        val wakeAccel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
+        val stdAccel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val rawAccel = stdAccel ?: wakeAccel
         if (rawAccel != null) {
             shakeSensor = rawAccel
             isLinearAccelSensor = false
@@ -454,17 +454,9 @@ class GuardForegroundService : Service(), SensorEventListener {
             isRunning = false
             stopSelf()
         } else {
-            // Schedule an inexact wake-up restart for OEMs (Transsion/Infinix/Tecno/Xiaomi)
-            // that terminate foreground services when the user swipes the app from Recents.
+            // Schedule restart alarm (1200ms gives OEM task teardown time to finish cleanly
+            // before GuardRestartReceiver brings the foreground service back up).
             scheduleRestartAlarm(applicationContext)
-            // Also re-arm shake immediately in case the OEM kept the process alive but detached sensors.
-            if (isRunning && isShakeEnabled) {
-                mainHandler.postDelayed({
-                    if (isRunning && isShakeEnabled) {
-                        startShakeListener()
-                    }
-                }, 400L)
-            }
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -496,6 +488,13 @@ class GuardForegroundService : Service(), SensorEventListener {
 
     private fun startShakeListener() {
         val sm = sensorManager ?: return
+        // Always retry primary hardware accelerometer when re-arming (e.g. after screen unlock)
+        val freshAccel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
+        if (freshAccel != null) {
+            shakeSensor = freshAccel
+            isLinearAccelSensor = false
+        }
         var sensor = shakeSensor
         if (sensor == null) {
             shakeListenerArmed = false
@@ -584,13 +583,11 @@ class GuardForegroundService : Service(), SensorEventListener {
         if (sensorEventCount == 0) {
             sensorEventCount = 1
             mainHandler.removeCallbacks(sensorHealthCheck)
-            if (!shakeListenerArmed) {
-                shakeListenerArmed = true
-                if (isRunning) {
-                    mainHandler.post {
-                        if (isRunning && isShakeEnabled) {
-                            try { updateNotification() } catch (_: Exception) {}
-                        }
+            shakeListenerArmed = true
+            if (isRunning) {
+                mainHandler.post {
+                    if (isRunning && isShakeEnabled) {
+                        try { updateNotification() } catch (_: Exception) {}
                     }
                 }
             }
@@ -711,8 +708,10 @@ class GuardForegroundService : Service(), SensorEventListener {
         )
 
         val statusText = when {
+            isShakeEnabled && shakeListenerArmed && sensorEventCount > 0 ->
+                "Tap SOS anytime · Shake trigger ON"
             isShakeEnabled && shakeListenerArmed ->
-                "Tap SOS anytime · Shake trigger ON (screen on)"
+                "Tap SOS anytime · Shake arming..."
             isShakeEnabled ->
                 "Tap SOS anytime · Shake paused by OS — allow Unrestricted battery"
             else ->
